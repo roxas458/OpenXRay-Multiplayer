@@ -69,7 +69,8 @@ struct PartyVisualStamp {
     native_pm_presentation::Cue action{};
     party_gait::Gait gait=party_gait::Gait::unknown;
     party_gait::Torso torso{};party_gadget::Mount detector{};
-    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait,torso,detector)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait,b.torso,b.detector);}
+    std::optional<visual_overlay::ReloadPhase> reload_phase{};
+    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait,torso,detector,reload_phase)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait,b.torso,b.detector,b.reload_phase);}
 };
 struct PartyProjection {
     std::optional<observer_scene::TimedFrame> poses; // actual other-role render serials
@@ -79,6 +80,7 @@ struct PartyProjection {
     std::map<std::uint64_t,std::uint8_t> slots; // stable authenticated roster display slot, not engine ID
     std::uint64_t serial{};
     native_pm_presentation::Cue own_action{}; // actual own settled PM, no self mesh
+    std::map<std::uint64_t,std::uint16_t> reload_phase_age_ms; // local residence + actual per-row source age, not wire
 };
 struct Presentation {
     npc_scene::View living;Clock::time_point received;census::View roster;

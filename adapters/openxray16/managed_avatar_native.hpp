@@ -62,6 +62,35 @@ public:
     bool paid_current(const native_pm_presentation::Cue& cue)const noexcept{
         return cue.serial==paid_seen_&&paid_motion_.has_value()&&cue.kind==paid_kind_;
     }
+    std::optional<visual_overlay::ReloadPhase> observe_paid_reload(IKinematicsAnimated& a,
+            const native_pm_presentation::Cue& cue,MotionID expected)const{
+        namespace vo=visual_overlay;
+        if(!paid_current(cue)||cue.kind!=native_pm_presentation::Kind::reload||!parts_||
+           !expected.valid()||expected!=*paid_motion_||current_[1]!=expected||
+           a.GetUpdateTracksCalback()||a.GetBlendDestroyCallback())return {};
+        const auto part=(*parts_)[1];const auto* definition=a.LL_GetMotionDef(expected);
+        const auto* root=a.LL_GetRootMotion(expected);
+        if(part>=MAX_PARTS||!definition||definition->bone_or_part!=part||!(definition->flags&esmStopAtEnd)||!root)return {};
+        const auto count=a.LL_PartBlendsCount(part);if(!count||count>32)return {};
+        const CBlend* best=nullptr;float next=0.f;
+        for(u32 n=0;n<count;++n){
+            const auto* blend=a.LL_PartBlend(part,n);
+            if(!blend||blend->bone_or_part!=part||blend->Callback||blend->CallbackParam)return {};
+            if(blend->channel)continue;
+            if(blend->blend_state()==CBlend::eFREE_SLOT||!std::isfinite(blend->blendAmount)||
+               blend->blendAmount<0.f||blend->blendAmount>1.001f)return {};
+            if(!best||blend->blendAmount>best->blendAmount){if(best)next=best->blendAmount;best=blend;}
+            else next=(std::max)(next,blend->blendAmount);
+        }
+        // Never use an outgoing, ambiguous, callback-bearing or already
+        // stopped blend. This reads the actual protected native torso only.
+        if(!best||best->motionID!=expected||best->blend_state()!=CBlend::eAccrue||!best->playing||
+           !best->stop_at_end||best->fall_at_end||best->blendAmount<.5f||best->blendAmount-next<=.05f||
+           best->timeTotal!=root->GetLength()||best->timeTotal>3.f||best->speed<=0.f)return {};
+        const auto usable=(std::max)(0.f,best->timeTotal-(SAMPLE_SPF+EPS));
+        if(usable<=0.f||best->timeCurrent>usable+.00001f)return {};
+        return vo::capture_reload_phase(best->timeCurrent,best->timeTotal,best->speed,std::uint8_t(part+1));
+    }
     bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step,
                const stock_weapon_animation::State* weapon=nullptr,const std::optional<LandingCue>& cue={},
                const native_pm_presentation::Cue* paid=nullptr){

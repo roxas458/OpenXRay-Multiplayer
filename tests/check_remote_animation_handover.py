@@ -15,7 +15,7 @@ assert 'same-slot equipment handover' in (r/'tests/visual_overlay_enet.cpp').rea
 def ordered(text,*needles):
     at=0
     for token in needles:at=text.index(token,at)+len(token)
-idle=mesh.split('bool fill_vacant_ordinary_idle(')[1].split('void correct_reload_phase(')[0]
+idle=mesh.split('bool fill_vacant_ordinary_idle(')[1].split('bool correct_reload_phase(')[0]
 ordered(idle,'!ordinary_idle_checked_','stock_party_gait::resolve(anim,bones,G::standing_idle',
         'stock_party_gait::resolve_torso(anim,bones,{H::empty,0,false})','ID_Cycle_Safe("head_idle_0")',
         '!(def->flags&esmStopAtEnd)','def->bone_or_part!=leg->part','def->bone_or_part!=torso->part',

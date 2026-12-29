@@ -89,11 +89,19 @@ inline bool sources(const Rule& r){
     if(!cop_resource("$game_scripts$",path,make)||!cop_resource("$game_config$","misc\\quest_items.ltx",quest_items)||
        !cop_resource("$game_config$","misc\\items.ltx",items)||!cop_resource("$game_scripts$","news_manager.script",news))return false;
     for(const auto& dep:stock_task_party::dependencies)if(!cop_resource(dep.alias,dep.path,dep.pin))return false;
+    if(r.blackbox()){
+        // Preserve the actual stock three-hour game-time state machine
+        // and the technician's later original records conversation.
+        const original_surge_task::cop::Pin logic{2230,{{0x23,0xc2,0x39,0x96,0xb0,0x8b,0x4a,0xba,0x7b,0xb6,0xb0,0x9d,0x48,0x60,0x95,0xe5,0xc7,0x07,0x8c,0x09}},UINT64_C(0x6ef1f1af289271bd)};
+        const original_surge_task::cop::Pin technician{2840,{{0x38,0xf6,0xeb,0xfd,0x57,0x0e,0xee,0x55,0x05,0xb6,0x00,0x3c,0x86,0x62,0x9d,0xfd,0x4d,0xd0,0x00,0xc8}},UINT64_C(0xae8d1d50df7358cb)};
+        if(!cop_resource("$game_config$","scripts\\jupiter\\jup_b9_logic.ltx",logic)||
+           !cop_resource("$game_config$","scripts\\jupiter\\jup_b217_stalker_tech.ltx",technician))return false;
+    }
     const Slice leafs[]{
-        {module,zaton?"zat_b22_actor_has_proof":r.bundle()?"jupiter_a9_actor_has_all_mail_items":"actor_has_plant",
-         zaton?2u:1u,zaton?55704u:r.bundle()?587u:10163u,zaton?55858u:r.bundle()?831u:10275u,r.condition_first,r.condition_last},
-        {module,zaton?"zat_b22_transfer_proof":r.bundle()?"actor_relocate_conservation_info":"actor_relocate_plant",
-         zaton?2u:1u,zaton?55860u:r.bundle()?6932u:10277u,zaton?56024u:r.bundle()?7113u:10436u,r.action_first,r.action_last},
+        {module,zaton?"zat_b22_actor_has_proof":r.bundle()?"jupiter_a9_actor_has_all_mail_items":r.blackbox()?"if_actor_has_jup_b9_blackbox":"actor_has_plant",
+         zaton?2u:1u,zaton?55704u:r.bundle()?587u:r.blackbox()?34393u:10163u,zaton?55858u:r.bundle()?831u:r.blackbox()?34519u:10275u,r.condition_first,r.condition_last},
+        {module,zaton?"zat_b22_transfer_proof":r.bundle()?"actor_relocate_conservation_info":r.blackbox()?"give_jup_b9_blackbox":"actor_relocate_plant",
+         zaton?2u:1u,zaton?55860u:r.bundle()?6932u:r.blackbox()?33746u:10277u,zaton?56024u:r.bundle()?7113u:r.blackbox()?33908u:10436u,r.action_first,r.action_last},
         {"dialogs","who_is_actor",0,15342,15508,509,515},
         {"dialogs","who_is_npc",0,17173,17337,570,576},
         {"dialogs","relocate_item_section_from_actor",0,15598,16896,518,559},
@@ -209,15 +217,27 @@ inline std::optional<Ticket> inspect(const Rule& r,CActor& actor,CGameObject& ta
 }
 // Invoke the actual original root helper once. Its complete ordered three
 // actions for the main-story bundle transfer distinct (canonical) objects.
-inline bool begin(Ticket& t,const CDialogScriptHelper& root){
-    if(!t.rule||t.units.size()!=t.rule->item_count()||t.entered||!sources(*t.rule)||CPhraseDialog::OXRMP_ExistingShared(t.rule->topic)!=t.graph)return false;
-    const auto* v=t.graph->m_PhraseGraph.vertex("0");if(!v||!v->data()||v->data()->GetScriptHelper()!=&root)return false;
+inline bool begin(Ticket& t,const CDialogScriptHelper& root,const std::string& terminal){
+    if(!t.rule||!t.rule->accepts_terminal(terminal)||t.units.size()!=t.rule->item_count()||t.entered||!sources(*t.rule)||CPhraseDialog::OXRMP_ExistingShared(t.rule->topic)!=t.graph)return false;
+    const auto* v=t.graph->m_PhraseGraph.vertex(t.rule->blackbox()?terminal.c_str():"0");if(!v||!v->data()||v->data()->GetScriptHelper()!=&root)return false;
     CActor* actor=nullptr;CAI_Stalker* npc=nullptr;
     for(const auto& unit:t.units){
         const auto x=borrow(unit);if(!x||!parent(*x,false)||(actor&&actor!=x->actor)||(npc&&npc!=x->npc))return false;
         actor=x->actor;npc=x->npc;
     }
     if(!actor||!npc||!actor_binding(*actor))return false;
+    if(t.rule->blackbox()){
+        // Actual original NPC terminal helper normally writes its gives
+        // before dispatching its Lua action. Copy ONLY its independently
+        // reviewed single stock action into a temporary native helper so
+        // physical transfer is proved first, then seal the real authored
+        // decrypting flag once through Gate. Never write it at this stage.
+        if(root.Actions().size()!=1||!text(root.Actions().front().c_str(),t.rule->action)||
+           root.OXRMP_GiveInfos().size()!=1||!text(root.OXRMP_GiveInfos().front().c_str(),t.rule->gives[0])||
+           !root.OXRMP_DisableInfos().empty())return false;
+        CDialogScriptHelper physical;physical.AddAction(root.Actions().front().c_str());
+        t.entered=true;physical.Action(npc,actor,t.rule->topic,terminal.c_str());return true;
+    }
     t.entered=true;root.Action(actor,npc,t.rule->topic,"0");return true;
 }
 enum class Result{pending,delivered,fault};

@@ -10,6 +10,7 @@
 #include "PhraseScript.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "ai/stalker/ai_stalker.h"
+#include "CustomOutfit.h"
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "stock_registry_xml_pins.hpp"
@@ -76,17 +77,16 @@ bool loaded_script(const Rule& r,const CActor& actor){
     lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
     return !rc&&read.exact&&wrapper==actor.OXRMP_ExistingLuaGameObject();
 }
-bool exact_xml(const Rule& r,const CPhraseDialog& actual,const CDialogScriptHelper& helper){
-    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&0x70u)||helper.Actions().size()!=1||
-       !helper.Actions().front().c_str()||std::string_view(helper.Actions().front().c_str())!=std::string("dialogs.")+std::string(r.callback))return false;
+bool exact_loaded_xml(std::string_view topic_id,unsigned xml_index,const CPhraseDialog& actual,
+                      const Rule* rule=nullptr,const CDialogScriptHelper* chosen=nullptr){
     const auto count=CPhraseDialog::OXRMP_IndexCount();if(!count||count>8192)return false;
     const ITEM_DATA* row=nullptr;
-    for(unsigned i=0;i<count;++i){const auto* n=CPhraseDialog::GetByIndex(i,true);if(n&&n->id.c_str()&&r.topic==n->id.c_str()){
+    for(unsigned i=0;i<count;++i){const auto* n=CPhraseDialog::GetByIndex(i,true);if(n&&n->id.c_str()&&topic_id==n->id.c_str()){
         if(row)return false;row=n;}}
-    if(!row||!row->_xml||r.xml>=stock_registry_xml::sources.size())return false;
-    const auto& original=stock_registry_xml::sources[r.xml];
+    if(!row||!row->_xml||xml_index>=stock_registry_xml::sources.size())return false;
+    const auto& original=stock_registry_xml::sources[xml_index];
     if(stock_registry_xml::source(row->_xml->m_xml_file_name)!=&original||
-       !original_surge_task::cop_resource("$game_config$",original.path,original.pin)||actual.GetDialogID()!=r.topic.data())return false;
+       !original_surge_task::cop_resource("$game_config$",original.path,original.pin)||actual.GetDialogID()!=topic_id.data())return false;
     const auto& xml=*row->_xml;const auto topic=xml.NavigateToNode(xml.GetRoot(),"dialog",row->pos_in_file);
     if(!topic||xml.IsErrored()||xml.GetNodesNum(topic,"phrase_list")!=1)return false;
     const auto list=xml.NavigateToNode(topic,"phrase_list",0);const auto* data=actual.get_sd();
@@ -122,11 +122,19 @@ bool exact_xml(const Rule& r,const CPhraseDialog& actual,const CDialogScriptHelp
         std::set<std::string> live;
         for(const auto& edge:v->edges()){const auto* to=edge.vertex_id().c_str();if(!to||!live.emplace(to).second)return false;}
         if(live!=std::set<std::string>(edges->begin(),edges->end()))return false;
-        if(r.phrase==id){if(selected||p->GetScriptHelper()!=&helper)return false;selected=true;}
+        if(rule&&rule->phrase==id){if(selected||p->GetScriptHelper()!=chosen)return false;selected=true;}
     }
-    return selected;
+    return !rule||selected;
+}
+bool exact_xml(const Rule& r,const CPhraseDialog& actual,const CDialogScriptHelper& helper){
+    if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&0x70u)||helper.Actions().size()!=1||
+       !helper.Actions().front().c_str()||std::string_view(helper.Actions().front().c_str())!=std::string("dialogs.")+std::string(r.callback))return false;
+    return exact_loaded_xml(r.topic,r.xml,actual,&r,&helper);
 }
 bool exact_owner(const Rule& r,const CGameObject* first,const CGameObject* second){
+    // The original guide saves are member-side, but BOTH Zulus saves
+    // belong to the NPC's question/answer before the next member choice.
+    if(npc_save(r))std::swap(first,second);
     if(!g_pGameLevel||!g_actor||first!=g_actor||g_actor->ID()!=0||g_actor->getDestroy()||!g_actor->getReady()||!g_actor->g_Alive()||
        !Level().Server||!Level().name().c_str()||r.source_level!=Level().name().c_str()||Level().Objects.net_Find(0)!=g_actor||
        !second||second==first||second->getDestroy()||!second->getReady()||Level().Objects.net_Find(second->ID())!=second)return false;
@@ -143,10 +151,12 @@ struct RemotePending {
     std::uint16_t guide_id{};std::uint32_t actor_birth{},guide_birth{},guest_birth{};
     std::uint64_t scene_serial{},load{},guide_agent{};
     bool paid{};std::optional<std::uint32_t> money;
+    bool zulus{};std::string zulus_counter;const void* zulus_task{};
 };
 std::optional<RemotePending> pending_remote;
 struct PaidPending {RemotePending request;bootstrap::BaselineId saved;std::uint64_t deadline{};};
 std::optional<PaidPending> pending_paid;
+std::optional<PaidPending> pending_zulus;
 struct PaymentContact {const guest_story::Scope& scope;const CGameObject* guide;};
 const PaymentContact* paying_contact{};
 struct PaymentAction {const CGameObject* guide;const CGameObject* actor;const std::function<bool()>& fee;bool claimed{},paid{},closed{},fault{};};
@@ -250,11 +260,121 @@ std::optional<NativeRoute> inspect_remote(const CGameObject& proposed,std::strin
        finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=flag.data()||!finish->OXRMP_DisableInfos().empty())return {};
     return NativeRoute{std::move(dialog),choose->GetScriptHelper(),finish,guide};
 }
+// The two genuine scientific-suit predicates read canonical db.actor's
+// exact native inventory item, NOT any guest's independent suit inventory.
+struct ZulusSuitProof {const CScriptGameObject* actor;const Bytes* yes;const Bytes* no;bool exact{};};
+int zulus_suit_lua(lua_State* vm){
+    auto* out=static_cast<ZulusSuitProof*>(lua_touserdata(vm,1));
+    if(!out||!out->actor||!out->yes||!out->no||!lua_checkstack(vm,128)||!orig::module(vm,"dialogs_jupiter"))return 0;
+    const int module=lua_gettop(vm);
+    const std::array<std::pair<const char*,const Bytes*>,2> predicates{{
+        {"jup_b15_actor_sci_outfit",out->yes},{"jup_b15_no_actor_sci_outfit",out->no}}};
+    for(const auto& row:predicates){
+        if(!orig::raw_member(vm,module,row.first))return 0;
+        const int fn=lua_gettop(vm);const auto code=orig::code(vm,fn,0);
+        if(!code||!(*code==*row.second)||!orig::environment(vm,fn,"dialogs_jupiter")||!orig::resolve(vm,fn,"db"))return 0;
+        const int db=lua_gettop(vm);
+        if(!orig::module(vm,"db")||!lua_rawequal(vm,db,-1)||!orig::raw_member(vm,db,"actor")||
+           !stock_actor_wallet_condition::binding::exact_object(vm,lua_gettop(vm),out->actor))return 0;
+        lua_settop(vm,module);
+    }
+    out->exact=true;return 0;
+}
+bool zulus_suit(CActor& actor){
+    using stock_alife_condition::detail::mounted_slice;
+    const auto yes=mounted_slice(stock_alife_condition::detail::inputs[1],48762,48822);
+    const auto no=mounted_slice(stock_alife_condition::detail::inputs[1],48893,48953);
+    if(!yes||!no||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!Level().Server)return false;
+    auto* vm=GEnv.ScriptEngine->lua();const auto* wrapper=actor.OXRMP_ExistingLuaGameObject();if(!vm||lua_gethook(vm)||!wrapper)return false;
+    struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+    if(!scratch.vm)return false;
+    const auto compile=[&](const std::string& slice)->std::optional<Bytes>{lua_settop(scratch.vm,0);
+        const auto text="return function(first_speaker,second_speaker)"+slice;
+        if(luaL_loadbuffer(scratch.vm,text.data(),text.size(),"=oxrmp_zulus_suit")||lua_pcall(scratch.vm,0,1,0))return {};
+        return orig::code(scratch.vm,1,0);};
+    const auto a=compile(*yes),b=compile(*no);if(!a||!b)return false;
+    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);ZulusSuitProof proof{wrapper,&*a,&*b};const auto rc=lua_cpcall(vm,zulus_suit_lua,&proof);
+    lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    if(rc||!proof.exact||actor.OXRMP_ExistingLuaGameObject()!=wrapper)return false;
+    auto* item=actor.inventory().GetItemFromInventory("scientific_outfit");auto* outfit=dynamic_cast<CCustomOutfit*>(item);
+    if(!outfit||outfit->object().cNameSect()!="scientific_outfit"||outfit->object().H_Parent()!=&actor||outfit->object().getDestroy()||
+       Level().Objects.net_Find(outfit->object().ID())!=&outfit->object())return false;
+    const auto* stock=dynamic_cast<const CSE_ALifeInventoryItem*>(Level().Server->ID_to_entity(outfit->object().ID()));
+    return stock&&stock->base()&&stock->base()->ID_Parent==0&&stock->base()->owner==Level().Server->GetServerClient()&&stock->base()->s_name=="scientific_outfit";
+}
+struct ZulusRoute {NativeRoute native;std::string counter;const void* task{};};
+std::optional<ZulusRoute> inspect_zulus(const CGameObject& proposed){
+    const auto* rule=find(zulus_topic,"1");
+    if(!rule||!shared_native_host()||!psActorFlags.test(AF_IMPORTANT_SAVE)||!g_pGameLevel||!g_actor||!g_actor->g_Alive()||
+       !Level().Server||!g_ai_space||!ai().get_alife()||!Level().name().c_str()||rule->source_level!=Level().name().c_str()||
+       !tq_native::story_callbacks_readable(*g_actor)||!tq_native::stock_story_queue_idle(*g_actor)||g_actor->GetTalkPartner())return {};
+    auto* guide=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(proposed.ID()));
+    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!="jup_b15_zulus"||
+       !guide->g_Alive()||guide->getDestroy()||!guide->getReady()||!guide->IsTalkEnabled()||guide->IsTalking()||guide->GetTalkPartner())return {};
+    const auto* local=Level().Server->GetServerClient();const auto profile=guide->CharacterInfo().OXRMP_SpecificCharacterId();
+    const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(guide->ID()));
+    if(!local||!party_rollback::stock_party_route_sender(local->ID.value())||!profile.c_str()||rule->profile!=profile.c_str()||
+       !entity||entity->ID!=guide->ID()||entity->s_name!=guide->cNameSect()||entity->owner!=local||!entity->m_bOnline||!entity->m_bALifeControl||!entity->g_Alive()||
+       ai().alife().objects().object(entity->ID,true)!=entity)return {};
+    if(guide->story_id()==INVALID_STORY_ID){if(!stock_registered_contact::review(*guide,*guide,*entity))return {};}
+    else if(entity->m_story_id!=guide->story_id()||ai().alife().story_objects().object(entity->m_story_id,true)!=entity)return {};
+    const auto known=tq_native::canonical_info(*g_actor);if(!known||known->count(std::string(zulus_flag))||
+       !known->count(std::string(zulus_finished_intro))||!tq_native::current_story_source(std::string(zulus_flag)))return {};
+    const auto journal=tq_native::canonical();if(!journal)return {};
+    const CGameTask* exact_task=nullptr;
+    for(const auto& row:journal->roots){const auto* task=static_cast<const CGameTask*>(row.second);if(task&&task->m_ID=="jup_b218_pripyat_group"){
+        if(exact_task||task->GetTaskState()!=eTaskStateInProgress)return {};exact_task=task;}}
+    if(!exact_task)return {};
+    const auto topics=tq_native::available_topics(*g_actor,*guide);
+    if(!topics||std::count_if(topics->begin(),topics->end(),[&](const shared_str& t){return t.c_str()&&zulus_topic==t.c_str();})!=1)return {};
+    auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
+    const auto count=stock_zulus_counter::review(vm,"dialogs_jupiter.jup_b218_counter_not_0",zulus_topic,"1",*g_actor,*guide);
+    const auto not3=stock_zulus_counter::review(vm,"dialogs_jupiter.jup_b218_counter_not_3",zulus_topic,"1",*g_actor,*guide);
+    const auto full=stock_zulus_counter::review(vm,"dialogs_jupiter.jup_b218_counter_equal_3",zulus_topic,"2",*g_actor,*guide);
+    const auto running=stock_surge_condition::review(vm,"dialogs.is_surge_running"),clear=stock_surge_condition::review(vm,"dialogs.is_surge_not_running");
+    // The full-three branch has a separate immediate disable_ui action.
+    // Until its own exact bindings are reviewed, leave it to the original
+    // host dialogue (now fixed). Never substitute the partial branch.
+    if(!count||!count->passed||!not3||!not3->passed||!full||full->passed||count->identity!=not3->identity||count->identity!=full->identity||
+       !running||running->passed||!clear||!clear->passed||!zulus_suit(*g_actor)||
+       !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide)||!loaded_script(*rule,*g_actor))return {};
+    const auto* row=tq_native::unique<CPhraseDialog>(zulus_topic.data());
+    if(!row||!row->_xml||stock_registry_xml::source(row->_xml->m_xml_file_name)!=&stock_registry_xml::sources[rule->xml]||
+       !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[rule->xml].path,stock_registry_xml::sources[rule->xml].pin))return {};
+    // Exact original authored cutscene and destination changer logic, not
+    // locally minted group-spawn/teleport commands.
+    static constexpr original_surge_task::cop::Pin logic{5280,{{0x92,0xfc,0x24,0xbc,0xb2,0xa3,0xd7,0x9b,0x53,0x0d,0x15,0x2e,0x68,0x9e,0x0e,0xf9,0xc1,0xd3,0xef,0xd3}},UINT64_C(0x013050324f195b28)};
+    if(!original_surge_task::cop_resource("$game_config$","scripts\\jupiter\\jup_b219_sr_control.ltx",logic))return {};
+    auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(zulus_topic.data());
+    const auto* data=dialog->get_sd();if(!data||!data->IsLoaded())return {};
+    const auto* saved=data->m_PhraseGraph.vertex("1");const auto* confirm=data->m_PhraseGraph.vertex("11");const auto* refuse=data->m_PhraseGraph.vertex("12");
+    if(!saved||!confirm||!refuse||!saved->data()||!confirm->data()||!refuse->data())return {};
+    const auto* save=saved->data()->GetScriptHelper();const auto* finish=confirm->data()->GetScriptHelper();const auto* decline=refuse->data()->GetScriptHelper();
+    if(!save||!finish||!decline||!exact_xml(*rule,*dialog,*save)||finish->Actions().size()!=1||finish->Actions().front()!="dialogs.break_dialog"||
+       finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=zulus_flag.data()||!finish->OXRMP_DisableInfos().empty()||
+       decline->OXRMP_ContextFlags()!=0u||!confirm->edges().empty()||!refuse->edges().empty())return {};
+    return ZulusRoute{NativeRoute{std::move(dialog),save,finish,guide},count->identity,exact_task};
+}
+bool zulus_current(const RemotePending& old,const ZulusRoute& actual){
+    return old.zulus&&old.zulus_counter==actual.counter&&old.zulus_task==actual.task&&remote_binding_current(old,false);
+}
+bool new_zulus_role(const PaidPending& pending,const guest_story::Scope& scope,const checkpoint_transfer::NativeReceipt& receipt){
+    const auto& old=pending.request;
+    const auto saved=party_rollback::host_live_package_proof();
+    return native_guest_motion::millis()<pending.deadline&&remote_binding_current(old,false)&&saved&&saved->package.base==pending.saved&&
+        receipt.live()&&receipt.side()==checkpoint_transfer::NativeSide::host&&receipt.offer().base==pending.saved&&
+        pending_inventory::same(receipt.member(),scope.member)&&pending_inventory::same(scope.member,old.scope.member)&&guest_story::valid(scope)&&scope.managed&&old.scope.managed&&
+        !old.scope.lease_life.alive()&&!old.scope.actor_life.alive()&&!old.scope.owner_life.alive()&&
+        !scope.lease_life.same_retirement_origin(old.scope.lease_life)&&!scope.actor_life.same_retirement_origin(old.scope.actor_life)&&
+        !scope.owner_life.same_retirement_origin(old.scope.owner_life);
+}
 #endif
 }
 bool remote_available(const CGameObject& guide,std::string_view topic,std::optional<std::uint32_t> money)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    try{return !pending_remote&&!pending_paid&&!remote_execution&&bool(inspect_remote(guide,topic,money));}catch(...){return false;}
+    try{return !pending_remote&&!pending_paid&&!pending_zulus&&!remote_execution&&
+        (topic==zulus_topic?bool(inspect_zulus(guide)):bool(inspect_remote(guide,topic,money)));}catch(...){return false;}
 #else
     (void)guide;(void)topic;(void)money;return false;
 #endif
@@ -263,13 +383,15 @@ bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_st
                   std::optional<std::uint32_t> money)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     try{
-        if(pending_remote||pending_paid||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
+        if(pending_remote||pending_paid||pending_zulus||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
            !scope.managed||accepted.request().verb!=native_guest_dialogue::Verb::choose||!accepted.live(native_guest_motion::millis())||
-           !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer||!inspect_remote(guide,topic,money))return false;
+           !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer)return false;
+        const auto zulus=topic==zulus_topic?inspect_zulus(guide):std::nullopt;
+        if(topic==zulus_topic?!zulus:!inspect_remote(guide,topic,money))return false;
         auto* body=smart_cast<CActor*>(Level().Objects.net_Find(scope.native_actor));
         if(!body||body!=scope.actor)return false;
         RemotePending next{accepted,scope,g_actor,&guide,g_pGameLevel,guide.ID(),g_actor->spawn_time(),guide.spawn_time(),body->spawn_time(),
-            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),topic==paid_topic,money};
+            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),topic==paid_topic,money,topic==zulus_topic,zulus?zulus->counter:std::string{},zulus?zulus->task:nullptr};
         if(!next.scene_serial||!next.load||!next.guide_agent||!remote_binding_current(next,true))return false;
         pending_remote=std::move(next);return true;
     }catch(...){return false;}
@@ -321,6 +443,12 @@ void tick_remote()noexcept{
                (current&&!(current->package.base==pending_paid->saved))){pending_paid.reset();refused();}
         }catch(...){pending_paid.reset();refused();}
     }
+    if(pending_zulus){
+        try{const auto current=party_rollback::host_live_package_proof();
+            if(native_guest_motion::millis()>=pending_zulus->deadline||!remote_binding_current(pending_zulus->request,false)||
+               (current&&!(current->package.base==pending_zulus->saved))){pending_zulus.reset();refused();}}
+        catch(...){pending_zulus.reset();refused();}
+    }
     if(!pending_remote||remote_execution||active)return;
     // Called only AFTER the actual Registry/bridge visitor and exclusive
     // typed Window unwind. Consume the selected request exactly once.
@@ -330,9 +458,12 @@ void tick_remote()noexcept{
         if(!remote_binding_current(selected,true)){refused();return;}
         auto* guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
         if(!guide){refused();return;}
-        const auto topic=selected.paid?paid_topic:remote_topic;
-        auto before=inspect_remote(*guide,topic,selected.money);if(!before){refused();return;}
-        const auto* rule=find(topic,"11");const auto translation=StringTable().translate(rule->translation.data());
+        const auto topic=selected.zulus?zulus_topic:selected.paid?paid_topic:remote_topic;
+        auto zulus=selected.zulus?inspect_zulus(*guide):std::nullopt;
+        if(selected.zulus&&(!zulus||!zulus_current(selected,*zulus))){refused();return;}
+        auto before=selected.zulus?std::optional<NativeRoute>(std::move(zulus->native)):inspect_remote(*guide,topic,selected.money);
+        if(!before){refused();return;}
+        const auto* rule=find(topic,selected.zulus?"1":"11");const auto translation=StringTable().translate(rule->translation.data());
         if(!translation.c_str()||rule->translation==translation.c_str()){refused();return;}
         const std::string slot=std::string(Core.UserName)+" - "+translation.c_str();
         if(!stock_save_request::valid_slot(slot)){refused();return;}
@@ -342,21 +473,29 @@ void tick_remote()noexcept{
         // Actual original player phrase helper, actual actor0 and guide.
         // The helper invokes only the source-pinned scenario autosave, no
         // fabricated save name, checkpoint, Lua call or direct travel.
-        before->save->Action(g_actor,before->guide,rule->topic.data(),rule->phrase.data());
+        if(selected.zulus){
+            // CAI_PhraseDialogManager::AnswerPhrase draws once even when
+            // the verified stock predicate admits exactly one NPC line.
+            (void)Random.randI(0,1);
+            before->save->Action(before->guide,g_actor,rule->topic.data(),rule->phrase.data()); // original NPC answer
+        }
+        else before->save->Action(g_actor,before->guide,rule->topic.data(),rule->phrase.data());
         const bool same_scene=remote_binding_current(selected,false);
         if(!execution.escrow.consume(attempt.settled(),same_scene)||!same_scene){refused();return;}
         remote_execution=nullptr;active=nullptr;
-        if(selected.paid){
+        if(selected.paid||selected.zulus){
             const auto saved=party_rollback::host_live_package_proof();
-            if(!execution.wallet||execution.wallet!=selected.money||!saved||saved->package.campaign!=selected.scope.member.campaign()||
+            if((selected.paid&&(!execution.wallet||execution.wallet!=selected.money))||!saved||saved->package.campaign!=selected.scope.member.campaign()||
                !bootstrap::newer(saved->package.base,selected.accepted.lease().offer().base)||
                saved->package.base.level!=selected.accepted.lease().offer().base.level){refused();return;}
             // No call to the original fee/helper on an expired actor. Retain
             // only the exact old choice and newly published pre-fee base;
             // the same member's newly admitted native role must rebind.
-            pending_paid.emplace(PaidPending{std::move(selected),saved->package.base,native_guest_motion::millis()+120000});
-            native::talk_local(journal_view::tr(dialogue_hud::russian(),"Guide: waiting for the requesting player to reconnect and approach again.",
-                u8"Проводник: ждём переподключения и возвращения игрока к проводнику."));return;
+            const bool ask_zulus=selected.zulus;
+            auto& target=ask_zulus?pending_zulus:pending_paid;
+            target.emplace(PaidPending{std::move(selected),saved->package.base,native_guest_motion::millis()+120000});
+            native::talk_local(journal_view::tr(dialogue_hud::russian(),ask_zulus?"Zulus: reconnect and talk again to answer the original question.":"Guide: waiting for the requesting player to reconnect and approach again.",
+                ask_zulus?u8"Зулус: переподключитесь и продолжите исходный разговор.":u8"Проводник: ждём переподключения и возвращения игрока к проводнику."));return;
         }
         // Old guest lifetime is retired. Refetch the actual surviving guide
         // and full original conditions on the new durable common checkpoint;
@@ -380,6 +519,71 @@ void tick_remote()noexcept{
         if(began_reply){tq_native::corrupt.store(true);native::invalidate_journal_observation();native::fence_dropin_base();}
         refused();
     }
+#endif
+}
+bool zulus_finished_opening(const CGameObject& proposed)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{
+        if(!g_pGameLevel)return false;
+        auto* zulus=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(proposed.ID()));
+        if(!zulus||zulus!=&proposed||zulus->cNameSect()!="jup_b15_zulus"||zulus->GetStartDialog()!=zulus_start.data()||!g_actor||
+           !tq_native::story_callbacks_readable(*g_actor)||!tq_native::stock_story_queue_idle(*g_actor))return false;
+        const auto profile=zulus->CharacterInfo().OXRMP_SpecificCharacterId();
+        const auto known=tq_native::canonical_info(*g_actor);
+        if(profile!="jup_b15_zulus"||!known||!known->count(std::string(zulus_finished_intro))||!known->count(std::string(zulus_setup))||
+           !tq_native::current_story_source(std::string(zulus_setup)))return false;
+        const auto* source=tq_native::unique<CPhraseDialog>(zulus_start.data());
+        if(!source||!source->_xml||stock_registry_xml::source(source->_xml->m_xml_file_name)!=&stock_registry_xml::sources[2]||
+           !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[2].path,stock_registry_xml::sources[2].pin))return false;
+        // Exact stock greeting: root repeats the existing setup info (no
+        // new receive); the already completed drinking/cutscene condition
+        // selects silent member 2 then actual passive NPC answer 21.
+        CPhraseDialog actual;actual.Load(zulus_start.data());return exact_loaded_xml(zulus_start,2,actual);
+    }catch(...){return false;}
+#else
+    (void)proposed;return false;
+#endif
+}
+bool zulus_resume_ready(const guest_story::Scope& scope,const CGameObject& guide,const checkpoint_transfer::NativeReceipt& receipt)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{
+        if(!pending_zulus||pending_zulus->request.guide!=&guide||!new_zulus_role(*pending_zulus,scope,receipt))return false;
+        const auto stock=inspect_zulus(guide);return stock&&zulus_current(pending_zulus->request,*stock);
+    }catch(...){return false;}
+#else
+    (void)scope;(void)guide;(void)receipt;return false;
+#endif
+}
+bool finish_zulus(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide,
+                  const checkpoint_transfer::NativeReceipt& receipt,bool confirm)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    bool started=false;
+    try{
+        if(!zulus_resume_ready(scope,guide,receipt)||accepted.request().verb!=native_guest_dialogue::Verb::choose||
+           !accepted.live(native_guest_motion::millis())||!accepted.lease().body_lifetime().same(scope.lease_life)||
+           !accepted.lease().control_lifetime().same(receipt.link_lifetime()))return false;
+        const auto stock=inspect_zulus(guide);if(!stock||!zulus_current(pending_zulus->request,*stock))return false;
+        auto selected=std::move(*pending_zulus);pending_zulus.reset(); // one exact resumed member choice
+        if(!confirm)return true; // actual stock phrase 12 has no action or flag
+        const auto rows=tq_native::canonical_info_rows(*g_actor);if(!rows)return false;
+        const auto earliest=Level().GetGameTime();tq_native::EffectWindow effect;started=true;
+        // Genuine original member 11 after the NPC's earlier verified save.
+        // Canonical actor0 is the stock script owner; the actual original
+        // cutscene and group level changer respond to its native info call.
+        stock->native.reply->Action(g_actor,stock->native.guide,zulus_topic.data(),"11");
+        if(!remote_binding_current(selected.request,false)||!g_actor->HasInfo(zulus_flag.data()))throw std::runtime_error("stock Zulus continuation scope");
+        const auto written=tq_native::canonical_info_rows(*g_actor);
+        if(!written||!typed_stock_quest::metadata::exact_info_append(*rows,*written,zulus_flag,earliest,Level().GetGameTime()))
+            throw std::runtime_error("stock Zulus continuation readback");
+        if(!stock_quest::refresh_canonical_journal())native::invalidate_journal_observation();
+        tq_native::managed_conversations().invalidate_after_write();
+        Msg("OXRMP: original guest Zulus departure confirmed after verified NPC save and member rejoin");return true;
+    }catch(...){
+        if(started){pending_zulus.reset();tq_native::corrupt.store(true);native::invalidate_journal_observation();native::fence_dropin_base();}
+        refused();return false;
+    }
+#else
+    (void)accepted;(void)scope;(void)guide;(void)receipt;(void)confirm;return false;
 #endif
 }
 bool paid_wallet_contact(const guest_story::Scope& scope,const CGameObject& guide)noexcept{
@@ -496,7 +700,8 @@ Guard::Guard(const char* topic,const char* phrase,const CGameObject* first,const
         if(!text.c_str()||rule_->translation==text.c_str())return;
         const std::string slot=std::string(Core.UserName)+" - "+text.c_str();
         if(!stock_save_request::valid_slot(slot))return;
-        actor_=first;npc_=second;scene_=g_pGameLevel;npc_id_=second->ID();actor_birth_=first->spawn_time();npc_birth_=second->spawn_time();
+        actor_=npc_save(*rule_)?second:first;npc_=npc_save(*rule_)?first:second;scene_=g_pGameLevel;
+        npc_id_=npc_->ID();actor_birth_=actor_->spawn_time();npc_birth_=npc_->spawn_time();
         scene_serial_=private_route_native::scene_serial(&Level());load_=managed_scripted_emission::native_load_serial();
         if(!scene_serial_||!load_)return;
         attempt_=std::make_unique<Attempt>(slot,psActorFlags.test(AF_IMPORTANT_SAVE));active=attempt_.get();denied_=false;
@@ -513,7 +718,7 @@ bool Guard::finish()noexcept{
     try{ok=!denied_&&attempt_&&active==attempt_.get()&&attempt_->settled()&&scene_==g_pGameLevel&&
         scene_serial_==private_route_native::scene_serial(&Level())&&load_==managed_scripted_emission::native_load_serial()&&
         g_actor==actor_&&Level().Objects.net_Find(npc_id_)==npc_&&actor_->spawn_time()==actor_birth_&&npc_->spawn_time()==npc_birth_&&
-        exact_owner(*rule_,actor_,npc_);}catch(...){}
+        exact_owner(*rule_,npc_save(*rule_)?npc_:actor_,npc_save(*rule_)?actor_:npc_);}catch(...){}
 #endif
     if(attempt_&&active==attempt_.get())active=nullptr;
     if(!ok)refused();return ok;

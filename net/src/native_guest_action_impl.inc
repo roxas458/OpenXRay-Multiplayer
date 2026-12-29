@@ -288,6 +288,7 @@ native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_
 bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,native_guest_action::Verb verb)const{
     namespace na=native_guest_action;
     if(na::subscription(verb))return true;
+    if(na::repair_verb(verb))return false; // original mechanic quote exists only on signed OI
     if(na::typed_box_verb(verb))return false; // only signed OI with exact native source edition
     if(na::corpse_gear_verb(verb))return false; // only the signed OI exact source edition may admit this operation
     if(na::shared_quest_pickup_verb(verb))return false; // signed native OI only

@@ -160,6 +160,7 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
     value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=value.weapon_mode_available=value.shared_quest_pickup_available=false;
+    value.repair_quote.reset();
     value.box_weapon_available=value.box_ammo_available=false;
     value.box_weapon_section=native_weapon::Section::none;value.box_ammo_type=native_weapon::Ammo::none;value.box_ammo_count=0;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
@@ -178,6 +179,13 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
             value.shared_quest_pickup_available=inv.stamp->value.shared_quest_pickup_available;
             value.box_weapon_available=inv.stamp->value.box_weapon_available;
             value.box_ammo_available=inv.stamp->value.box_ammo_available;
+            // The action summary has no condition or wallet field.
+            // Never re-advertise the preceding pre-repair quote merely
+            // because its counts/slots match the historical paid result.
+            if(!value.native_repair_paid||(inv.stamp->value.repair_quote&&
+               inv.stamp->value.repair_quote->money==value.repair_money_after&&
+               inv.stamp->value.repair_quote->logical!=value.native_repair_paid->logical))
+                value.repair_quote=inv.stamp->value.repair_quote;
             value.box_weapon_section=inv.stamp->value.box_weapon_section;value.box_ammo_type=inv.stamp->value.box_ammo_type;value.box_ammo_count=inv.stamp->value.box_ammo_count;
             // A read-only reply can carry the latest actual condition
             // readback. An applied receipt keeps the exact historical

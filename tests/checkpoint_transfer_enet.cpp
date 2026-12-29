@@ -40,6 +40,7 @@ int main(int argc,char** argv){
     return 0; // the authenticated preflight has no portable insecure fallback
 #else
     const bool delayed_role=argc==4&&std::string_view(argv[1])=="--delayed-role-interest";
+    const bool pre_or_reconnect=argc==2&&std::string_view(argv[1])=="--pre-or-reconnect";
     const auto fixed_secondary=delayed_role?std::stoul(argv[2]):0;
     const auto relay_port=delayed_role?std::stoul(argv[3]):0;
     CHECK(!delayed_role||(fixed_secondary>1024&&fixed_secondary<=65535&&relay_port>1024&&relay_port<=65535&&relay_port!=fixed_secondary));
@@ -47,7 +48,8 @@ int main(int argc,char** argv){
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"transfer-fixture"),wire_version};
     // The additional relay fixture may run alongside the original tests,
     // but must never share their protected enrollment namespace.
-    const personal::Guid campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}:personal::Guid{90217,44411};
+    const personal::Guid campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}:
+        pre_or_reconnect?personal::Guid{90219,44411}:personal::Guid{90217,44411};
     // Explicit Windows fixture only. Auth enrollment has a fresh random
     // stable member and deletes only its exact created private test record.
     auto invitation=ra::enroll_host(profile,campaign,true);CHECK(invitation);
@@ -389,6 +391,12 @@ int main(int argc,char** argv){
               native_guest_motion::exact_scope(notice->scope(),*role_request)&&
               !primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum)&&
               !reader.acknowledge_checkpoint_native_late_first({},*notice));
+        // A real notice alone can never retire the old link and strand a
+        // provisional member before its exact local invitation is durable.
+        CHECK(!reader.acknowledge_checkpoint_native_late_first(source_local,*notice)&&
+              !reader.persist_checkpoint_transfer_member(false));
+        CHECK(reader.persist_checkpoint_transfer_member(true)&&
+              ra::load(ra::Role::guest,profile,campaign,invitation->member,true));
         CHECK(reader.acknowledge_checkpoint_native_late_first(source_local,*notice)&&!reader.acknowledge_checkpoint_native_late_first(source_local,*notice));
         CHECK(attached_wait([&]{(void)publish_descriptor();return primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum);}));
         CHECK(!primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum+1)&&
@@ -409,6 +417,11 @@ int main(int argc,char** argv){
           !primary.native_guest_role_current(*lease)&&!primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true));
     auto wrong_solved=*initial_solved;wrong_solved.sample->pitch=1;
     CHECK(!reader.acknowledge_checkpoint_native_role(source_local,*initial_role,wrong_solved)&&
+          !reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved)&&
+          !reader.persist_checkpoint_transfer_member(false));
+    CHECK(reader.persist_checkpoint_transfer_member(true)&&
+          ra::load(ra::Role::guest,profile,campaign,invitation->member,true));
+    CHECK(!reader.acknowledge_checkpoint_native_role(source_local,*initial_role,wrong_solved)&&
           reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved));
     CHECK(attached_wait([&]{return primary.native_guest_role_current(*lease).has_value();}));
     CHECK(!primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true)&&
@@ -423,6 +436,47 @@ int main(int argc,char** argv){
     // separate OR publisher from this fixture, drives the authenticated
     // feedback lane only after both native role and NativeReceipt exist.
     const auto approval=reader.checkpoint_native_guest_receipt();
+    if(pre_or_reconnect){
+        // A genuine old locally acknowledged native role may be retired by
+        // a new host writer BEFORE the guest ever subscribes to OR. The
+        // successor fixture provides genuinely different immutable bytes;
+        // it does not pretend to run the stock ALife save machinery.
+        CHECK(approval&&approval->live()&&!reader.checkpoint_native_motion_view(source_local));
+        CHECK(primary.stop_attached_checkpoint_transfer_listener(attachment_owner.mark())&&!attached_receipt.live());
+        CHECK(primary_wait([&]{return !reader.active()&&!approval->live();}));
+        // Recreate the local credential from the protected vault, not the
+        // original in-memory invitation or old native socket/receipt.
+        auto saved_credential=ra::load(ra::Role::guest,profile,campaign,invitation->member,true);
+        CHECK(saved_credential&&saved_credential->durable());
+        auto changed_image=std::make_shared<Bytes>(image);changed_image->back()^=1;
+        std::shared_ptr<const Bytes> successor_image=changed_image;changed_image.reset();
+        auto successor=base;++successor.generation;successor.receipt=ct::fingerprint(successor_image->data(),successor_image->size());
+        CHECK(bootstrap::newer(successor,base));
+        lifetime::Owner successor_listener,successor_source;
+        CHECK(primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,successor,907,
+              "127.0.0.1",{host_credential},successor_listener.mark(),true)&&
+              primary.publish_attached_checkpoint_transfer(successor_listener.mark(),profile,campaign,successor,
+                  content,successor_image,successor_source.mark()));
+        Endpoint returning;
+        CHECK(returning.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+        auto successor_wait=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
+            while(std::chrono::steady_clock::now()<end){
+                if(!primary.pump_attached_checkpoint_transfer_listener(successor_listener.mark()))return false;
+                returning.poll();if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }return false;};
+        CHECK(successor_wait([&]{return returning.checkpoint_transfer_selection().has_value();}));
+        const auto next_offer=returning.checkpoint_transfer_selection();
+        CHECK(next_offer&&next_offer->offer.base==successor&&!(next_offer->offer.token==attached_offer->offer.token)&&
+              returning.authorize_checkpoint_transfer(*next_offer,content,saved_credential,true)&&
+              successor_wait([&]{return returning.received_checkpoint_transfer().has_value();}));
+        const auto returned=returning.received_checkpoint_transfer();
+        CHECK(returned&&returned->live()&&observer_action::same(returned->member(),attached_receipt.member())&&
+              *returned->image()==*successor_image&&!returning.checkpoint_native_guest_receipt()&&
+              !returning.ready()&&!returning.is_ready()&&primary.checkpoint_native_host_receipts().empty()&&
+              !approval->live()&&!attached_receipt.live());
+        std::cout<<"CHECKPOINT_PRE_OR_DURABLE_RECONNECT_OK exact saved member, fresh bytes/token, old role absent\n";
+        return 0;
+    }
     CHECK(approval&&reader.bind_checkpoint_native_motion_guest(*approval,*live,source_local,initial_role->scope));
     std::uint64_t step=12;
     auto native_tick=[&]{

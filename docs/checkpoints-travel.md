@@ -242,6 +242,22 @@ stock diagnostic/news callback addressing `db.actor` is not replayed for a
 foreign player; actual personal balance is authoritative. A failed preflight
 performs no debit or travel effect. Any uncertain terminal mutation freezes
 the common campaign for verified rollback to the actual pre-fee common save.
-Other paid branches and Zulus retain the host path. Both remote paths and
+Both original Zulus autosaves are NPC-side phrases (not player
+utterances). The host guard now correctly verifies the reversed speaker
+order. The remote original incomplete expedition (one or two recruited
+members, canonical story actor owns the original scientific suit, finished
+intro, no surge, actual active Pripyat-group task) also follows the real
+stock conversation: the member first speaks phrase 0; Zulus's actual phrase
+1 invokes the original scenario-autosave. After exact common publication
+and retirement, only the same member's newly admitted role with that exact
+checkpoint may approach Zulus again (within two minutes). The retained
+NPC answer is displayed as the first line and only its original 11/12
+choices are offered. Declining changes no flag. Confirming invokes actual
+stock member phrase 11, including the authored group-completion info and
+stock dialogue close. The mounted original cutscene and group arrival
+logic remain responsible for entering the underground. The full three-NPC
+expedition's original immediate disable-UI action still needs independent
+binding proof for remote guests; its original host path remains intact.
+Other paid branches also retain the host path. Remote routes and the
 four-player end-to-end scripted journey require actual Windows campaign
 testing; the source regressions are not gameplay acceptance.

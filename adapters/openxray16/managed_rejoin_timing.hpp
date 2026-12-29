@@ -17,6 +17,13 @@ inline constexpr unsigned credential_fast_attempts=3;
 constexpr std::uint64_t credential_retry_delay_ms(unsigned attempted)noexcept{
     return attempted<credential_fast_attempts?1000:10000;
 }
+// Pending role/late-enrollment setup has a short existing deadline (the
+// signed late-first notice only lives for ten seconds). Keep protected
+// write/readback retries paced at one second inside that original window;
+// a ten-second backoff could otherwise prevent the fourth attempt entirely.
+// This is NOT a link/role/notice lifetime or a new connection attempt.
+inline constexpr std::uint64_t pending_credential_retry_ms=1000;
+constexpr std::uint64_t pending_credential_retry_delay_ms()noexcept{return pending_credential_retry_ms;}
 // A refused or briefly unavailable remote host can fail a probe immediately.
 // Preserve four quick LAN reconnect opportunities, but don't spend all 60
 // attempts before the allowed stock map load plus new common writer finish.

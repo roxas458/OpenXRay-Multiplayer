@@ -23,7 +23,7 @@ assert 'const auto* registry_rule=script_dialogue::commit_rule(v->proof.scope.sc
 assert 'gate().finish(receipt,fresh,*after' in a and 'stock_quest::refresh_canonical_journal()' in a
 assert 'metadata::exact_info_append(*before_passive_info,*now_info,d.give_info,primary_time,primary_end)' in a
 assert 'contact(*guest,after->context,*scope,registry_effect)' in a
-assert 'capability=0x4f435051u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f435052u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 fixture=read('tests/stock_dialogue_graph.cpp')
 assert 'debt.begin_topics({report},now)' in fixture and 'debt.choose(report,offer->token,topic,now)' in fixture
 assert 'result->quest->phrase=="1"' in fixture and '!debt.choose(report,offer->token,topic,now)' in fixture

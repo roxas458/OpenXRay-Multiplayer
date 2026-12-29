@@ -171,6 +171,67 @@ bool remote_medusa_belt_ready(Row& r,const personal::State& state,u64 step,bool 
     return active.custody.medusa_belt_source(role,state,equip)&&r.managed->ruck->can_change_medusa_belt(state,equip,
         [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
 }
+// Only the actually aimed and registered original Cardan may issue an
+// owner-specific repair quote. A remote caption/ID, another mechanic, host
+// open trade, hostile/closed contact, or ambiguous stock identity fails.
+std::optional<stock_repair_native::Contact> remote_repair_contact(Row& r){
+    if(!managed_pickup_origin(r)||!g_actor||!g_pGamePersistent||!Level().name().c_str()||
+       std::strcmp(Level().name().c_str(),"zaton")||!r.participant||!r.participant->actor_)return {};
+    auto& a=*r.participant->actor_;auto* physics=a.character_physics_support();auto* mv=physics?physics->movement():nullptr;
+    if(a.IsTalking()||a.IsTrading()||!a.cam_FirstEye()||a.cam_FirstEye()!=a.cam_Active()||!mv||mv->BoxID()>=3||
+       !pSettings||!pSettings->line_exist("actor","camera_height_factor"))return {};
+    Fvector extent;mv->Box().getsize(extent);const auto* raw=pSettings->r_string("actor","camera_height_factor");
+    const auto height=raw?guest_actor::view_contract::height_config(raw,extent.y,cammera_into_collision_shift):std::nullopt;
+    if(!height||pSettings->r_float("actor","camera_height_factor")!=height->factor)return {};
+    namespace geom=resident::reach_geometry;geom::Eye eye;eye.origin=eye.foot=a.Position();eye.origin.y+=height->height;
+    eye.direction=a.cam_FirstEye()->Direction();const auto len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
+    collide::rq_result ray{};
+    if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,ray,&a)||!ray.O||
+       !std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f)return {};
+    auto* npc=smart_cast<CAI_Stalker*>(ray.O);
+    if(!npc||typeid(*npc)!=typeid(CAI_Stalker)||!npc->cNameSect().c_str()||
+       std::strcmp(npc->cNameSect().c_str(),stock_repair_native::mechanic)||!npc->ID()||npc->ID()==UINT16_MAX||
+       !npc->Local()||!npc->getReady()||!npc->is_spawned()||!npc->getEnabled()||npc->getDestroy()||npc->object_removed()||npc->H_Parent()||
+       !npc->g_Alive()||!npc->IsTalkEnabled()||npc->IsTalking()||npc->IsTrading()||!npc->SpecificCharacter().upgrade_mechanic()||
+       Level().Objects.net_Find(npc->ID())!=npc||npc->Position().distance_to_sqr(a.Position())>4.f)return {};
+    const auto relation=npc->tfGetRelationType(&a);if(relation!=ALife::eRelationTypeFriend&&relation!=ALife::eRelationTypeNeutral)return {};
+    auto* local=server_.GetServerClient();auto* stock=dynamic_cast<const CSE_ALifeHumanStalker*>(server_.ID_to_entity(npc->ID()));
+    const auto& sim=ai().alife();
+    if(!local||!local->flags.bLocal||!local->flags.bConnected||server_.ID_to_client(local->ID)!=local||!stock||
+       !campaign_native::host_world_row(stock,local,sim.objects().object(npc->ID(),true),ai().game_graph(),npc->ID(),npc->cNameSect().c_str(),npc->story_id(),Level().name().c_str())||
+       stock->m_alife_simulator!=&sim||!stock->g_Alive()||stock->ID_Phantom!=UINT16_MAX||sim.graph().level().object(npc->ID(),true)!=stock||
+       stock->o_Position.distance_to_sqr(npc->Position())>1.f||!npc->CharacterInfo().Profile().c_str()||
+       std::strcmp(npc->CharacterInfo().Profile().c_str(),stock_repair_native::mechanic)||
+       npc->Community()!=stock->m_community_index||npc->Rank()!=stock->CSE_ALifeTraderAbstract::m_rank||npc->Reputation()!=stock->m_reputation)return {};
+    Fvector center;npc->Center(center);const auto* mesh=Level().ObjectSpace.GetStaticModel();
+    if(!mesh||!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,npc->Position(),center,
+       [&](ISpatial& row){auto* obj=row.dcast_GameObject();return obj!=npc&&obj!=&a&&resident::dynamic_walk::stock_blocker(row);}))return {};
+    const auto identity=stock_registered_contact::review(*npc,*npc,*stock);if(!identity)return {};
+    const auto discount=stock_repair_native::current_discount(*g_actor);if(!discount)return {};
+    return stock_repair_native::Contact{static_cast<const CGameObject*>(npc),static_cast<const CSE_Abstract*>(stock),*identity,npc->ID(),npc->spawn_time(),*discount};
+}
+std::optional<stock_repair_native::Offer> remote_repair_offer(Row& r,const personal::State& prior){
+    const auto contact=remote_repair_contact(r);if(!contact)return {};
+    const auto quote=r.managed->ruck->repair_quote(prior,contact->discount,[&](const auto& e){return exact_supply(r,e);},
+        [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+    return quote?std::optional<stock_repair_native::Offer>{stock_repair_native::Offer{*contact,*quote}}:std::nullopt;
+}
+void remote_repair_readiness(Row& r,const personal::State& prior,native_guest_action::Outcome& value){
+    auto& active=*r.managed->remote_active;
+    if(!managed_pickup_origin(r)||prior.outfit||prior.detector||prior.belt||prior.native_worn){
+        active.repair_offer.reset();active.repair_probe_at=0;return;
+    }
+    const auto now=managed_action_now();
+    if(!active.repair_probe_at||now<active.repair_probe_at||now-active.repair_probe_at>=350){
+        const auto offered=remote_repair_offer(r,prior);
+        if(!offered||!active.repair_offer||!(*offered==*active.repair_offer)){
+            active.repair_offer.reset();
+            if(offered&&active.box_edition!=UINT64_MAX){++active.box_edition;active.repair_offer=offered;}
+        }
+        active.repair_probe_at=now;
+    }
+    if(active.repair_offer&&native_repair::project(prior,active.repair_offer->quote))value.repair_quote=active.repair_offer->quote;
+}
 // Passive ordinary Echo/Jellyfish pickup uses the stock installed recipe
 // and actual native actor origin. A working Echo is retained unchanged
 // during the Jellyfish credit; unrelated active gear is still fenced.
@@ -344,7 +405,10 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
     value.weapon_cycle_available=!worn&&!p.wound_medicine_.active()&&bool(managed_supply::hand::project_cycle(actual));
     value.weapon_mode_available=!worn&&!p.wound_medicine_.active()&&r.managed->ruck->can_cycle_weapon_mode(actual,
         [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);});
-    if(!worn&&!p.wound_medicine_.active())remote_box_readiness(r,actual,step,value);
+    if(!worn&&!p.wound_medicine_.active()){
+        remote_box_readiness(r,actual,step,value);
+        remote_repair_readiness(r,actual,value);
+    }
     if(!active.inventory_medkit&&!active.inventory_drop&&!active.inventory_pickup&&!active.host_menu_transfer&&!active.host_credit&&managed_pickup_origin(r)){
         // The original Lua identity/marker witness is intentionally bounded.
         // On press, begin() re-borrows the exact current offered object.
@@ -370,6 +434,42 @@ native_guest_action::Outcome remote_inventory_fault(Row& r){
         party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),r.managed->exact.world);
     }
     return {na::Status::recovery};
+}
+native_guest_action::Outcome remote_inventory_repair(Row& r,const personal::State& before,u64 step,const native_guest_action::Outcome& readiness){
+    namespace na=native_guest_action;namespace gear=managed_supply::reload;
+    const auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
+    auto& active=*r.managed->remote_active;const auto offer=active.repair_offer;
+    if(!offer||!readiness.repair_quote||!denied.repair_quote||!(offer->quote==*readiness.repair_quote)||!(offer->quote==*denied.repair_quote)||
+       !remote_inventory_mutation_ready(r,before,step)||!remote_native_inventory::available(na::Verb::repair_passive,denied))return denied;
+    const auto live=remote_repair_offer(r,before);const auto peers=remote_inventory_peers(r,step);
+    if(!live||!(*live==*offer)||!peers)return denied;
+    auto* stock=dynamic_cast<const CSE_ALifeCreatureActor*>(server_.ID_to_entity(0));
+    auto* merchant=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer->contact.id));
+    auto* npc=dynamic_cast<const CSE_ALifeHumanStalker*>(server_.ID_to_entity(offer->contact.id));
+    if(!stock||!merchant||!npc||static_cast<const CGameObject*>(merchant)!=offer->contact.object||
+       static_cast<const CSE_Abstract*>(npc)!=offer->contact.entity||!g_actor||g_actor->get_money()!=stock->m_dwMoney||
+       merchant->get_money()!=npc->m_dwMoney)return denied;
+    const auto host_money=stock->m_dwMoney,npc_money=npc->m_dwMoney;
+    const auto role=r.managed->role_life.mark();auto& bag=*r.managed->ruck;const auto birth=bag.pickup_bag();
+    if(!gear::journal().begin(role))return denied;
+    try{
+        const auto result=bag.repair_passive(before,offer->quote,offer->contact.discount,
+            [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+        const auto others=remote_inventory_peers(r,step);
+        if(result.status==gear::Status::recovery||!result.state||!gear::journal().owns(role)||!bag.pickup_bag().same(birth)||
+           !complete_supply_scene(r)||!others||!same_independent_equipment_peers(*peers,*others)||
+           server_.ID_to_entity(0)!=stock||!g_actor||g_actor->get_money()!=host_money||stock->m_dwMoney!=host_money||
+           Level().Objects.net_Find(offer->contact.id)!=merchant||server_.ID_to_entity(offer->contact.id)!=npc||
+           merchant->get_money()!=npc_money||npc->m_dwMoney!=npc_money)return remote_inventory_fault(r);
+        if(result.status==gear::Status::applied&&!active.custody.note_repair(role,before,offer->quote,*result.state))return remote_inventory_fault(r);
+        const auto after=remote_inventory_capture(r,step);
+        if(!after||!(*after==*result.state)||(result.status==gear::Status::denied&&!(*after==before))||!gear::journal().finish(role))return remote_inventory_fault(r);
+        if(result.status==gear::Status::denied)return remote_inventory_outcome(r,before,step,na::Status::denied);
+        active.repair_offer.reset();active.repair_probe_at=0;
+        auto reply=remote_inventory_outcome(r,*after,step,na::Status::applied);
+        reply.native_repair_paid=offer->quote;reply.repair_money_after=*after->money;
+        return na::matches_verb(na::Verb::repair_passive,reply)?reply:remote_inventory_fault(r);
+    }catch(...){return remote_inventory_fault(r);}
 }
 // Reuse the same native stock jacket slot/retained original skin inverse
 // and complete readback as the local provider. The remote Handoff is the
@@ -1024,6 +1124,7 @@ void remote_inventory_frame(Row& r,u64 step){
             active.shared_quest_before=*now;active.shared_quest_offer.reset();active.shared_quest_probe_at=0;
             return {na::Status::pending};
         }
+        if(na::repair_verb(verb))return remote_inventory_repair(r,*now,step,readiness);
         if(verb==na::Verb::fire_pm_flight)return remote_pm_discharge(r,*now,step,accepted);
         if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::weapon_mode_verb(verb)||na::jacket_active_verb(verb)||na::echo_active_verb(verb)||na::medusa_belt_verb(verb))return remote_inventory_gear(r,*now,step,verb);
         if(remote_native_inventory::drop_supply(verb))return remote_inventory_drop_begin(r,*now,step,verb);

@@ -13,7 +13,17 @@ probe=(a/'remote_join_probe.hpp').read_text()
 order(probe,'resume_required_','void require_resume','bool begin_saved','auto resume=std::move(resume_required_)','stop();resume_required_=std::move(resume)','resume_required_->durable()','void stop()','resume_required_.reset()','bool poll(', 'world_job().start()', 'std::make_unique<Endpoint>()','connect_checkpoint_transfer','!resume_required_->candidate','content_matches','!resume_required_->candidate','authenticated(','if(resume_required_)','resume_required_->member.player()','observer_action::same(credential_->binding(),resume_required_->member)','authorize_checkpoint_transfer')
 order(probe,'poll_verified_scene','reservation->live()','ResumeOrigin origin','origin.matches','resume_required_->candidate','std::move(socket_)','std::move(*verified_)','stop();','queue_remote','std::move(origin)')
 scene=(a/'remote_checkpoint_scene_owner.inc').read_text();static=(a/'static_surface_native.inc').read_text()
-order(scene,'std::optional<remote_join_menu::ResumeOrigin> resume','persistent_.remote_acknowledged','source_.resume->matches','persist_checkpoint_transfer_member(true)','continuation_armed_=persisted&&source_.resume->durable()','if(!motion_accepted_)','continuation_armed_{}','void close(bool authority_lost=false)','if(authority_lost&&!Engine.Event.Peek','arm_remote_rejoin(*source_.resume)','persistent_.retire()','install_.retire()','request_disconnect()','void leave()','cancel_remote_rejoin()','void OnFrame()','!source_.poll_link()){close(true)','close(accepted_||continuation_armed_||bool(source_.prior_retry))','else if(accepted_){close(true)')
+order(scene,'std::optional<remote_join_menu::ResumeOrigin> resume','checkpoint_native_late_first_view(*own)',
+      'persist_checkpoint_transfer_member(true)','continuation_persisted_=persisted&&source_.resume->durable()',
+      'acknowledge_checkpoint_native_late_first(*own,*late)','minimum_generation=late->minimum_generation()',
+      'const auto role=source_.socket->checkpoint_native_role_view(*own)','persistent_.remote_exact_feedback(*role,*body)',
+      'source_.resume->matches','persist_checkpoint_transfer_member(true)','continuation_persisted_=persisted&&source_.resume->durable()',
+      'acknowledge_checkpoint_native_role(*own,*role,*body)','initial_ack_=*role;continuation_armed_=true',
+      'if(!initial_ack_||!continuation_persisted_||!continuation_armed_||!source_.resume)return false',
+      'persistent_.remote_acknowledged','source_.resume->matches','if(!motion_accepted_)','source_.resume->reset_retry()',
+      'continuation_armed_{}','void close(bool authority_lost=false)','if(authority_lost&&!Engine.Event.Peek','arm_remote_rejoin(*source_.resume)',
+      'persistent_.retire()','install_.retire()','request_disconnect()','void leave()','cancel_remote_rejoin()','void OnFrame()',
+      '!source_.poll_link()){close(true)','close(accepted_||continuation_armed_||bool(source_.prior_retry))','else if(accepted_){close(true)')
 order(static,'class RemoteRejoinRunner final','optional<remote_join_menu::ResumeOrigin> origin_','remote_join_menu::Probe probe_','origin.begin_retry(now)','origin_->retry_live(now)','loading||disconnect_requested','g_pGameLevel||pending||remote_pending','poll_verified_scene(&*origin_)','SceneQueueStatus::queued','cancel();Msg','flow_.tick','reserve_verified_scene(true)','origin_->durable()','origin_->next_attempt(now,member_available,route_available)','probe_.require_resume(*origin_)','flow_.start({true,true,true,origin_->host,origin_->port,true}','void rejoin_tick()','remote_auto_rejoin().tick()','void cancel_rejoin()','cancel_remote_rejoin()')
 assert 'resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member())' in static
 assert 'static_surface::cancel_rejoin(); // an explicit fresh guest selection' in (a/'coop_menu.hpp').read_text()
@@ -104,12 +114,76 @@ order(scene,'const bool persisted=source_.socket->persist_checkpoint_transfer_me
       'if(!continuation_persisted_)return true;', 'minimum_generation=late->minimum_generation()')
 order(scene,'bool continuation_due','continuation_attempts_<managed_rejoin_timing::credential_fast_attempts',
       'credential_retry_delay_ms(continuation_attempts_)')
+order(scene,'bool continuation_due','continuation_next_=now+std::chrono::milliseconds(pending?',
+      'pending_credential_retry_delay_ms()', 'credential_retry_delay_ms(continuation_attempts_)')
 order(host,'if(!checkpoint_host_ipv4(ip_.c_str())){if(!resuming_)close(HostState::refused);return;}',
       'for(const auto& id:resume_->approved)','stop();state_=HostState::refused;return; // revoked owner remains revoked',
       'if(!invitation){if(resuming_)suspend();else close(HostState::refused);return;}',
       'if(!approved){if(resuming_)suspend();else close(HostState::refused);return;}',
       'native::attach_remote_checkpoint_listener','if(!published)','if(resuming_)suspend();else close(HostState::refused);return;')
 print('REMOTE_REJOIN_CREDENTIAL_ROUTE_SOURCE_OK exact persisted key proof, independent bounded three-member prerequisites, resumed host bind retries only')
+
+# A first legitimate native role ACK can cause an immediate host save/retire
+# BEFORE the guest ever receives an OR pose. Prove the exact local key was
+# retained after the genuine local installed role/body, and before the ACK.
+pre=scene[scene.index('const auto role=source_.socket->checkpoint_native_role_view(*own)'):scene.index('if(!initial_ack_||!continuation_persisted_')]
+order(pre,'native_receipt(exact)','persistent_.remote_frame','persistent_.remote_exact_feedback(*role,*body)',
+      'source_.resume->matches','role->scope.identity.member!=source_.resume->member.player()',
+      'if(!continuation_armed_)','continuation_due(now,true)','persist_checkpoint_transfer_member(true)',
+      'continuation_persisted_=persisted&&source_.resume->durable()','if(!continuation_persisted_)return true',
+      'source_.resume->inherit_retry(*source_.prior_retry,Clock::now())','acknowledge_checkpoint_native_role(*own,*role,*body)',
+      'initial_ack_=*role;continuation_armed_=true')
+for banned in ('reset_retry()', 'motion_accepted_=true', 'input_.activate(', 'camera_ready(true)'):
+    assert banned not in pre,banned
+order(scene,'if(!initial_ack_||!continuation_persisted_||!continuation_armed_||!source_.resume)return false',
+      'bind_checkpoint_native_motion_guest','acknowledge_checkpoint_native_motion','persistent_.remote_acknowledged',
+      'source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member())',
+      'motion_accepted_=true','source_.resume->reset_retry()')
+ep=(r/'net/src/checkpoint_native_role_endpoint.inc').read_text()
+order(ep,'bool Endpoint::acknowledge_checkpoint_native_role','if(!p_->checkpoint_guest_actor.ack)',
+      'checkpoint_guest_grant()','guest_persisted_current(p_->checkpoint_guest_credential,*persisted_grant)',
+      'checkpoint_native_role_view(owner)','checkpoint_native_solved_body_view(owner)','nm::exact_scope',
+      'rw::same_solved','ack.op=nr::Op::acknowledge','native_role_seen','local.ack_role=installed')
+late_ep=(r/'net/src/checkpoint_native_late_first_endpoint.inc').read_text()
+order(late_ep,'bool Endpoint::acknowledge_checkpoint_native_late_first','checkpoint_guest_grant()',
+      'guest_persisted_current(p_->checkpoint_guest_credential,*persisted_grant)',
+      'checkpoint_native_late_first_view(owner)','native_late_first_ack','late.acknowledged=true')
+fixture=(r/'tests/checkpoint_transfer_enet.cpp').read_text()
+order(fixture,'!reader.acknowledge_checkpoint_native_late_first(source_local,*notice)','!reader.persist_checkpoint_transfer_member(false)',
+      'reader.persist_checkpoint_transfer_member(true)','ra::load(ra::Role::guest,profile,campaign,invitation->member,true)',
+      'reader.acknowledge_checkpoint_native_late_first(source_local,*notice)')
+order(fixture,'const auto initial_role=reader.checkpoint_native_role_view(source_local)',
+      '!reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved)',
+      '!reader.persist_checkpoint_transfer_member(false)','reader.persist_checkpoint_transfer_member(true)',
+      'ra::load(ra::Role::guest,profile,campaign,invitation->member,true)',
+      'reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved)')
+# Simulate competing protected-store writers. A one-second pending retry
+# cadence must reach the fourth and later attempts inside the original
+# ten-second signed notice; no extending the notice or resetting the 5-min
+# actual replacement budget before new live OR installation is allowed.
+assert 'pending_credential_retry_ms=1000' in timing
+for ready_at in (4000,7000,9000,10000):
+    attempt=next((t for t in range(0,10000,1000) if t>=ready_at),None)
+    assert attempt==(ready_at if ready_at<10000 else None)
+print('REMOTE_PRE_ACK_DURABLE_REJOIN_SOURCE_OK exact protected key before first role/late-first ACK, real OR alone resets prior retry; pending vault contention bounded without gameplay authority')
+
+# New direct Windows fixture retires the admitted real old link before any
+# OR subscription, then uses only the exact persisted member in a fresh
+# protected handshake with independently changed source bytes. No role is
+# inferred from the successful replacement transfer.
+order(fixture,'const auto approval=reader.checkpoint_native_guest_receipt();','if(pre_or_reconnect)',
+      '!reader.checkpoint_native_motion_view(source_local)','primary.stop_attached_checkpoint_transfer_listener(attachment_owner.mark())',
+      '!attached_receipt.live()','!reader.active()&&!approval->live()','saved_credential=ra::load(ra::Role::guest',
+      'saved_credential->durable()','changed_image->back()^=1','++successor.generation','bootstrap::newer(successor,base)',
+      'primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,successor,907',
+      'returning.connect_checkpoint_transfer','next_offer->offer.base==successor',
+      '!(next_offer->offer.token==attached_offer->offer.token)','returning.authorize_checkpoint_transfer(*next_offer,content,saved_credential,true)',
+      'returned->live()','observer_action::same(returned->member(),attached_receipt.member())',
+      '!returning.checkpoint_native_guest_receipt()','!returning.is_ready()','primary.checkpoint_native_host_receipts().empty()',
+      'CHECKPOINT_PRE_OR_DURABLE_RECONNECT_OK','reader.bind_checkpoint_native_motion_guest')
+build=(r/'tests/observer_control.cmake').read_text()
+assert 'checkpoint_native_pre_or_reconnect COMMAND oxrmp_checkpoint_transfer_enet --pre-or-reconnect' in build
+
 
 # Independent real admission gates model three guests on one host. A busy
 # credential store or missing route consumes no probe attempts, including

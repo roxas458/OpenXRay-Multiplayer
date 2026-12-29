@@ -104,7 +104,8 @@ class Mesh final:public SpatialBase,public RenderableBase {
     bool ordinary_idle_checked_{};
     std::optional<OrdinaryIdleLayout> ordinary_idle_;
     std::array<MotionID,14> idle_torso_cycles_{};std::uint16_t idle_torso_checked_{};
-    std::uint32_t corrected_reload_{}; // exact current OV9 phase receipt, no replay
+    std::uint32_t corrected_reload_{}; // exact current OV9/OG phase receipt, no replay
+    std::uint64_t seeded_paid_reload_{}; // local detached initial phase install for this actual paid serial
     std::uint32_t corrected_death_{}; // one actual finite native phase per OF receipt
 
     // Stock PlayCycle(MotionID) uses CMotionDef::bone_or_part, and BI_NONE
@@ -255,42 +256,42 @@ class Mesh final:public SpatialBase,public RenderableBase {
     }
 
     // Correct only an already started renderer-owned ordinary finite
-    // reload, using the phase from the SAME actual OV9 held/action row.
+    // reload, using the phase from the SAME actual OV9 NPC or signed OG companion held/action row.
     // Never replay a shot, start a clip, control gameplay, or touch a host
     // actor or an unrelated local partition. A late phase never rewinds.
-    void correct_reload_phase(IKinematicsAnimated& anim,const visual_overlay::RenderActionKey& key,const visual_overlay::Row* overlay){
+    bool correct_reload_phase(IKinematicsAnimated& anim,const visual_overlay::RenderActionKey& key,const visual_overlay::Row* overlay){
         if(key.kind!=visual_overlay::Kind::reload||!key.clip||!key.gear.model||!overlay||!overlay->actual||
            !overlay->actual->reload_phase||!overlay->reload_phase_age_ms||
-           !overlay->reload_phase_sequence||overlay->reload_phase_sequence<=corrected_reload_)return;
+           !overlay->reload_phase_sequence||overlay->reload_phase_sequence<=corrected_reload_)return false;
         const auto& p=*overlay->actual->reload_phase;
         if(!visual_overlay::valid(p)||overlay->actual->kind!=key.kind||overlay->actual->clip!=key.clip||
-           overlay->actual->held_model!=key.gear.model)return;
+           overlay->actual->held_model!=key.gear.model)return false;
         const auto mask=visual_overlay::PartMask(1u<<(p.part-1));
-        if(observed_.active_parts()!=mask||!observed_started_||!local_action_.valid())return;
+        if(observed_.active_parts()!=mask||!observed_started_||!local_action_.valid())return false;
         const auto* def=anim.LL_GetMotionDef(local_action_);
         const auto part=u16(p.part-1);
-        if(!def||def->bone_or_part!=part||!(def->flags&esmStopAtEnd))return;
-        const auto* root=anim.LL_GetRootMotion(local_action_);if(!root)return;
+        if(!def||def->bone_or_part!=part||!(def->flags&esmStopAtEnd))return false;
+        const auto* root=anim.LL_GetRootMotion(local_action_);if(!root)return false;
         const float total=root->GetLength(),usable=(std::max)(0.f,total-(SAMPLE_SPF+EPS));
         const auto authored=visual_overlay::capture_reload_phase(0.f,total,0.f,p.part);
-        if(!authored||authored->total_ms!=p.total_ms)return;
-        const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return;
+        if(!authored||authored->total_ms!=p.total_ms)return false;
+        const auto count=anim.LL_PartBlendsCount(part);if(!count||count>32)return false;
         CBlend* b=nullptr;
         for(u32 n=0;n<count;++n){
             auto* actual=anim.LL_PartBlend(part,n);
-            if(!actual||actual->bone_or_part!=part)return;
+            if(!actual||actual->bone_or_part!=part)return false;
             if(actual->channel||actual->motionID!=local_action_||actual->blend_state()!=CBlend::eAccrue)continue;
-            if(b)return;b=actual;
+            if(b)return false;b=actual;
         }
-        if(!b||b->Callback||b->CallbackParam||!b->playing||!b->stop_at_end||b->fall_at_end||b->timeTotal!=total)return;
+        if(!b||b->Callback||b->CallbackParam||!b->playing||!b->stop_at_end||b->fall_at_end||b->timeTotal!=total)return false;
         const auto phase=visual_overlay::advance_reload_phase(p,usable,b->timeCurrent,*overlay->reload_phase_age_ms);
-        if(!phase)return;
+        if(!phase)return false;
         if(*phase>b->timeCurrent){
             b->timeCurrent=*phase;
             b->dwFrame=Device.dwFrame; // this correction already includes this render frame's known residence
         }
         b->speed=float(p.speed_milli)/1000.f;
-        corrected_reload_=overlay->reload_phase_sequence;
+        corrected_reload_=overlay->reload_phase_sequence;return true;
     }
 
     bool correct_remote_death_phase(IKinematicsAnimated& anim,const remote_live_scene::DeathPresentation& receipt){
@@ -403,7 +404,7 @@ public:
                 const auto parts=motion_parts(*anim,*bones,local_action_);
                 retire_parts(*anim,observed_.replace(key,parts));
                 if(!parts)local_action_=MotionID{};
-                observed_started_=false;corrected_death_=0;
+                observed_started_=false;corrected_death_=0;seeded_paid_reload_=0;
             }
             // Replaying the same actual fire clip needs a newly observed
             // genuine stock discharge. The first receipt may coincide with
@@ -482,7 +483,15 @@ public:
             // After all actual native/held/action owners have reserved
             // their parts, fill only a truly unanimated humanoid part.
             if(!monster_model_&&kind!=visual_overlay::Kind::death&&fill_vacant_ordinary_idle(*anim,*bones,held_slot))animated_=true;
-            correct_reload_phase(*anim,key,overlay);
+            const bool corrected_reload=correct_reload_phase(*anim,key,overlay);
+            // The new signed companion path must seed its exact phase
+            // before the detached model is submitted at all. Incompatible
+            // local assets fail closed instead of displaying a replay from
+            // zero. Existing NPC observations keep their original fallback.
+            if(actual_shot&&kind==visual_overlay::Kind::reload&&overlay&&overlay->actual&&overlay->actual->reload_phase){
+                if(corrected_reload)seeded_paid_reload_=actual_shot;
+                if(seeded_paid_reload_!=actual_shot){hide();return;}
+            }
             if(remote_death&&!correct_remote_death_phase(*anim,*remote_death)){hide();return;}
             anim->UpdateTracks();
             if(remote_death&&!correct_remote_death_phase(*anim,*remote_death)){hide();return;}
@@ -837,7 +846,8 @@ class Scene final {
                     }}
             }
             std::optional<visual_overlay::Row> exact;
-            if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
+            if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))
+                exact=paid_party&&combat==paid_party->gear?remote_live_scene::party::companion_overlay(*paid_party,observed):native_combat::overlay(*observed);
             std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;party_gait::Torso torso{};party_gadget::Mount detector{};
             if(paid_party){
                 const auto stamp=paid_party->stamps.find(row.visual);
@@ -1355,7 +1365,7 @@ private:
         const auto& p=*image;auto role=p.names->ack;role.op=native_guest_role::Op::grant;
         if(!rs::follows_grant(role,installed))return out;
         if(!native_pm_presentation::valid(p.own_action))return {};
-        if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty()||p.own_action.serial)return {};
+        if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty()||p.own_action.serial||!p.reload_phase_age_ms.empty())return {};
             for(const auto& row:p.names->rows)if(row.visual)return {};
             return p;}
         const auto& poses=p.poses->frame;
@@ -1382,12 +1392,25 @@ private:
                    row.cm!=pose->cm||row.yaw!=pose->yaw)return {};
             }
         }
+        std::size_t phases=0;
+        for(const auto& row:poses.rows){
+            const auto& stamp=p.stamps.at(row.visual);
+            if(!stamp.reload_phase)continue;
+            ++phases;const auto* gear=nc::match(p.gear,nc::Domain::companion,row.visual,row.model);
+            const auto projected=rs::party::companion_overlay(p,gear);
+            if(!projected||!projected->actual||!projected->actual->reload_phase||!projected->reload_phase_age_ms)return {};
+        }
+        if(phases!=p.reload_phase_age_ms.size())return {};
         for(const auto& name:p.names->rows)if(name.visual&&
             std::none_of(poses.rows.begin(),poses.rows.end(),[&](const auto& row){return row.visual==name.visual&&row.model==name.model;}))return {};
         return p;
     }
     static bool same_remote_party(const remote_live_scene::PartyProjection& a,const remote_live_scene::PartyProjection& b){
-        if(a.serial!=b.serial||!(a.own_action==b.own_action)||a.slots!=b.slots||a.stamps!=b.stamps||bool(a.poses)!=bool(b.poses)||
+        // A phase's known local residence advances between reads within
+        // this same frame. Compare the authenticated stamp and presence,
+        // not an independently advanced millisecond clock.
+        if(a.serial!=b.serial||!(a.own_action==b.own_action)||a.slots!=b.slots||a.stamps!=b.stamps||
+           a.reload_phase_age_ms.size()!=b.reload_phase_age_ms.size()||bool(a.poses)!=bool(b.poses)||
            bool(a.gear)!=bool(b.gear)||bool(a.names)!=bool(b.names))return false;
         if(a.poses&&(a.poses->received!=b.poses->received||a.poses->source_age_ms!=b.poses->source_age_ms||
            a.poses->nominal!=b.poses->nominal||a.poses->frame.rows!=b.poses->frame.rows))return false;

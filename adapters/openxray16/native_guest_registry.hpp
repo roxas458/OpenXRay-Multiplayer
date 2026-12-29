@@ -60,6 +60,9 @@
 #include "host_agent_source.hpp"
 #include "campaign_native.hpp"
 #include "managed_echo_scan_native.hpp"
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+#include "stock_repair_native.hpp"
+#endif
 #include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
@@ -197,6 +200,7 @@ private:
         std::optional<personal::State> shared_quest_before;
         std::optional<stock_quest_pickup::Offer> shared_quest_offer;std::uint64_t shared_quest_probe_at{};
         std::optional<ground_native::BoxOffer> box_offer;std::uint64_t box_edition{},box_probe_at{};
+        std::optional<stock_repair_native::Offer> repair_offer;u64 repair_probe_at{};
         struct HostCreditPeer{Lease lease;lifetime::Mark role,bag;remote_native_bag::Source source;const void* visual{};const void* form{};};
         struct HostCredit{
             ground_native::HostCreditKey key;managed_supply::StockRuck::Withdrawal withdrawal;

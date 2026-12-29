@@ -87,6 +87,17 @@ int main(){
         CHECK(first_dial[0]==120000&&first_dial[1]==26000&&first_dial[2]==160000);
         CHECK(timing::credential_retry_delay_ms(1)==1000&&timing::credential_retry_delay_ms(2)==1000&&
             timing::credential_retry_delay_ms(3)==10000&&timing::credential_retry_delay_ms(UINT32_MAX)==10000);
+        // The signed pending supplemental notice only lasts ten seconds.
+        // Concurrent protected-store contention may outlast the first three
+        // attempts, but not every later paced attempt inside that deadline.
+        CHECK(timing::pending_credential_retry_delay_ms()==1000);
+        std::array<unsigned,3> acknowledged{};
+        const std::array<unsigned,3> vault_ready{4000,7000,9000};
+        for(unsigned t=0;t<10000;t+=timing::pending_credential_retry_delay_ms()){
+            for(unsigned k=0;k<vault_ready.size();++k)if(!acknowledged[k]&&t>=vault_ready[k])acknowledged[k]=t;
+        }
+        CHECK(acknowledged==vault_ready);
+
     }
     // Simultaneous late guests receive independent notices for the same
     // next genuine writer. Only one becomes enrolled there; the other

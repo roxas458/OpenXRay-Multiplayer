@@ -26,7 +26,7 @@ check('stock_party_gait_native.hpp',
 check('remote_npc_display.hpp',
     'leg&&torso&&def&&!(def->flags&esmStopAtEnd)&&def->bone_or_part<MAX_PARTS',
     'const auto* def=anim.LL_GetMotionDef(local_action_);',
-    'if(!def||def->bone_or_part!=part||!(def->flags&esmStopAtEnd))return;',
+    'if(!def||def->bone_or_part!=part||!(def->flags&esmStopAtEnd))return false;',
     'if(!def||!(def->flags&esmStopAtEnd)||!root)return false;',
     'np::capture_cycle(row.clip,0.f,root->GetLength(),0.f,def&&(def->flags&esmStopAtEnd))')
 check('native_death_capture.hpp',

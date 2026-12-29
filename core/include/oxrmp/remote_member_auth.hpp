@@ -59,6 +59,10 @@ bool revoke(Role,const Profile&,personal::Guid campaign,personal::Guid member,bo
 CredentialPtr import_invitation(const Profile&,personal::Guid campaign,std::string_view code,bool locally_confirmed)noexcept;
 CredentialPtr enroll_guest(const Profile&,personal::Guid campaign,personal::Guid member,const Secret&,bool locally_confirmed)noexcept;
 bool persist_guest(const CredentialPtr&,const Grant&,bool locally_confirmed)noexcept;
+// Read-only proof that this exact authenticated guest key was actually
+// retained in the protected local vault. Matching member IDs alone are not
+// sufficient. No implicit enrollment, rewrite or new grant.
+bool guest_persisted_current(const CredentialPtr&,const Grant&)noexcept;
 
 struct Scope {bootstrap::Offer offer;Digest content{};}; // actual selected content SHA-256
 bool valid(const Scope&)noexcept;
@@ -86,6 +90,7 @@ class Grant final {
     Grant(CredentialPtr,Scope,lifetime::Mark,Secret&&);
     friend class Host;friend class Guest;
     friend bool persist_guest(const CredentialPtr&,const Grant&,bool)noexcept;
+    friend bool guest_persisted_current(const CredentialPtr&,const Grant&)noexcept;
     bool live()const noexcept;
 public:
     Grant(const Grant&)=delete;Grant& operator=(const Grant&)=delete;

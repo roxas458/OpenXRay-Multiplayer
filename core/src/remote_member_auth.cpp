@@ -78,7 +78,7 @@ Digest read_digest(codec::Reader& in){Digest out{};std::copy_n(in.d,out.size(),o
 void domain(Bytes& out,std::string_view purpose){
     // Bind the entire mutual proof and application lane to the current
     // checkpoint build contract. Durable invitation/vault identity is unchanged.
-    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-OCPQ-v1";
+    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-OCPR-v1";
     out.insert(out.end(),name.begin(),name.end());out.push_back(0);
     out.insert(out.end(),purpose.begin(),purpose.end());out.push_back(0);
 }
@@ -394,6 +394,12 @@ bool persist_guest(const CredentialPtr& credential,const Grant& grant,bool conse
         return false;
 #endif
     }catch(...){return false;}
+}
+bool guest_persisted_current(const CredentialPtr& credential,const Grant& grant)noexcept{
+    if(!credential||credential!=grant.credential_||credential->role()!=Role::guest||!grant.live())return false;
+    Digest stored{};
+    const bool exact=read_local(Role::guest,credential->binding(),stored)&&constant_equal(stored,Access::key(*credential));
+    wipe(stored.data(),stored.size());return exact;
 }
 Host::Host(CredentialPtr credential,Scope scope,lifetime::Mark link,bool consent,std::uint64_t now)
     :credential_(std::move(credential)),scope_(std::move(scope)),link_(std::move(link)),owner_(std::this_thread::get_id()),started_(now){

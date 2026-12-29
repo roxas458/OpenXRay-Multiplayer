@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/native_repair.hpp"
 #include "pending_inventory_activation.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "managed_world_drop.hpp"
@@ -634,6 +635,19 @@ public:
            !snapshot_live(*base_,owner,before))return false;
         const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
         captured_=audited;return true;
+    }
+    // Only the actual native repair transaction may increase a protected
+    // item's wear; ordinary capture still rejects unreconciled repairs.
+    bool note_repair(lifetime::Mark owner,const personal::State& before,const native_repair::Quote& quote,const personal::State& audited){
+        if(!owns(owner)||!base_||!snapshot_live(*base_,owner,before))return false;
+        const auto next=native_repair::project(before,quote);if(!next||!(*next==audited)||!gift_condition_continuity(audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[&](const auto& item){return item.id==quote.logical;});
+        if(row==audited.items.end())return false;
+        if(row->kind==personal::Kind::jacket&&(!jacket_expected_||jacket_expected_->id!=row->id))return false;
+        static_assert(std::is_nothrow_move_assignable_v<std::optional<personal::State>>);
+        std::optional<personal::State> captured{audited};
+        if(row->kind==personal::Kind::jacket)jacket_expected_=*row;
+        captured_=std::move(captured);return true;
     }
     bool note_weapon_mode(lifetime::Mark owner,const personal::State& before,const personal::State& audited){
         if(!owns(owner)||!base_||!snapshot_live(*base_,owner,before))return false;

@@ -284,6 +284,15 @@ bool Endpoint::acknowledge_checkpoint_native_role(const native_guest_role::Local
         const native_solved_body::Frame& body){
     namespace nr=native_guest_role;namespace nm=native_guest_motion;namespace rw=checkpoint_native_role_wire;namespace ct=checkpoint_transfer;
     try{
+        // A first real local role ACK can lead to immediate host activation
+        // and a stock common save that retires this socket. Require exact
+        // durable readback of its own authenticated key beforehand. Query
+        // the actual fresh role and body *after* the protected OS read.
+        if(!p_->checkpoint_guest_actor.local||!p_->checkpoint_guest_actor.local->same(owner))return false;
+        if(!p_->checkpoint_guest_actor.ack){
+            const auto* persisted_grant=p_->checkpoint_guest_grant();
+            if(!persisted_grant||!remote_member_auth::guest_persisted_current(p_->checkpoint_guest_credential,*persisted_grant))return false;
+        }
         const auto actual=checkpoint_native_role_view(owner);const auto solved=checkpoint_native_solved_body_view(owner);
         const auto* grant=p_->checkpoint_guest_grant();
         if(!actual||!solved||!grant||installed.op!=nr::Op::grant||!nr::valid(installed)||

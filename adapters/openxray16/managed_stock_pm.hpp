@@ -354,6 +354,7 @@ protected:
     virtual bool mode_ready(const CSE_ALifeItem&,const personal::Item&)const=0;
     virtual bool set_mode(CSE_ALifeItem&,const personal::Item&,bool)=0;
     virtual bool set_rounds(CSE_ALifeItem&,const personal::Item&,u8)=0;
+    virtual bool set_repair_condition(CSE_ALifeItem&,const personal::Item&,const personal::Item&)=0;
     virtual bool set_hand(CInventory&,CSE_ALifeItem&,const personal::Item&,bool,std::size_t,std::size_t)=0;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 public:
@@ -581,6 +582,17 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         // Never reconstruct native state, condition or carried contents.
         if(!logical||equipped_)std::terminate();
         row_.id=logical;
+    }
+    bool set_repair_condition(CSE_ALifeItem& base,const personal::Item& prior,const personal::Item& target)override{
+        const auto wear=personal::condition_float(target),old=personal::condition_float(prior);
+        if(equipped_||!wear||!old||!prior.condition_bits||!target.condition_bits||!(row_==prior)||
+           !exact(base,prior.id))return false;
+        auto expected=prior;if(!personal::exact_pm_condition(expected,*wear)||!(expected==target))return false;
+        // Exact original inventory menu SetCondition operation, on THIS
+        // protected passive stock object, followed by its actual CSE mirror.
+        this->SetCondition(*wear);base.m_fCondition=this->GetCondition();row_=target;
+        try{const auto audited=exact(base,target.id);if(audited&&*audited==target)return true;}catch(...){}
+        this->SetCondition(*old);base.m_fCondition=this->GetCondition();row_=prior;return false;
     }
     std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem& base)override{
         if(!equipped_||!row_.rounds||!this->H_Parent()||!this->m_pInventory||!base.owner||

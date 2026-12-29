@@ -30,7 +30,7 @@ assert "f->op==nc::Op::subscribe_reload_phase" in host and "native_combat_reload
 assert "if(!f||!nc::subscription(f->op)" in host # old host ignores unknown optional requests
 assert "phased_&&!reload_phase_snapshot(f.op)" in core
 ordered(core,"inline View presentation(","const bool phase=reload_phase_snapshot(view->op)","if(phase&&elapsed_ms<view_ttl_ms)fresh.local_residence_ms=std::uint16_t(elapsed_ms)","inline std::optional<std::uint16_t> reload_phase_age(","view->source_age_ms[i])+view->local_residence_ms")
-ordered(mesh,"void correct_reload_phase","key.kind!=visual_overlay::Kind::reload","observed_.active_parts()","local_action_","LL_PartBlendsCount","LL_PartBlend","b->Callback","advance_reload_phase","b->timeCurrent","b->dwFrame=Device.dwFrame")
+ordered(mesh,"bool correct_reload_phase","key.kind!=visual_overlay::Kind::reload","observed_.active_parts()","local_action_","LL_PartBlendsCount","LL_PartBlend","b->Callback","advance_reload_phase","b->timeCurrent","b->dwFrame=Device.dwFrame")
 ordered(mesh,"if(!observed_started_&&local_action_.valid()","correct_reload_phase(*anim,key","anim->UpdateTracks()")
 assert "native_combat::renderer_overlay(combat,actual)" in mesh and "reload_phase_age(view,current)" in core
 assert "if(!current_life(r.id,LifePhase::living))continue;" in mesh

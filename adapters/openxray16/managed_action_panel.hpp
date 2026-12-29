@@ -1,11 +1,14 @@
 #pragma once
 #include "oxrmp/native_guest_action.hpp"
+#include "oxrmp/native_quick_use.hpp"
 #include <array>
+#include <algorithm>
 namespace oxrmp::static_surface {
 // Edge-only action input for a locally installed, freshly acknowledged role.
 // A held/unavailable input or stale frame is never queued for the new role.
 class ManagedActionPanel final{
     using Verb=native_guest_action::Verb;using Outcome=native_guest_action::Outcome;
+    std::array<int,8> quick_held_{{-1,-1,-1,-1,-1,-1,-1,-1}};
     std::array<bool,14> held_{};bool focused_{},armed_{},trigger_held_{};
     // Three separate physical edges: C selects a recipe, Z drops it, L
     // picks it up. O uses it and Q takes it from an eligible native box.
@@ -15,7 +18,7 @@ class ManagedActionPanel final{
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         native_guest_action::action_available(verb,*view_)&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
-    void clear()noexcept{box_open_=false;box_number_held_.fill(false);held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=medusa_belt_held_=jacket_active_held_=weapon_pickup_held_=weapon_cycle_held_=ammo_pickup_held_=weapon_mode_held_=false;shared_pickup_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{quick_held_.fill(-1);box_open_=false;box_number_held_.fill(false);held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=medusa_belt_held_=jacket_active_held_=weapon_pickup_held_=weapon_cycle_held_=ammo_pickup_held_=weapon_mode_held_=false;shared_pickup_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){box_open_=false;box_number_held_.fill(false);held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -42,6 +45,19 @@ public:
         if(n>=box_number_held_.size())return;
         auto& held=box_number_held_[n];if(!down){held=false;return;}if(held)return;held=true;
         if(box_open_&&!queued_&&box_slot_available(n))queued_=box_slot(n);
+    }
+    bool release_quick(int key)noexcept{
+        if(key<0)return false;const auto at=std::find(quick_held_.begin(),quick_held_.end(),key);
+        if(at==quick_held_.end())return false;*at=-1;return true;
+    }
+    void quick_press(int key,Verb verb,bool down)noexcept{
+        if(!down){(void)release_quick(key);return;}
+        if(key<0||std::find(quick_held_.begin(),quick_held_.end(),key)!=quick_held_.end())return;
+        const auto free=std::find(quick_held_.begin(),quick_held_.end(),-1);if(free==quick_held_.end())return;*free=key;
+        // Record even unrecognized/disabled sections so later config or
+        // availability cannot turn a held old key into another action.
+        if(native_quick_use::supported(verb)&&allowed(verb)&&!queued_&&
+           (verb!=Verb::use_medkit||(view_&&view_->inventory_known&&view_->medkits)))queued_=verb;
     }
     void key(Verb verb,bool down)noexcept{
         const auto cap=native_guest_action::capability(verb);if(!cap)return;

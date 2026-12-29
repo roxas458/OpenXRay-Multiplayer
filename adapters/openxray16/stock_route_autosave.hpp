@@ -8,7 +8,7 @@
 #include <string_view>
 class CGameObject;
 class CActor;
-namespace oxrmp { namespace guest_story { struct Scope; } namespace native_guest_dialogue { class Accepted; } namespace personal { class Binding; } }
+namespace oxrmp { namespace guest_story { struct Scope; } namespace native_guest_dialogue { class Accepted; } namespace personal { class Binding; } namespace checkpoint_transfer { class NativeReceipt; } }
 class CDialogScriptHelper;
 class CPhraseDialog;
 
@@ -49,8 +49,15 @@ inline constexpr std::string_view route_profile="jup_b43_stalker_assistant";
 inline constexpr std::string_view paid_topic="jup_b43_stalker_assistant_guide_to_pripyat";
 inline constexpr std::string_view paid_flag="jup_b43_teleport_actor_from_jupiter_to_pripyat";
 inline constexpr std::string_view paid_callback="dialogs_jupiter.pay_cost_to_guide_to_pripyat";
+inline constexpr std::string_view zulus_topic="jup_b15_zulus_go_to_pripyat";
+inline constexpr std::string_view zulus_flag="jup_b218_gather_squad_complete";
+inline constexpr std::string_view zulus_start="jup_b15_zulus_about_dialog";
+inline constexpr std::string_view zulus_setup="jup_b15_zulus_setup";
+inline constexpr std::string_view zulus_finished_intro="jup_b15_cameff_end";
+inline constexpr bool npc_save(const Rule& r)noexcept{return r.topic==zulus_topic;}
+
 inline constexpr std::uint32_t paid_fee=5000;
-inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic;}
+inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic||topic==zulus_topic;}
 
 // Native owner-only. No network receiver supplies topic, callbacks, flags,
 // save name or route destination. The ordinary original stock UI remains.
@@ -58,6 +65,10 @@ bool remote_available(const CGameObject&,std::string_view topic=remote_topic,std
 bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,std::string_view topic=remote_topic,
                   std::optional<std::uint32_t> money={})noexcept;
 bool paid_wallet_contact(const guest_story::Scope&,const CGameObject&)noexcept;
+bool zulus_finished_opening(const CGameObject&)noexcept;
+bool zulus_resume_ready(const guest_story::Scope&,const CGameObject&,const checkpoint_transfer::NativeReceipt&)noexcept;
+bool finish_zulus(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,
+                  const checkpoint_transfer::NativeReceipt&,bool confirm)noexcept;
 // Called by the actual two-speaker native helper. Zero leaves stock
 // unchanged. Positive consumes ONLY the original fee via conserved native
 // member/NPC transfer. Negative stops an uncertain original continuation.

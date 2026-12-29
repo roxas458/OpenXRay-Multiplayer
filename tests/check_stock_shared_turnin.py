@@ -95,4 +95,52 @@ if args.scripts:
         for item,fn in (('conservation','157'),('power','170'),('way','183')):
             body=re.search(r'function actor_relocate_'+item+r'_info\([^\n]*\n(.*?)\nend',original,re.S)
             assert body and 'dialogs.relocate_item_section_from_actor' in body[1] and 'jup_a9_'+item+'_info' in body[1]
+# Exact original terminal-action blackbox hand-in. Both authored
+# mutually exclusive NPC alternatives execute the same physical helper;
+# the stock timer and original later records dialogue retain ownership.
+for token in ('jup_b217_stalker_tech_blackbox','jup_b9_blackbox','jup_b9_heli_1_crash','jup_b9_blackbox_decrypting'):
+    assert token in rules,token
+for token in ('rule->blackbox()','f.eligible.count("1")!=f.eligible.count("2")','handin->blackbox()?handin->accepts_terminal(n.id):n.id=="0"'):
+    assert token in graph,token
+for token in ('root.OXRMP_GiveInfos().size()!=1','physical.AddAction(root.Actions().front().c_str())',
+              'physical.Action(npc,actor,t.rule->topic,terminal.c_str())','jup_b9_logic.ltx','jup_b217_stalker_tech.ltx'):
+    assert token in native,token
+assert 'shared&&shared->blackbox()&&shared->accepts_terminal(n.id)' in runtime
+assert 'rule->blackbox()?proof.definition.phrase.c_str():"0"' in runtime
+assert 'rule->accepts_terminal(d.phrase)' in gate and 'jup_b200_tech_materials_started' in gate
+if args.configs:
+    import hashlib
+    with zipfile.ZipFile(args.configs) as z:
+        topic='jup_b217_stalker_tech_blackbox'
+        raw=z.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')
+        node=ET.fromstring(re.search(r'<dialog id="'+topic+r'">.*?</dialog>',raw,re.S)[0])
+        ph={v.get('id'):v for v in node.findall('phrase_list/phrase')}
+        assert set(ph)=={'0','1','2','1121'}
+        assert not ph['1121'].findtext('text') and len(list(ph['1121']))==1
+        assert [x.text for x in ph['0'].findall('next')]==['1','2']
+        assert ph['1'].findtext('has_info')=='jup_b200_tech_materials_started'
+        assert ph['2'].findtext('dont_has_info')=='jup_b200_tech_materials_started'
+        for key in ('1','2'):
+            assert ph[key].findtext('action')=='dialogs_jupiter.give_jup_b9_blackbox'
+            assert ph[key].findtext('give_info')=='jup_b9_blackbox_decrypting'
+        ltx=z.read('configs/misc/tm_jupiter.ltx').decode('cp1251')
+        task=re.search(r'^\[jup_b9_heli_1_crash\][^\n]*\n(.*?)(?=^\[|\Z)',ltx,re.M|re.S)
+        assert task and 'condlist_0 = {+jup_b9_blackbox_decrypted} complete' in task[1]
+        logic=z.read('configs/scripts/jupiter/jup_b9_logic.ltx')
+        assert b'on_info = {+jup_b9_blackbox_decrypting} sr_idle@4' in logic
+        assert b'on_game_timer = 10800 | sr_idle@5 %+jup_b9_blackbox_decrypted_time%' in logic
+        assert b'on_signal = sound_end | sr_idle@6' in logic
+        for path,var in (('jup_b9_logic.ltx','logic'),('jup_b217_stalker_tech.ltx','technician')):
+            data=z.read('configs/scripts/jupiter/'+path)
+            pin=re.search(r'Pin '+var+r'\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)',native)
+            assert pin and int(pin[1])==len(data)
+            assert bytes(int(x,16) for x in pin[2].split(','))==hashlib.sha1(data).digest()
+            digest=14695981039346656037
+            for b in data:digest=((digest^b)*1099511628211)&((1<<64)-1)
+            assert digest==int(pin[3],16)
+if args.scripts:
+    with zipfile.ZipFile(args.scripts) as z:
+        original=z.read('scripts/dialogs_jupiter.script').decode('cp1251')
+        act=re.search(r'function give_jup_b9_blackbox\([^\n]*\n(.*?)\nend',original,re.S)
+        assert act and 'dialogs.relocate_item_section_from_actor' in act[1] and 'jup_b9_blackbox' in act[1]
 print('STOCK_SHARED_TURNIN_SOURCE_OK original Lua root action, actual NPC custody, once-only signed shared terminal and stock reward')

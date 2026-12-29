@@ -7,6 +7,8 @@
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/inventory_cell_pack.hpp"
 #include "oxrmp/remote_bag_action.hpp"
+#include "managed_action_panel.hpp"
+#include "oxrmp/native_quick_use.hpp"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -54,6 +56,18 @@ int main(){
         actual.medkits=2;actual.status=na::Status::waiting;CHECK(!ba::allowed(use,view,actual));
     }
 
+    {
+        namespace na=native_guest_action;
+        CHECK(native_quick_use::section("medkit")==na::Verb::use_medkit&&native_quick_use::section("conserva")==na::Verb::consume_tin);
+        CHECK(!native_quick_use::section("medkit_army")&&!native_quick_use::section("")&&!native_quick_use::section("wpn_pm"));
+        static_surface::ManagedActionPanel panel;na::Outcome ready{na::Status::idle};ready.inventory_known=true;ready.medkits=2;ready.capabilities=na::use_medkit_cap;
+        panel.focus(true);panel.update(ready,true);panel.quick_press(41,na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
+        panel.quick_press(41,na::Verb::use_medkit,true);CHECK(!panel.take());
+        panel.focus(false);panel.focus(true);panel.update(ready,true);panel.quick_press(41,na::Verb::use_medkit,true);CHECK(!panel.take());
+        CHECK(panel.release_quick(41));panel.quick_press(41,na::Verb{},true);panel.quick_press(41,na::Verb::use_medkit,true);CHECK(!panel.take());
+        CHECK(panel.release_quick(41));panel.quick_press(41,na::Verb::use_medkit,true);CHECK(panel.take()==na::Verb::use_medkit);
+        CHECK(panel.release_quick(41));ready.medkits=0;panel.update(ready,true);panel.quick_press(42,na::Verb::use_medkit,true);CHECK(!panel.take());
+    }
     using observer_action::Kind;using observer_action::Result;
     namespace fs=std::filesystem;
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"pending-actions"),wire_version};

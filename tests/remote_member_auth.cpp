@@ -67,10 +67,18 @@ int main(){
     lifetime::Owner replacement;
     auth::Host newer(host,scope,replacement.mark(),true,200);auto new_challenge=newer.challenge(*hello,201);CHECK(new_challenge);
     CHECK(!newer.confirm(replayed,202)&&!newer.grant(scope,replacement.mark()));
+    CHECK(!auth::guest_persisted_current(guest,*receiving));
     CHECK(!auth::persist_guest(guest,*receiving,false)&&auth::persist_guest(guest,*receiving,true));
-    CHECK(auth::load(auth::Role::guest,profile,campaign,invite->member,true));
+    CHECK(auth::guest_persisted_current(guest,*receiving));
+    const auto saved_guest=auth::load(auth::Role::guest,profile,campaign,invite->member,true);
+    CHECK(saved_guest&&!auth::guest_persisted_current(saved_guest,*receiving)&&!auth::guest_persisted_current(host,*receiving));
+    // The local readback is not a permanent approval bit. Removing the
+    // exact key before the first real native ACK closes this check.
+    CHECK(auth::revoke(auth::Role::guest,profile,campaign,invite->member,true));
+    CHECK(!auth::guest_persisted_current(guest,*receiving));
     host_link.retire();CHECK(!sender.grant(scope,host_link.mark()));
     guest_link.retire();CHECK(!receiver.grant(scope,guest_link.mark()));
+    CHECK(!auth::guest_persisted_current(guest,*receiving));
     CHECK(!receiving->verify(auth::Direction::host_to_guest,1,data.data(),data.size(),*tag));
 #endif
 }

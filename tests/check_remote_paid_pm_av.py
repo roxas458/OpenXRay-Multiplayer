@@ -41,3 +41,86 @@ assert 'forged_scope.gear->rows[0].addons=3' in read('tests/native_guest_motion_
 assert 'Section::svu,native_weapon::Section::g36,native_weapon::Section::l85' in read('tests/native_guest_motion_input.cpp')
 assert 'abakan.gear->rows[0].addons=1;CHECK(!rp::valid(abakan))' in read('tests/native_guest_motion_input.cpp')
 print('REMOTE_PAID_FIXED_SCOPE_AV_SOURCE_OK genuine original fixed-scope visual presence retains signed paid audio/animation of actual party row; all mutable addon mismatches still refused')
+
+# Actual currently playing protected native torso, never the existing
+# public NPC phase route or a local reload key.
+ordered(anim,'observe_paid_reload','!paid_current(cue)','cue.kind!=native_pm_presentation::Kind::reload',
+        'expected!=*paid_motion_','current_[1]!=expected','GetUpdateTracksCalback','GetBlendDestroyCallback',
+        '(*parts_)[1]','LL_GetRootMotion(expected)','definition->flags&esmStopAtEnd',
+        'LL_PartBlendsCount','LL_PartBlend','blend->Callback||blend->CallbackParam','blend->channel',
+        'best->motionID!=expected','!best->playing','!best->stop_at_end','best->fall_at_end',
+        'best->blendAmount-next<=.05f','best->timeTotal!=root->GetLength()','capture_reload_phase')
+ordered(body,'Sample out{cue,resources_->animation.paid_current(cue)','visual_overlay::active_clip',
+        'out.clip&&kind==visual_overlay::Kind::reload','resolve_local_clip(*anim,out.clip,kind)',
+        'resources_->animation.observe_paid_reload(*anim,cue,motion)','valid_reload_phase')
+ordered(cap,'gear->held==native_pm_presentation::held_section(paid->cue)','cue=paid->cue','if(paid->clip)',
+        'const bool reload=cue.kind==native_pm_presentation::Kind::reload',
+        'paid->reload_phase&&native_pm_presentation::valid_reload_phase','gear->stock.clip=paid->clip',
+        'if(reload)reload_phase=paid->reload_phase','rp::Source source','source.reload_phase=std::move(reload_phase)','rp::valid(source)')
+ordered(cue,'valid_reload_phase(const Cue&','cue.serial','cue.kind==Kind::reload','clip','visual_overlay::valid(*phase)',
+        'phase->total_ms<=3000','phase->speed_milli>0','struct Sample')
+ordered(core,'struct Source','std::optional<visual_overlay::ReloadPhase> reload_phase',
+        's.reload_phase&&','s.gear->stock.kind!=nc::Kind::reload','valid_reload_phase(s.action,s.gear->stock.clip,s.reload_phase)',
+        'f.stamps[n].reload_phase','gear->stock.kind!=nc::Kind::reload','valid_reload_phase(stamp.action,gear->stock.clip,stamp.reload_phase)',
+        'reload_phase_width=7','mount_width+reload_phase_width','d[2]==7','reload_phase_put','reload_phase_get',
+        'packed&0x8000u','phase_wire','phase_wire?7:gadget_wire?6','reload_phase_put(b,s.reload_phase)',
+        'phase_wire=d[2]==7','reload_phase_get(r,stamp.reload_phase)','canonical.size()!=n-32',
+        'same_action=id==slot.visual','stamp.reload_phase','phase_clip!=gear->stock.clip','phase->total_ms!=stamp.reload_phase->total_ms',
+        'phase->part!=stamp.reload_phase->part','phase->at_ms>stamp.reload_phase->at_ms','slot={id',
+        'nc::presentation','stamp.reload_phase','elapsed+frame_->gear->source_age_ms[index]',
+        'age>=nc::view_ttl_ms','p.reload_phase_age_ms.emplace','companion_overlay','&row==current',
+        'stamp->second.birth==current->birth','stamp->second.role==current->role','stamp->second.step==current->step',
+        'valid_reload_phase','party.serial==party.gear->sequence','age->second>=party.gear->source_age_ms[index]',
+        'out->actual->reload_phase=stamp->second.reload_phase','out->reload_phase_sequence')
+ordered(ep,'source.action,source.gait,source.torso,source.detector,source.reload_phase',
+        'if(!visual.gear)visual.stamp.reload_phase.reset()','frame.stamps.push_back')
+ordered(view,'paid_party&&combat==paid_party->gear','remote_live_scene::party::companion_overlay(*paid_party,observed)',
+        'current_remote_party(','rs::party::companion_overlay(p,gear)','phases!=p.reload_phase_age_ms.size()',
+        'same_remote_party','a.reload_phase_age_ms.size()!=b.reload_phase_age_ms.size()')
+ordered(view,'seeded_paid_reload_','bool correct_reload_phase','corrected_reload_=overlay->reload_phase_sequence;return true;',
+        'observed_started_=false;corrected_death_=0;seeded_paid_reload_=0',
+        'corrected_reload=correct_reload_phase(*anim,key,overlay)','if(corrected_reload)seeded_paid_reload_=actual_shot',
+        'if(seeded_paid_reload_!=actual_shot){hide();return;}','anim->UpdateTracks()')
+assert 'r.domain!=Domain::npc' in read('core/include/oxrmp/native_combat.hpp') # unchanged separate OV9 NPC phase
+fixture=read('tests/native_guest_motion_input.cpp')
+ordered(fixture,'auto phased=detector_frame','phased.stamps[0].reload_phase=vo::ReloadPhase',
+        'phase_bytes[2]==7','!phase_read->gear->rows[0].stock.reload_phase','!nc::valid(legacy)',
+        'phase_mirror.apply(phased','reload_phase_age_ms.at(21)==105','!rp::companion_overlay(*phase_view,&detached)',
+        'retired->reload_phase_age_ms.empty()','phase_mirror.apply(advance','!phase_mirror.apply(backwards',
+        'withdrawn.stamps[0].reload_phase.reset()','phase_mirror.apply(withdrawn','!phase_mirror.apply(backwards',
+        '++backwards.stamps[0].action.serial','phase_mirror.apply(backwards')
+print('REMOTE_PAID_RELOAD_PHASE_SOURCE_OK exact active native finite torso blend, same signed OG7 gear/role/step/clip, monotone phase, bounded local age and no legacy NPC change')
+
+# Optional read-only original CoP oracle. Exact stock animation group and
+# ordinary reload construction, never copy retail data or guess a cycle.
+import sys,zipfile
+if len(sys.argv)>2:
+    engine=Path(sys.argv[1])
+    stock=(engine/'src/xrGame/ActorAnimation.cpp').read_text(encoding='utf-8-sig')
+    ordered(stock,'reload = K->ID_Cycle_Safe','"_reload_0"','reload_1 = K->ID_Cycle_Safe','"_reload_1"','reload_2 = K->ID_Cycle_Safe','"_reload_2"')
+    sections={}
+    with zipfile.ZipFile(sys.argv[2]) as z:
+        for path in z.namelist():
+            if not path.startswith('configs/weapons/') or not path.endswith('.ltx'):continue
+            current=None
+            for raw in z.read(path).decode('cp1251').splitlines():
+                line=raw.split(';',1)[0].strip()
+                if line.startswith('[') and ']' in line:
+                    current=line[1:line.index(']')].strip()
+                    parent=line[line.index(']')+1:].strip().lstrip(':').strip().split(',')
+                    sections[current]=([p.strip() for p in parent if p.strip()],{})
+                elif current and '=' in line:
+                    key,value=line.split('=',1);sections[current][1][key.strip()]=value.strip()
+    def resolve(name,seen=frozenset()):
+        if name in seen or name not in sections:return {}
+        parents,own=sections[name];v={}
+        for parent in parents:v.update(resolve(parent,seen|{name}))
+        v.update(own);return v
+    groups={1:('pm','fort','colt1911','desert_eagle','hpsa','beretta','walther','sig220','usp'),
+            2:('abakan','g36','l85','ak74','lr300','sig550','svd','svu'),8:('mp5','ak74u')}
+    for slot,names in groups.items():
+        for name in names:
+            config=resolve('wpn_'+name)
+            assert config['animation_slot']==str(slot) and 'tri_state_reload' not in config,name
+    assert sum(map(len,groups.values()))==19
+    print('PRIVATE_COP_TORSO_RELOAD_ORACLE_OK all 19 existing original closed held families use 1/2/8 stock ordinary reload groups')

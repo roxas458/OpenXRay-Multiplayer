@@ -8,6 +8,7 @@
 #include "ai/stalker/ai_stalker.h"
 #include "smart_zone.h"
 #include "managed_weapon_visual_native.hpp"
+#include "managed_zone_stock_native.hpp"
 #include "ai/monsters/tushkano/tushkano.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/snork/snork.h"
@@ -19,10 +20,13 @@
 #include "xrServerEntities/xrServer_Objects_ALife.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path_storage.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path.h"
+#include "xrAICore/Navigation/game_level_cross_table.h"
+#include "xrAICore/Navigation/level_graph.h"
 #include "alife_graph_registry.h"
 #include "alife_level_registry.h"
 #include <luabind/detail/class_rep.hpp>
 #include <luabind/detail/object_rep.hpp>
+#include <luabind/function.hpp>
 #include <lua.hpp>
 #endif
 namespace oxrmp::stock_story_zone {
@@ -80,9 +84,50 @@ inline bool spawn_effects_current(lua_State* vm,int row,const Spawn& spawn){
     const int params=lua_gettop(vm);lua_rawgeti(vm,params,1);lua_rawgeti(vm,params,2);
     return text(vm,-2,spawn.squad)&&text(vm,-1,spawn.smart);
 }
+inline bool anomaly_effects_current(lua_State* vm,int row,const char* name){
+    if(!name||!raw(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),1))return false;
+    lua_rawgeti(vm,-1,1);const auto effect=lua_gettop(vm);
+    if(!plain(vm,effect,3)||!field(vm,effect,"func","enable_anomaly")||!raw(vm,effect,"expected")||
+       !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||!raw(vm,effect,"params")||!plain(vm,lua_gettop(vm),1))return false;
+    lua_rawgeti(vm,-1,1);return text(vm,-1,name);
+}
+inline bool anomaly_ini_current(const CInifile& ini,const Rule& rule){
+    if(!rule.anomaly)return true;
+    // The full live original re-arm circuit, not just its trigger row.
+    const auto exact=[&](const char* section,const char* key,const std::string& expected){
+        if(!ini.section_exist(section)||ini.line_count(section)!=1||!ini.line_exist(section,key))return false;
+        const auto* value=ini.r_string(section,key);if(!value||xr_strlen(value)>512)return false;
+        std::string compact;for(char c:std::string_view(value))if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')compact.push_back(c);
+        return compact==expected;
+    };
+    return exact("logic","active","sr_idle")&&exact("sr_idle","on_info",std::string("sr_idle@2%=disable_anomaly(")+rule.anomaly+")%")&&
+        exact("sr_idle@3","on_timer","15000|sr_idle");
+}
+inline bool relocation_effects_current(lua_State* vm,int row,const Relocate& expected){
+    if(!raw(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),2))return false;
+    const auto list=lua_gettop(vm);lua_rawgeti(vm,list,1);const auto flag=lua_gettop(vm);
+    if(!plain(vm,flag,2)||!field(vm,flag,"name",expected.latch)||!raw(vm,flag,"required")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
+    lua_rawgeti(vm,list,2);const auto effect=lua_gettop(vm);
+    if(!plain(vm,effect,3)||!field(vm,effect,"func","teleport_squad")||!raw(vm,effect,"expected")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||
+       !raw(vm,effect,"params")||!plain(vm,lua_gettop(vm),3))return false;
+    const auto params=lua_gettop(vm);lua_rawgeti(vm,params,1);lua_rawgeti(vm,params,2);lua_rawgeti(vm,params,3);
+    return text(vm,-3,expected.squad)&&text(vm,-2,expected.patrol)&&lua_type(vm,-1)==LUA_TNUMBER&&lua_tonumber(vm,-1)==1;
+}
+inline bool relocation_ini_current(const CInifile& ini,const Rule& rule){
+    const auto& r=rule.relocate;if(!r.latch)return true;
+    const auto exact=[&](const char* section,const char* key,const std::string& expected){
+        if(!ini.section_exist(section)||ini.line_count(section)!=1||!ini.line_exist(section,key))return false;
+        const auto* value=ini.r_string(section,key);if(!value||xr_strlen(value)>512)return false;
+        std::string compact;for(char c:std::string_view(value))if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')compact.push_back(c);return compact==expected;
+    };
+    return exact("logic","active","sr_idle@pre")&&exact("sr_idle@pre","on_info",std::string("{+")+r.prereq+"}sr_idle@wait")&&
+        exact("sr_idle@timer","on_game_timer","60|{-zat_b38_stalker_cop_find_lair_pda_play}sr_idle@info%=play_sound(zat_b38_stalker_cop_find_lair_pda)+zat_b38_stalker_cop_find_lair_pda_play%")&&
+        exact("sr_idle@info","on_signal","sound_end|{-zat_b38_disappearance_stalkers_meet_ment_give}sr_idle@fail_check%+zat_b38_disappearance_stalkers_meet_ment_give%");
+}
 inline bool world_flags(const CActor& actor,const Rule& rule,const Descriptor& descriptor){
     for(const auto& f:descriptor.required)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)return false;
     if(rule.spawn.latch&&actor.HasInfo(rule.spawn.latch))return false;
+    if(rule.relocate.latch&&(actor.HasInfo(rule.relocate.latch)||!actor.HasInfo(rule.relocate.prereq)))return false;
     bool changed=false;for(const auto& f:descriptor.give)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)changed=true;
     // Do not reapply a no-section-change pulse. A still-active exact
     // transition is valid even if another stock path already set its flags.
@@ -101,7 +146,7 @@ inline bool actual_ini(lua_State* vm,int at,const Rule& rule,Descriptor& result)
     const auto* actual=ini->r_string(rule.start,rule.condition);
     if(!actual)return false;
     const auto descriptor=describe(rule,actual);
-    if(!descriptor)return false;result=*descriptor;return true;
+    if(!descriptor||!anomaly_ini_current(*ini,rule)||!relocation_ini_current(*ini,rule))return false;result=*descriptor;return true;
 }
 inline bool wrapper(lua_State* vm,int at,const CScriptGameObject* actual){
     using namespace luabind::detail;
@@ -147,7 +192,7 @@ inline bool logic_current(lua_State* vm,const Rule& rule,const CScriptGameObject
     lua_rawgeti(vm,-1,native_id);const int storage=lua_gettop(vm);
     if(!field(vm,storage,"active_scheme","sr_idle")||!field(vm,storage,"active_section",rule.start)||!field(vm,storage,"ini_filename",rule.config)||
        !same_field(vm,storage,"sr_idle",st)||!raw(vm,st,"ini")||!same_field(vm,storage,"ini",lua_gettop(vm))||!actual_ini(vm,lua_gettop(vm),rule,result))return false;
-    return flags(vm,row,"infop_check",result.required)&&(rule.spawn.latch?spawn_effects_current(vm,row,rule.spawn):flags(vm,row,"infop_set",result.give));
+    return flags(vm,row,"infop_check",result.required)&&(rule.relocate.latch?relocation_effects_current(vm,row,rule.relocate):(rule.anomaly?anomaly_effects_current(vm,row,rule.anomaly):(rule.spawn.latch?spawn_effects_current(vm,row,rule.spawn):flags(vm,row,"infop_set",result.give))));
 }
 // Read already-existing stock singleton upvalues. Never call getters (both
 // can allocate a new board/registry) or use Lua metamethods.
@@ -675,6 +720,8 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
         (!target||monster_zone_wrapper(vm,*observed,*target))&&still()&&physics_world()->StepsNum()==step;
 }
 
+#include "stock_story_anomaly_native.inc"
+#include "stock_story_relocation_native.inc"
 #include "stock_base_alarm_native.inc"
 }
 #endif
@@ -690,12 +737,12 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         if(!owner||owner->OXRMP_ExistingLuaGameObject()!=script_zone||!owner->cName().c_str())return false;
         if(detail::base_alarm_party(*owner,script_zone,script_actor))return true;
         const std::string_view owner_name=owner->cName().c_str();
-        bool candidate=false;for(const auto& r:rules)if(owner_name==r.owner){candidate=true;break;}
+        bool candidate=false;for(const auto& r:all_rules)if(owner_name==r.owner){candidate=true;break;}
         if(!candidate||!detail::owner_ready()||!Level().name().c_str()||
            !GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const Rule* selected=nullptr;CSpaceRestrictor* target=nullptr;Descriptor descriptor;
-        for(const auto& r:rules){
+        for(const auto& r:all_rules){
             if(owner_name!=r.owner||std::string_view(Level().name().c_str())!=r.level||
                !detail::active_source(vm,r)||!detail::zone_current(*owner,r,r.owner))continue;
             auto* zone=detail::target_zone(*owner,r);Descriptor observed;
@@ -748,7 +795,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         // Returning true permits the original currently executing stock
         // predicate to continue with its exact existing actor0 and condlist.
         // It is the stock script that gives the flag and switches state.
-        return detail::spawn_ready(vm,*selected)&&still()&&physics_world()->StepsNum()==step;
+        return detail::relocation_ready(vm,*selected)&&detail::anomaly_ready(vm,*selected)&&detail::spawn_ready(vm,*selected)&&still()&&physics_world()->StepsNum()==step;
     }catch(...){return false;}
 #else
     (void)script_zone;(void)script_actor;return false;

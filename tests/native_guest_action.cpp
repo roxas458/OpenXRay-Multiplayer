@@ -968,6 +968,40 @@ int main(){
     auto bad25=ov25;bad25.back()=0;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
     bad25=ov25;bad25.back()=16;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
     CHECK(!na::wire::receipt(ov25.data(),ov25.size()-1)&&na::wire::encode(mode22)==mode22_bytes);
+    // Original mechanic repair: exact offered owner/condition/price and
+    // observed native post-debit wallet. OV28 cannot be reinterpreted as
+    // the old free pickup or fabricated equipment/medicine result.
+    auto repair_before=mode_before;repair_before.repair_quote=native_repair::Quote{1,*personal::condition_word(.5f),300,1200};
+    const auto repair_request=na::Request{ack,na::Verb::repair_passive,120};
+    const auto repair_offer_bytes=na::wire::encode(remote_native_inventory::receipt(ack,0,repair_before));
+    CHECK(!repair_offer_bytes.empty()&&repair_offer_bytes[3]==28&&repair_offer_bytes.back()==1);
+    const auto offered_repair=na::wire::receipt(repair_offer_bytes.data(),repair_offer_bytes.size());
+    CHECK(offered_repair&&remote_native_inventory::available(repair_request.verb,offered_repair->value));
+    auto repair_after=remote_native_inventory::receipt(ack,120,repair_before);
+    repair_after.value.status=na::Status::applied;repair_after.value.native_repair_paid=repair_before.repair_quote;
+    repair_after.value.repair_quote.reset();repair_after.value.repair_money_after=900;
+    const auto repair_paid_bytes=na::wire::encode(repair_after);
+    CHECK(!repair_paid_bytes.empty()&&repair_paid_bytes[3]==28&&repair_paid_bytes.back()==2);
+    const auto actual_repair=na::wire::receipt(repair_paid_bytes.data(),repair_paid_bytes.size());
+    CHECK(actual_repair&&remote_native_inventory::follows(repair_request,*actual_repair,repair_before));
+    CHECK(!na::matches_verb(na::Verb::refresh_weapon,repair_after.value));
+    auto fake_repair=repair_after;fake_repair.value.native_repair_paid->price=301;fake_repair.value.repair_money_after=899;
+    CHECK(!remote_native_inventory::follows(repair_request,fake_repair,repair_before));
+    fake_repair=repair_after;fake_repair.value.repair_money_after=1200;CHECK(na::wire::encode(fake_repair).empty());
+    fake_repair=repair_after;fake_repair.value.native_weapon_mode=true;CHECK(na::wire::encode(fake_repair).empty());
+    auto wrong_repair_flags=repair_paid_bytes;wrong_repair_flags.back()=4;CHECK(!na::wire::receipt(wrong_repair_flags.data(),wrong_repair_flags.size()));
+    CHECK(!na::wire::receipt(repair_paid_bytes.data(),repair_paid_bytes.size()-1));
+    CHECK(native_repair::discount(7,1.)==std::optional<double>{.65}&&native_repair::discount(6,1.)==std::optional<double>{.8});
+    CHECK(!native_repair::discount(0,.65)&&native_repair::discount(0,1.)==std::optional<double>{1.});
+    CHECK(native_repair::price(1000,*personal::condition_word(.5f),1.)==std::optional<std::uint32_t>{300});
+    auto repair_state=held_generic;repair_state.hand=0;repair_state.money=1200;
+    CHECK(personal::exact_pm_condition(repair_state.items.front(),.5f));
+    const auto repaired_state=native_repair::project(repair_state,*repair_before.repair_quote);
+    CHECK(repaired_state&&repaired_state->money==900&&repaired_state->items.front().condition==1000&&
+          repaired_state->items.front().rounds==repair_state.items.front().rounds&&repaired_state->items.front().native_weapon==repair_state.items.front().native_weapon);
+    auto wrong_repair_state=repair_state;wrong_repair_state.hand=1;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
+    wrong_repair_state=repair_state;wrong_repair_state.money=1199;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
+    CHECK(!native_repair::project(*repaired_state,*repair_before.repair_quote));
     // Signed exact actor0 stock quest pickup is intentionally not an
     // independent private bag grant. Wrong ordinal/cross-verb receipts,
     // fabricated success or a second benefit cannot satisfy it.

@@ -558,6 +558,68 @@ if args.private_input:
   assert 'int CScriptGameObject::clsid() const { return (object().clsid()); }' in (engine/'xrGame/script_game_object_use.cpp').read_text()
  print('PRIVATE_COP_BASE_DANGER_ORACLE_OK all four stock smart controls, unchanged stock alarm/update and 21 weapon classes')
 print('PINNED_ORIGINAL_BASE_DANGER_SOURCE_OK guest exact active custody/zone, stock host safe ID and original alarm timer')
+# Original world anomaly cycles (not a synthetic damage pulse or timer).
+anom=r('adapters/openxray16/stock_story_anomaly_native.inc')
+for want in ['std::array<Rule,2> anomaly_rules','pri_b302_electric_ball','pri_b302_electric_ball_2','all_rules', 'safety.anomaly', 'enable_anomaly(', 'd.required.empty()']:
+ assert want in s,want
+for want in ['anomaly_effects_current(vm,row,rule.anomaly)','anomaly_ini_current(*ini,rule)','anomaly_ready(vm,*selected)','for(const auto& r:all_rules)']:
+ assert want in n,want
+for want in ['!zone->IsEnabled()', 'zone->GetHitType()==ALife::eHitTypeShock','managed_zone_stock::entity_matches(*zone,*entity)','host_world_row(entity,&host->local','story_obj_registry','story_id_by_id','id_by_story_id','get_story_object','xr_effects","enable_anomaly','managed_zone_stock::geometry(*zone,*entity)']:
+ assert want in anom,want
+assert 'stock_story_zone::anomaly_rules' in l
+if args.private_input:
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  found=[]
+  for name in archive.namelist():
+   if not name.endswith('.ltx'):continue
+   data=archive.read(name);lines=data.decode('cp1251').splitlines()
+   for line in lines:
+    x=re.fullmatch(r'\s*on_actor_inside\s*=\s*sr_idle@3\s*%=enable_anomaly\((\w+)\)%\s*',line)
+    if not x:continue
+    target=x[1];found.append(target)
+    assert f'on_info = sr_idle@2 %=disable_anomaly({target})%' in lines
+    assert 'on_timer = 15000 | sr_idle' in lines
+    f=0xcbf29ce484222325
+    for b in data:f=((f^b)*1099511628211)&0xffffffffffffffff
+    sha=','.join(f'0x{x:02x}' for x in hashlib.sha1(data).digest())
+    assert f'{{{len(data)},{{{{{sha}}}}},UINT64_C(0x{f:016x})}}' in s
+  assert set(found)=={'pri_b302_electric_ball','pri_b302_electric_ball_2'} and len(found)==2
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  effect=archive.read('scripts/xr_effects.script').decode('cp1251').splitlines();g=archive.read('scripts/_g.script').decode('cp1251').splitlines()
+  assert 'local obj = get_story_object(p[1])' in effect[2026] and 'obj:enable_anomaly()' in effect[2030] and 'obj:disable_anomaly()' in effect[2042]
+  assert 'db.storage[obj_id].object' in g[798]
+  engine=args.engine/'src';native=(engine/'xrGame/script_game_object3.cpp').read_text()
+  assert 'void CScriptGameObject::EnableAnomaly()' in native and 'zone->ZoneEnable();' in native and 'zone->ZoneDisable();' in native
+ print('PRIVATE_COP_NATIVE_ANOMALY_CYCLE_ORACLE_OK both original scripted approach cycles; actual original native ZoneEnable/Disable')
+print('PINNED_ORIGINAL_ANOMALY_CYCLE_SOURCE_OK stock lifecycle and complete guest party only')
+# Original one-shot missing-hunter group relocation (offline group only).
+relocation=r('adapters/openxray16/stock_story_relocation_native.inc')
+for want in ['std::array<Rule,1> relocation_rules','zat_b38_hunter_point_zone','zat_b38_lair_started','zat_b38_stalker_cop_squad','zat_b38_research_first_hall_walk','safety.relocate.latch']:
+ assert want in s,want
+for want in ['relocation_effects_current(vm,row,rule.relocate)','relocation_ini_current(*ini,rule)','relocation_ready(vm,*selected)','actor.HasInfo(rule.relocate.prereq)']:
+ assert want in n,want
+for want in ['group->m_bOnline','group->squad_members().size()!=1','member->m_group_id!=group->ID','member->m_bOnline','Level().Objects.net_Find(member_id)','path->vertex(1)','"set_squad_position"','"force_change_position"','"offline_objects"','squad_fields,"board",board']:
+ assert want in relocation,want
+if args.private_input:
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  data=archive.read('configs/scripts/zaton/zat_b38_hunter_point_zone.ltx');text0=data.decode('cp1251')
+  assert 'on_actor_inside = sr_idle@timer %+zat_b38_lair_started =teleport_squad(zat_b38_stalker_cop_squad:zat_b38_research_first_hall_walk:1)%' in text0
+  assert 'on_info = {+zat_b38_disappearance_stalkers_find_to_be_missing_hunter_give_task} sr_idle@wait' in text0
+  assert 'on_game_timer = 60 | {-zat_b38_stalker_cop_find_lair_pda_play}' in text0
+  descr=archive.read('configs/misc/squad_descr_zaton.ltx').decode('cp1251').split('[zat_b38_stalker_cop_squad]:online_offline_group')[1].split('[',1)[0]
+  assert 'npc = zat_b38_stalker_cop' in descr and 'faction = stalker' in descr and 'story_id = zat_b38_stalker_cop_squad' in descr
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  squad=archive.read('scripts/sim_squad_scripted.script').decode('cp1251').splitlines();effects=archive.read('scripts/xr_effects.script').decode('cp1251').splitlines()
+  assert 'self:force_change_position(position)' in squad[668] and 'db.offline_objects[k.id].level_vertex_id = level.vertex_id(position)' in squad[673]
+  assert 'k.object.position = position' in squad[680] and 'reset_animation(cl_object)' in squad[675]
+  logic=archive.read('scripts/xr_logic.script').decode('cp1251').splitlines()
+  assert 'n = tonumber(par)' in logic[869] and 'if n then table.insert(lst, n)' in logic[870]
+  assert 'lua_type(vm,-1)==LUA_TNUMBER&&lua_tonumber(vm,-1)==1' in n
+  assert 'squad:set_squad_position(position)' in effects[394] and 'patrol(patrol_point):point(patrol_point_index)' in effects[389]
+  engine=args.engine/'src';group=(engine/'xrServerEntities/xrServer_Objects_ALife_Monsters.h').read_text();native=(engine/'xrGame/alife_online_offline_group.cpp').read_text()
+  assert 'MEMBERS const& squad_members() const;' in group and 'void CSE_ALifeOnlineOfflineGroup::force_change_position(Fvector position)' in native
+ print('PRIVATE_COP_OFFLINE_HUNTER_GROUP_ORACLE_OK original single-member stock relocation, one-shot flag and destination source')
+print('PINNED_ORIGINAL_OFFLINE_HUNTER_RELOCATION_OK canonical offline group only, original stock effect')
 
 # Original wrapper line_count is non-const but forwards to the identical
 # const native base CInifile after checking section existence; the public

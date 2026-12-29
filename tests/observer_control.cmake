@@ -263,6 +263,8 @@ if(OXRMP_TESTS AND OXRMP_ENET AND WIN32)
   target_link_libraries(oxrmp_checkpoint_transfer_enet PRIVATE oxrmp_net)
   add_test(NAME checkpoint_transfer_enet COMMAND oxrmp_checkpoint_transfer_enet)
   add_test(NAME checkpoint_transfer_enet_late_first COMMAND oxrmp_checkpoint_transfer_enet --late-first)
+  add_test(NAME checkpoint_native_pre_or_reconnect COMMAND oxrmp_checkpoint_transfer_enet --pre-or-reconnect)
+  set_tests_properties(checkpoint_native_pre_or_reconnect PROPERTIES TIMEOUT 55)
   if(Python3_Interpreter_FOUND)
     foreach(profile wan180 wan200)
       add_test(NAME checkpoint_native_pending_role_${profile} COMMAND "${Python3_EXECUTABLE}" -B

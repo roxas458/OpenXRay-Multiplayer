@@ -17,8 +17,9 @@ inline constexpr std::array<Rule,3> rules{{
 inline const Rule* find(std::string_view id)noexcept{auto f=std::find_if(rules.begin(),rules.end(),[&](const Rule& r){return r.callback==id;});return f==rules.end()?nullptr:&*f;}
 inline constexpr bool allowed(const Rule& r,std::string_view id,std::string_view phrase)noexcept{
     if(id==topic)return r.expected==3&&phrase==(r.invert?"1":"2");
-    // Only the original travel predicates, never their actual save,
-    // disable_ui or cutscene actions. The travel graph still cannot run.
+    // Exact read-only original travel predicates. The separate native
+    // Zulus departure escrow owns the actual NPC save and member answer;
+    // this counter read alone cannot initiate any stock effect.
     if(id==travel)return (r.expected==0&&r.invert&&(phrase.empty()||phrase=="1"))||
         (r.expected==3&&phrase==(r.invert?"1":"2"));
     return false;

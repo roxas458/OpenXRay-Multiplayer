@@ -75,7 +75,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
             const auto slot=checkpoint_native_member_slot(source.lease,source.member);
             if(!slot){complete=false;break;}
             Row visual{source.lease,os::Row{proof.scope.grant,source.model,source.actor.body.position,source.actor.body.yaw,
-                source.solved.sample.moving,source.direction},rp::Stamp{*slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action,source.gait,source.torso,source.detector},
+                source.solved.sample.moving,source.direction},rp::Stamp{*slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action,source.gait,source.torso,source.detector,source.reload_phase},
                 {},{},std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-source.at).count())};
             // Each other member's name was supplied on their own exact
             // authenticated OR role, never by the viewing guest.
@@ -91,6 +91,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                 if(nc::valid(gear))visual.gear=std::move(gear); // unavailable actual gear never leaves old gun visible
             }
             if(!visual.gear)visual.stamp.action={};
+            if(!visual.gear)visual.stamp.reload_phase.reset();
             if(!visual.gear)visual.stamp.torso={};
             if(!visual.gear)visual.stamp.detector={};
             for(const auto& old:rows)if(old.pose.visual==visual.pose.visual||old.stamp.slot==*slot||

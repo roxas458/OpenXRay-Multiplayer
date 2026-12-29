@@ -80,6 +80,23 @@ int main(){
         refused=visit.choose(paid,question->next->token,"12",now);CHECK(refused&&refused->npc_reply=="Later"&&!refused->stock_route_choice);
         wrong=paid;wrong.bags.guest.money=4999;wrong.bags.guest.custody->money=4999;CHECK(!sd::valid(wrong));
         wrong=paid;wrong.bags.guest.wallet_settlement=false;CHECK(!sd::valid(wrong));
+        // Actual Zulus root requests NPC's original save. It does NOT
+        // accept/complete departure until a fresh retained answer visit.
+        auto zulus=r;zulus.graph.id=std::string(route::zulus_topic);zulus.eligible={"0"};
+        zulus.graph.nodes.resize(1);zulus.graph.nodes.front().text=zulus.graph.id+"_0";zulus.graph.nodes.front().next.clear();
+        CHECK(sd::valid(zulus));topic=visit.begin_topics({zulus},now);CHECK(topic);
+        auto save_request=visit.choose(zulus,topic->token,zulus.graph.id,now);
+        CHECK(save_request&&save_request->stock_route_choice&&!save_request->quest&&!save_request->next&&save_request->npc_reply.empty());
+        auto resumed=r;resumed.graph.id=zulus.graph.id;resumed.zulus_after_save=true;
+        for(auto& node:resumed.graph.nodes)node.text=resumed.graph.id+"_"+node.id;
+        auto answer=visit.begin_topics({resumed},now);CHECK(answer&&answer->options.size()==2&&answer->options.front().id=="11");
+        CHECK(!visit.choose(resumed,topic->token,"11",now));
+        confirmed=visit.choose(resumed,answer->token,"11",now);CHECK(confirmed&&confirmed->stock_route_choice&&!confirmed->quest&&!confirmed->next);
+        CHECK(!visit.choose(resumed,answer->token,"11",now));
+        answer=visit.begin_topics({resumed},now);CHECK(answer);
+        refused=visit.choose(resumed,answer->token,"12",now);CHECK(refused&&!refused->stock_route_choice&&!refused->quest);
+        wrong=resumed;wrong.zulus_after_save=false;CHECK(!sd::valid(wrong));
+        wrong=zulus;wrong.zulus_after_save=true;CHECK(!sd::valid(wrong));
     }
     {
         namespace qi=stock_quest_inquiry;

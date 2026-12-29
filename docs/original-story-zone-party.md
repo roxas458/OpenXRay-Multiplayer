@@ -176,3 +176,54 @@ original behavior. The private oracle and source checks cover four
 source configurations and all 21 original class definitions; Windows
 compilation, four-player base warnings and every downstream NPC/door
 reaction are still acceptance gates.
+
+## Original scripted electric anomaly cycles
+
+Two original directly triggered electrical hazards in Pripyat (`pri_b302`
+logic and its second instance) now use the same verified party presence
+check. When an acknowledged guest actually enters the stock restrictor
+while its real registered electrical anomaly is disabled, the currently
+executing original `sr_idle@2` condition can select its original
+`enable_anomaly(story_name)` action.
+
+The native bridge checks the exact full original mounted LTX and live
+INI (`sr_idle` disable, `sr_idle@2` entry, `sr_idle@3` 15-second timer),
+parsed one-effect condlist and original Lua closures. It independently
+resolves the genuine two-way story registry, exact current db storage
+native wrapper, current host-owned online CSE, stock supported electric
+shock anomaly family and actual native geometry. Already enabled,
+modified, stale, unavailable and unsupported targets fail closed. No
+static or generated object ID, actor substitution, guessed timer,
+additional damage or new native enable call is introduced.
+
+The original stock Lua effect still calls the native `ZoneEnable`, then
+its original 15-second timer selects the original `ZoneDisable`/re-arm
+cycle. Existing native anomaly phase/contact and world observation
+providers can see the same actual zone and retain their own damage
+admission. This change covers both original source configurations and
+leaves other scripted fields, unverified zone classes and actual Windows
+playthrough as separate acceptance work.
+
+## Original missing-hunter offline group rendezvous
+
+The original Zaton disappearance quest's `zat_b38_hunter_point_zone`
+may also activate from an acknowledged guest's physical entry. The stock
+row grants the original `zat_b38_lair_started` one-shot latch and calls
+its original `teleport_squad` for Gluhar's group at the original patrol
+point **1**; its original 60 game-second radio/task chain remains on the
+host. The adapter verifies the live prerequisite, unconsumed latch,
+complete parsed typed action and original native INI and source pins.
+
+Only the original single-member **offline** squad is admitted here:
+current bidirectional story registry, exact sim-board Lua instance/native
+CSE group/member, actual offline graph membership, existing offline
+storage and precise installed patrol cell/cross-table vertex must all
+agree. Neither that member nor the group may have a live online scene
+object. The actual original Lua invokes native `force_change_position`
+and updates the offline member; OXRMP does not move or create a player,
+NPC or squad, or issue a second quest/radio effect. An online NPC may be
+using its own planner, animation or dialogue; the original reset-animation
+path is deliberately not borrowed from this offline proof. This stage
+covers that real offline quest encounter, not every world teleport or
+all online Gluhar states. Private source/pinned API checks passed; native
+Windows campaign acceptance remains outstanding.

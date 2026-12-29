@@ -18,7 +18,8 @@ inline constexpr Pin utils{22087,{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,
 // obtained from the mounted stock CInifile and the currently executing Lua
 // row at runtime. Exact pins prevent admitting modified/script-local logic.
 struct Spawn{const char* latch{};const char* squad{};const char* smart{};};
-struct Rule{const char* level;const char* owner;const char* zone;const char* config;const char* condition;const char* start;const char* next;unsigned lines;Pin pin;Spawn spawn{};};
+struct Relocate{const char* latch{};const char* squad{};const char* patrol{};const char* member{};const char* prereq{};};
+struct Rule{const char* level;const char* owner;const char* zone;const char* config;const char* condition;const char* start;const char* next;unsigned lines;Pin pin;Spawn spawn{};const char* anomaly{};Relocate relocate{};};
 inline constexpr Pin plateau{124,{{0x66,0x7b,0x22,0x84,0x03,0x91,0x42,0xfb,0xe8,0x4d,0xa8,0xa6,0xf1,0x7f,0x63,0xea,0x14,0x4a,0x7a,0x3f}},UINT64_C(0x76b36d5a3301cf63)};
 inline constexpr Pin package{621,{{0xe6,0x3b,0x33,0x11,0x42,0x12,0x88,0xf5,0x85,0x6f,0xbf,0xc0,0x2b,0x80,0x45,0x8f,0x44,0xbb,0x18,0xc9}},UINT64_C(0x8499a44988343722)};
 inline constexpr Pin medic{2146,{{0x47,0xdf,0x53,0xc8,0xc7,0x14,0xc6,0xac,0x05,0xe4,0x6b,0x8b,0x97,0xe1,0xaf,0xf4,0x5a,0xc0,0xcb,0x0d}},UINT64_C(0xc91f317cb448c91)};
@@ -74,6 +75,23 @@ inline constexpr std::array<Rule,22> rules{{
     {"zaton","zat_b22_logic","zat_b22_stalker_medic_identified","scripts\\zaton\\zat_b22_logic.ltx","on_actor_in_zone","sr_idle@4","sr_idle@6",2,medic},
     {"zaton","zat_b22_logic","zat_b22_stalker_medic_identified","scripts\\zaton\\zat_b22_logic.ltx","on_actor_in_zone","sr_idle@5","sr_idle@6",1,medic}
 }};
+// These are the only original physical-entry enable_anomaly triggers.
+// Their stock 15-second disable/re-arm lifecycle belongs to the host Lua.
+inline constexpr std::array<Rule,2> anomaly_rules{{
+    {"pripyat","pri_b302_logic","pri_b302_logic","scripts\\pripyat\\pri_b302_logic.ltx","on_actor_inside","sr_idle@2","sr_idle@3",1,
+      {235,{{0xf7,0x8d,0xcf,0xec,0xb4,0x71,0xf8,0xd8,0x8d,0xdb,0xce,0x4f,0x34,0x71,0x6e,0x40,0x2f,0x90,0x04,0x06}},UINT64_C(0xd0df8c86e7aa0bf2)}, {},"pri_b302_electric_ball"},
+    {"pripyat","pri_b302_logic_2","pri_b302_logic_2","scripts\\pripyat\\pri_b302_logic_2.ltx","on_actor_inside","sr_idle@2","sr_idle@3",1,
+      {237,{{0x2c,0xa2,0xa5,0x4c,0x43,0x98,0xfc,0x00,0x7a,0xee,0x64,0xfd,0x42,0x21,0xfa,0xe5,0xa5,0xf8,0xd4,0x7a}},UINT64_C(0x702ef9038053d005)}, {},"pri_b302_electric_ball_2"}
+}};
+// Original Gluhar missing-hunter group rendezvous. No player teleport.
+inline constexpr std::array<Rule,1> relocation_rules{{
+    {"zaton","zat_b38_hunter_point_zone","zat_b38_hunter_point_zone","scripts\\zaton\\zat_b38_hunter_point_zone.ltx","on_actor_inside","sr_idle@wait","sr_idle@timer",1,
+      {1015,{{0x6f,0xb1,0x40,0xba,0x11,0xf9,0x42,0x3d,0xac,0xb7,0xb2,0x1a,0xfe,0xb0,0x13,0x41,0x1b,0xe7,0x66,0xf5}},UINT64_C(0x41592715716911de)}, {},nullptr,
+      {"zat_b38_lair_started","zat_b38_stalker_cop_squad","zat_b38_research_first_hall_walk","zat_b38_stalker_cop","zat_b38_disappearance_stalkers_find_to_be_missing_hunter_give_task"}}
+}};
+inline constexpr Pin relocate_squad_script{36167,{{0xd0,0xec,0xe9,0xf3,0xc1,0x92,0x53,0xd6,0xc3,0xb6,0xfe,0x75,0x5c,0xf0,0x8b,0x09,0x7d,0xbd,0x16,0x40}},UINT64_C(0xdfbfadbdfcb3d350)};
+inline constexpr auto all_rules=[](){std::array<Rule,rules.size()+anomaly_rules.size()+relocation_rules.size()> all{};std::size_t n=0;
+    for(const auto& row:rules)all[n++]=row;for(const auto& row:anomaly_rules)all[n++]=row;for(const auto& row:relocation_rules)all[n++]=row;return all;}();
 inline bool named(const Rule& r)noexcept{return std::string_view(r.condition)!="on_actor_inside";}
 
 struct Flag{std::string name;bool required{};};
@@ -123,6 +141,17 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
     const auto effect=text.find('%');
     if(effect==std::string_view::npos||text.substr(0,effect)!=(target_first?std::string_view{}:next)||text.back()!='%')return {};
     text.remove_prefix(effect+1);if(text.empty())return {};text.remove_suffix(1);
+    if(safety.anomaly){
+        if(named(safety)||!d.required.empty()||next!="sr_idle@3")return {};
+        const std::string literal=std::string("=enable_anomaly(")+safety.anomaly+")";
+        return text==literal?std::optional<Descriptor>(std::move(d)):std::nullopt;
+    }
+    if(safety.relocate.latch){
+        if(named(safety)||!d.required.empty()||next!="sr_idle@timer")return {};
+        const auto& r=safety.relocate;
+        const std::string literal=std::string("+")+r.latch+"=teleport_squad("+r.squad+":"+r.patrol+":1)";
+        if(text!=literal)return {};d.give.push_back({r.latch,true});return d;
+    }
     if(safety.spawn.latch){
         // Only the exact pinned, ordered, one-shot stock row. The embedded
         // function and arguments are never dispatched or evaluated here.

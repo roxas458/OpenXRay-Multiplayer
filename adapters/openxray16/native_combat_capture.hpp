@@ -96,11 +96,19 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                         gear=std::move(visual);
                     }
                 }
-                native_pm_presentation::Cue cue;
+                native_pm_presentation::Cue cue;std::optional<vo::ReloadPhase> reload_phase;
                 if(paid&&gear&&gear->held==native_pm_presentation::held_section(paid->cue)&&gear->stock.held_model==paid->cue.held_model&&
                    native_pm_presentation::matches_visual_addons(paid->cue,gear->addons)){
                     cue=paid->cue;
-                    if(paid->clip){gear->stock.kind=cue.kind==native_pm_presentation::Kind::fire?vo::Kind::fire:vo::Kind::reload;gear->stock.clip=paid->clip;}
+                    if(paid->clip){
+                        // A late viewer must never restart a managed reload
+                        // at zero merely because its clip name is known.
+                        const bool reload=cue.kind==native_pm_presentation::Kind::reload;
+                        if(!reload||(paid->reload_phase&&native_pm_presentation::valid_reload_phase(cue,paid->clip,paid->reload_phase))){
+                            gear->stock.kind=cue.kind==native_pm_presentation::Kind::fire?vo::Kind::fire:vo::Kind::reload;gear->stock.clip=paid->clip;
+                            if(reload)reload_phase=paid->reload_phase;
+                        }
+                    }
                 }
                 auto gait=party_gait::Gait::unknown;
                 if(auto* anim=actor.Visual()->dcast_PKinematicsAnimated())
@@ -120,6 +128,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                                     held?std::optional<stock_weapon_animation::State>(actual->held->state):std::nullopt);
                     }
                 rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),remote_live_scene::Clock::now(),cue,gait,torso};
+                source.reload_phase=std::move(reload_phase);
                 if(source.gear&&!source.gear->held&&party_gadget::detector(detector))source.detector=detector;
                 if(rp::valid(source))rows.push_back(std::move(source));
             });

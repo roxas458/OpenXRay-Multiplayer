@@ -11,7 +11,7 @@ assert 'stock_route_autosave::observe_feedback(exact_slot,recorded?stock_save_re
 assert 'stock_route_autosave::owns_slot' in save and 'stock_route_autosave::observe_feedback' in save
 for token in ('stock_route_autosave::Guard','stock_route.denied()','stock_route.finish()','m_SaidPhraseID = oxrmp_previous_phrase','m_bFirstIsSpeaking = first_is_speaking'):
     assert token in patch,token
-for token in ('mounted_slice','orig::code','orig::environment','stock_registry_xml::source','original_surge_task::cop_resource','stock_save_request::valid_slot','stock_route_autosave::binding','attempt_->settled()','same_helper(topic,data->m_ScriptDialogHelper)','nodes!=data->m_PhraseGraph.vertices().size()','p->GetScriptHelper()!=&helper'):
+for token in ('mounted_slice','orig::code','orig::environment','stock_registry_xml::source','original_surge_task::cop_resource','stock_save_request::valid_slot','stock_route_autosave::binding','attempt_->settled()','same_helper(topic,data->m_ScriptDialogHelper)','nodes!=data->m_PhraseGraph.vertices().size()','p->GetScriptHelper()!=chosen'):
     assert token in n,token
 assert 'M_CHANGE_LEVEL' not in n and 'OnReceiveInfo' not in n and 'TransferInfo(' not in n
 # No remote route mutates a flag through a new local shortcut: the chosen
@@ -20,7 +20,7 @@ assert 'M_CHANGE_LEVEL' not in n and 'OnReceiveInfo' not in n and 'TransferInfo(
 for token in ('RemoteEscrow','remote_capture_required','observe_remote_capture','confirm_remote_retirement','remote_capture_ready'):
     assert token in h and token in (save+n),token
 assert n.index('before->save->Action(')<n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('after->reply->Action(')
-assert n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('pending_paid.emplace(PaidPending{')<n.index('bool try_paid_member(')
+assert n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('target.emplace(PaidPending{')<n.index('bool try_paid_member(')
 for token in ('receipt.offer().base==pending.saved','old.scope.lease_life.alive()','scope.lease_life.same_retirement_origin','amount!=old.money',
               'currency::managed_observed_wallet_available','currency::managed_observed_wallet_reward','member_after.money=*amount-paid_fee',
               'npc_after.money+=paid_fee','*host_after==*story_before','current.claimed=true','current.fee()||current.fault','paying_action=&payment'):
@@ -34,6 +34,17 @@ assert 'stock_close?26:object_lookup?16:4' in (a/'stock_actor_wallet_binding_nat
 assert save.index('stock_route_autosave::observe_remote_capture(image.durable.member.key)')<save.index('stock_route_autosave::confirm_remote_retirement()')
 route=(a/'runtime_impl.hpp').read_text();assert route.index('stock_route_autosave::tick_remote()')>route.index('remote_join_menu::host_transfer().visit_native_owner(')
 typed=(a/'typed_stock_native.inc').read_text();assert 'step->stock_route_choice' in typed and 'stock_route_autosave::stage_remote(*original_request,*owner' in typed
+# Zulus save is the NPC's question, not the following player response.
+assert 'if(npc_save(r))std::swap(first,second)' in n
+assert 'actor_=npc_save(*rule_)?second:first;npc_=npc_save(*rule_)?first:second' in n
+assert 'before->save->Action(before->guide,g_actor,rule->topic.data(),rule->phrase.data())' in n
+for evidence in ('zulus_suit(*g_actor)','stock_zulus_counter::review','zulus_current(pending_zulus->request,*stock)',
+                 'old.zulus_task==actual.task','new_zulus_role(*pending_zulus,scope,receipt)','pending_zulus.reset(); // one exact resumed member choice',
+                 'stock->native.reply->Action(g_actor,stock->native.guide,zulus_topic.data(),"11")'):
+    assert evidence in n,evidence
+assert 'stock_route_autosave::zulus_resume_ready' in typed and 'stock_route_autosave::finish_zulus' in typed
+assert 'f.zulus_after_save' in (a/'stock_dialogue_graph.hpp').read_text()
+
 if args.private_input:
     rules=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\w+)","(save_\w+)","(st_save_\w+)",(\d+),(\d+),(\d+)\}',h)
     assert len(rules)==11
@@ -83,5 +94,17 @@ if args.private_input:
         jupiter=sr.read('scripts/dialogs_jupiter.script')
         assert b'dialogs.relocate_money_from_actor(first_speaker, second_speaker, 5000)' in jupiter[35589:35667]
         assert b'actor:transfer_money(num, victim)' in wrappers[14794:15063]
+        zulus=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b15_zulus_go_to_pripyat"]')
+        rows={q.get('id'):q for q in zulus.findall('phrase_list/phrase')}
+        assert [x.text for x in rows['0'].findall('next')]==['1','2','3','4'] and not rows['0'].findall('action')
+        assert rows['1'].findtext('action')==rows['2'].findtext('action')=='dialogs.save_jup_b218_travel_jup_to_pas'
+        assert [x.text for x in rows['1'].findall('next')]==['11','12'] and rows['2'].findtext('next')=='21'
+        assert [x.text for x in rows['11'].findall('action')]==['dialogs.break_dialog'] and rows['11'].findtext('give_info')=='jup_b218_gather_squad_complete'
+        assert not rows['12'].findall('give_info') and not rows['12'].findall('action')
+        assert [x.text for x in rows['21'].findall('action')]==['dialogs.disable_ui','dialogs.break_dialog']
+        assert b'object("scientific_outfit") ~= nil' in jupiter[48762:48822] and b'object("scientific_outfit") == nil' in jupiter[48893:48953]
+        cutscene=ar.read('configs/scripts/jupiter/jup_b219_sr_control.ltx')
+        assert hashlib.sha1(cutscene).hexdigest()=='92fc24bcb2a3d79b530d152e689e0ef9c1d3efd3' and b'{+jup_b218_gather_squad_complete} sr_idle@destroy' in cutscene
+        assert b'=teleport_actor(jup_b219_actor_levelchanger_walk:jup_b219_actor_levelchanger_look)' in cutscene
     print('PRIVATE_COP_TRAVEL_AUTOSAVE_OK',len(rules),'original choices, free and exact paid remote continuation, runtime untested')
 print('STOCK_ROUTE_AUTOSAVE_SOURCE_OK verified stock writer feedback precedes advancing original route dialogue')

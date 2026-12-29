@@ -29,3 +29,19 @@ assert 'core/src/remote_member_auth.cpp' in cmake and 'bcrypt advapi32' in cmake
 fixture=(root/'tests/remote_member_auth.cpp').read_text()
 assert 'wrong_digest' in fixture and 'wrong_link' in fixture and 'replayed' in fixture and 'tampered' in fixture
 print('REMOTE_MEMBER_AUTH_SOURCE_OK current-user durable credential, exact mutual scoped HMAC proof, authenticated payload dependency; no native gate relaxation')
+
+# Read-only exact local persistence proof used BEFORE the first actual native
+# role ACK (or signed late-first ACK). No silent recreation of a revoked key.
+assert 'friend bool guest_persisted_current(const CredentialPtr&,const Grant&)noexcept;' in header
+proof=native.split('bool guest_persisted_current(',1)[1].split('Host::Host(',1)[0]
+for exact in ('credential!=grant.credential_', 'credential->role()!=Role::guest', '!grant.live()',
+              'read_local(Role::guest,credential->binding(),stored)',
+              'constant_equal(stored,Access::key(*credential))', 'wipe(stored.data(),stored.size())'):
+    assert exact in proof,exact
+for forbidden in ('write_local(', 'persist_guest(', 'enroll_host(', 'enroll_guest(', 'CredWriteW', 'return true;'):
+    assert forbidden not in proof,forbidden
+for expected in ('!auth::guest_persisted_current(guest,*receiving)', 'CHECK(auth::guest_persisted_current(guest,*receiving));',
+                 '!auth::guest_persisted_current(saved_guest,*receiving)', '!auth::guest_persisted_current(host,*receiving)',
+                 'auth::revoke(auth::Role::guest,profile,campaign,invite->member,true)'):
+    assert expected in fixture,expected
+print('REMOTE_MEMBER_PERSISTED_ACK_SOURCE_OK exact authenticated local key readback, guest-only, live grant, revocation denied')

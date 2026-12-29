@@ -1367,6 +1367,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto npc_label=dialogue_view::label(contact_match->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
     const auto known=canonical_info(*g_actor);if(!known)return {};
     auto names=available_topics(*g_actor,*contact_match->owner);if(!names)return {};
+    const bool zulus_resume=script_read_window(*s)&&remote_dialogue_receipt&&
+        stock_route_autosave::zulus_resume_ready(*s,*contact_match->object,*remote_dialogue_receipt);
+    if(zulus_resume){
+        if(topic&&*topic!=stock_route_autosave::zulus_topic)return {};
+        names->clear();names->emplace_back(stock_route_autosave::zulus_topic.data());
+    }
     // Vanilla NPC-start dialogue is chosen by its live AI manager, not
     // CharacterInfo.ActorDialogs. Admit only these two exact authored
     // starters; a real current starter precedes the ordinary topic menu.
@@ -1395,6 +1401,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // wounded NPC and simulation actions). Never skip it, synthesize
         // a greeting or run its arbitrary Lua as the guest.
         if(!start_name.c_str()||!start_name.size()||(rule&&start_name!=rule->start))return {};
+        if(generic&&stock_route_autosave::zulus_start==start_name.c_str()&&stock_route_autosave::zulus_finished_opening(*npc)){
+            const auto translated=StringTable().translate("jup_b15_zulus_about_dialog_21");
+            const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
+            if(!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
+            return std::make_pair(std::string(stock_route_autosave::zulus_start)+":21",line);
+        }
         const auto* source=unique<CPhraseDialog>(start_name);if(!source||!source->_xml)return {};
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         if(generic&&!registry_xml_installed(xml.m_xml_file_name))return {};
@@ -1444,7 +1456,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
         return std::make_pair(graph->id+":"+chosen->id,line);
     };
-    const auto registry_opening=simple_opening();
+    const auto registry_opening=zulus_resume?std::optional<std::pair<std::string,std::string>>{}:simple_opening();
     const auto original_hello=[&]()->std::optional<stock_dynamic_hello::View>{
         if(!script_dialogue::is_generic(contact_match->script)||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
         auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
@@ -1460,8 +1472,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
            !metadata::absent(xml,node,{"phrase_list","action","precondition","has_info","dont_has_info","give_info","disable_info","script_text"}))return {};
         return stock_dynamic_hello::review(*g_actor,*npc);
     };
-    const auto hello=registry_opening?std::optional<stock_dynamic_hello::View>{}:original_hello();
-    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening&&!hello)return {};
+    const auto hello=(registry_opening||zulus_resume)?std::optional<stock_dynamic_hello::View>{}:original_hello();
+    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening&&!hello&&!zulus_resume)return {};
     const auto start=start_dialog();
     bool evacuation_greeting_complete=false;
     std::string passive_opening;
@@ -1515,27 +1527,27 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         if(stock_route_autosave::remote_route(name.c_str())){
-            const bool paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic;
+            const bool paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic,zulus=std::string_view(name.c_str())==stock_route_autosave::zulus_topic;
             // Dedicated genuine free departure: display original localized
             // lines only. The stock save + silent terminal helper are not
             // treated as a synthetic passive graph or generic info write.
             if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
                (paid&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||*wallet<stock_route_autosave::paid_fee))||
-               !stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet))continue;
+               (!(zulus&&zulus_resume)&&!stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet)))continue;
             sd::Graph graph{std::string(name.c_str()),"",0,{},{},{},{}};
             bool labels=true;std::set<std::string> eligible;
-            const std::vector<const char*> actual_ids=paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
+            const std::vector<const char*> actual_ids=zulus&&!zulus_resume?std::vector<const char*>{"0"}:paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
             for(const auto* id:actual_ids){
                 auto key=graph.id+"_"+id;const auto text=StringTable().translate(key.c_str());
                 auto label=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
                 if(!text.c_str()||text==key.c_str()||!valid_dialogue_label(label)){labels=false;break;}
                 const std::string_view row=id;
-                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
+                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"&&(!zulus||zulus_resume)?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
                 eligible.insert(id);
             }
             if(!labels)continue;
             sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},std::move(eligible),{},{},npc_label};
-            frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;
+            frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;frame.zulus_after_save=zulus&&zulus_resume;
             if(sd::valid(frame)&&(other_topics||topic))departure_routes.push_back({std::move(frame),g_actor,{},npc_label,community});
             continue;
         }
@@ -1864,6 +1876,16 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     d->close_member_first=roles->at(n.id);
                     if(!compatible(*d,*view)||!sd::terminal_close_effect(n,*d))continue;
                 }
+                else if(const auto* shared=stock_shared_turnin::find(frame.graph.id);
+                        shared&&shared->blackbox()&&shared->accepts_terminal(n.id)&&
+                        n.action==shared->action&&sd::shared_turnin_shape(frame.graph)&&source_derived&&!roles->at(n.id)){
+                    // The actual original blackbox action is not a
+                    // personal supply debit nor an arbitrary callback.
+                    // It may be offered only via the deferred canonical
+                    // physical transfer lane tied to this exact branch.
+                    if(!remote_bag_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
+                       !s->managed||!tq::registry_pure_effect(*d))continue;
+                }
                 else if(!n.action.empty()&&(!direct_info||shape->money)){
                     // Exact terminal member speech and sole stock task
                     // change only. Credit after one exact direct info action
@@ -2011,7 +2033,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // The only opening image originates in a verified current stock
     // NPC-start graph, after both actual contact/owner and canonical info
     // rechecks. Ordinary actor menu topics have no injected introduction.
-    if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=registry_opening->second;}
+    if(zulus_resume){
+        if(!result->frame.zulus_after_save||!remote_dialogue_receipt||!stock_route_autosave::zulus_resume_ready(check->scope,*fresh_contact->object,*remote_dialogue_receipt))return {};
+        const auto translated=StringTable().translate("jup_b15_zulus_go_to_pripyat_1");
+        result->opening=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
+        if(!valid_dialogue_label(result->opening,native_guest_dialogue::opening_text_max))return {};
+    }else if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=registry_opening->second;}
     else if(hello){const auto current=original_hello();if(!current||!(*current==*hello))return {};result->hello=hello;}
     else if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
     else if(start){
@@ -3240,6 +3267,17 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                 original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner)&&
                 exclusive.clean()&&tq::valid(bound)&&g_actor==inspected->story&&Level().Objects.net_Find(bound.npc)==bound.contact;
             if(!accepted||step->quest||step->passive_close||step->resume||step->universal_choice||step->inquiry_choice){visit.clear();return {Status::stale,{},{},{},{}};}
+            if(inspected->frame.zulus_after_save){
+                if(step->next||!remote_dialogue_receipt)return {Status::stale,{},{},{},{}};
+                const bool finished=stock_route_autosave::finish_zulus(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),
+                    *remote_dialogue_receipt,step->stock_route_choice);
+                if(!finished)return {poisoned()?Status::requires_recovery:Status::stale,{},{},{},{}};
+                if(!exclusive.clean()){
+                    if(step->stock_route_choice){corrupt.store(true);oxrmp::native::invalidate_journal_observation();oxrmp::native::fence_dropin_base();return {Status::requires_recovery,{},{},{},{}};}
+                    return {Status::stale,{},{},{},{}};
+                }
+                return {step->stock_route_choice?Status::committed:Status::closed,{},inspected->npc,std::move(step->selected),{},exact};
+            }
             if(step->stock_route_choice){
                 const auto money=inspected->frame.bags.guest.custody?inspected->frame.bags.guest.custody->money:std::nullopt;
                 if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money))return {Status::stale,{},{},{},{}};
@@ -3354,7 +3392,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             if(!rule||!managed_visit||!remote_bag_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
                !original_request||!original_request->live(native_guest_motion::millis())||original_request->request().verb!=native_guest_dialogue::Verb::choose||
                !original_request->lease().body_lifetime().same(proof.scope.lease)||!admitted||!admitted->actor||!script_read_window(admitted->scope)||
-               admitted->scope.role!=guest_story::Role::managed_host_participant||handoff()||step->resume||proof.definition.phrase!=rule->terminal()||
+               admitted->scope.role!=guest_story::Role::managed_host_participant||handoff()||step->resume||!rule->accepts_terminal(proof.definition.phrase)||
                !registry_task_sources_installed()||!g_actor||g_actor!=terminal.story||!stock_story_queue_idle(*g_actor)||!exclusive.clean()||
                (rule->paid&&(!remote_wallet_read||!proof.bags.guest.wallet_settlement))){
                 gate().deny_unstarted(*receipt);return {Status::personal_effect_unavailable,{},{},{},{}};
@@ -3366,7 +3404,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             if(!source||!before){gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};}
             std::vector<Item> expected;
             for(const auto& unit:source->units)expected.push_back({unit.item_id,unit.item,unit.condition});
-            const auto* v=source->graph->m_PhraseGraph.vertex("0");
+            const auto* v=source->graph->m_PhraseGraph.vertex(rule->blackbox()?proof.definition.phrase.c_str():"0");
             const auto* action=v&&v->data()?v->data()->GetScriptHelper():nullptr;
             CPhraseDialog actual;actual.Load(shared_str(topic.c_str()));
             if(!action||!metadata::loaded_graph(actual,inspected->frame.graph)||actual.get_sd()!=source->graph||!exclusive.clean()){
@@ -3381,7 +3419,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                 handoff().reset();gate().deny_unstarted(*receipt);return {};
             }
             HandoffWindow call;
-            if(stock_shared_turnin::begin(*handoff()->shared,*action)&&exclusive.clean())return {Status::pending,{},{},{},{}};
+            if(stock_shared_turnin::begin(*handoff()->shared,*action,proof.definition.phrase)&&exclusive.clean())return {Status::pending,{},{},{},{}};
             if(!handoff()->shared->entered&&exclusive.clean()){
                 gate().deny_handoff_before_write(*receipt);handoff().reset();return {Status::stale,{},{},{},{}};
             }

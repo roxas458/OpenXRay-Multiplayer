@@ -738,6 +738,59 @@ int main(){
     rp::Mirror detector_mirror;CHECK(detector_mirror.apply(detector_frame,receive));
     CHECK(detector_mirror.fresh(receive)->stamps.at(22).detector.present());
     CHECK(!detector_mirror.fresh(receive+milliseconds(nc::view_ttl_ms))->stamps.at(22).detector.present());
+    // An actual managed paid reload phase is carried only by the exact
+    // signed OG companion stamp. Ordinary OV9 still refuses this phase on
+    // a companion, and a late local renderer cannot reset its native clip.
+    {
+        auto phased=detector_frame;
+        phased.stamps[0].torso={};
+        phased.stamps[0].action={9,77,pa::Kind::reload,40,false,native_weapon::Section::fort};
+        phased.gear->rows[0].stock.kind=nc::Kind::reload;
+        phased.gear->rows[0].stock.clip=vo::clip_id("cr_torso_1_reload_0",vo::Kind::reload);
+        phased.stamps[0].reload_phase=vo::ReloadPhase{150,2200,1000,2};
+        std::string max_name;for(unsigned i=0;i<24;++i)max_name+="\xd0\x90";
+        phased.names->nickname=max_name;for(auto& row:phased.names->rows)row.nickname=max_name;
+        CHECK(rp::valid(phased));
+        const auto phase_bytes=rp::wire::encode(phased);CHECK(!phase_bytes.empty()&&phase_bytes.size()<=rp::wire::limit&&phase_bytes[2]==7);
+        const auto phase_read=rp::wire::decode(phase_bytes.data(),phase_bytes.size());
+        CHECK(phase_read&&phase_read->stamps==phased.stamps&&!phase_read->gear->rows[0].stock.reload_phase);
+        auto legacy=phased.gear->rows[0];legacy.stock.reload_phase=phased.stamps[0].reload_phase;CHECK(!nc::valid(legacy));
+        auto wrong=phased;wrong.stamps[0].action={};CHECK(!rp::valid(wrong));
+        wrong=phased;wrong.stamps[0].reload_phase->part=5;CHECK(!rp::valid(wrong));
+        wrong=phased;wrong.stamps[0].reload_phase->total_ms=4000;CHECK(!rp::valid(wrong));
+        wrong=phased;wrong.gear->rows[0].stock.clip=0;CHECK(!rp::valid(wrong));
+        wrong=phased;wrong.stamps[1].reload_phase=wrong.stamps[0].reload_phase;CHECK(!rp::valid(wrong));
+        wrong=phased;wrong.stamps[0].reload_phase.reset();const auto old_phase_bytes=rp::wire::encode(wrong);CHECK(!old_phase_bytes.empty()&&old_phase_bytes[2]==6);
+        rp::Mirror phase_mirror;CHECK(phase_mirror.apply(phased,receive));
+        const auto phase_view=phase_mirror.fresh(receive+milliseconds(90));
+        CHECK(phase_view&&phase_view->reload_phase_age_ms.at(21)==105);
+        const auto* exact=nc::match(phase_view->gear,nc::Domain::companion,21,19);CHECK(exact);
+        const auto local=rp::companion_overlay(*phase_view,exact);
+        CHECK(local&&local->actual&&local->actual->reload_phase==phased.stamps[0].reload_phase&&
+              local->reload_phase_sequence==1&&local->reload_phase_age_ms==105);
+        const auto detached=*exact;CHECK(!rp::companion_overlay(*phase_view,&detached));
+        const auto retired=phase_mirror.fresh(receive+milliseconds(nc::view_ttl_ms));
+        CHECK(retired&&retired->reload_phase_age_ms.empty()&&!retired->stamps.at(21).reload_phase);
+        auto advance=phased;advance.serial=2;advance.poses->sequence=advance.gear->sequence=advance.names->sequence=2;
+        advance.stamps[0].action.age_ms+=100;advance.stamps[0].reload_phase->at_ms+=100;
+        CHECK(phase_mirror.apply(advance,receive+milliseconds(100)));
+        auto backwards=advance;backwards.serial=3;backwards.poses->sequence=backwards.gear->sequence=backwards.names->sequence=3;
+        ++backwards.stamps[0].action.age_ms;--backwards.stamps[0].reload_phase->at_ms;
+        CHECK(!phase_mirror.apply(backwards,receive+milliseconds(110)));
+        backwards=advance;backwards.serial=3;backwards.poses->sequence=backwards.gear->sequence=backwards.names->sequence=3;
+        ++backwards.stamps[0].action.age_ms;backwards.stamps[0].reload_phase->part=3;
+        CHECK(!phase_mirror.apply(backwards,receive+milliseconds(120)));
+        auto withdrawn=advance;withdrawn.serial=3;withdrawn.poses->sequence=withdrawn.gear->sequence=withdrawn.names->sequence=3;
+        ++withdrawn.stamps[0].action.age_ms;withdrawn.stamps[0].reload_phase.reset();
+        withdrawn.gear->rows[0].stock.kind=nc::Kind::idle;withdrawn.gear->rows[0].stock.clip=0;
+        CHECK(phase_mirror.apply(withdrawn,receive+milliseconds(130)));
+        backwards=phased;backwards.serial=4;backwards.poses->sequence=backwards.gear->sequence=backwards.names->sequence=4;
+        backwards.stamps[0].action.age_ms=withdrawn.stamps[0].action.age_ms+1;
+        CHECK(!phase_mirror.apply(backwards,receive+milliseconds(140))); // withdrawal did not erase high water
+        ++backwards.stamps[0].action.serial;backwards.stamps[0].action.age_ms=1;
+        CHECK(phase_mirror.apply(backwards,receive+milliseconds(150))); // only a new settled action may restart
+    }
+
     auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
     wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74u_snag;CHECK(!rp::valid(wrong_section));
     auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;

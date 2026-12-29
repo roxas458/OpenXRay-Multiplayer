@@ -3,6 +3,7 @@
 #include <tuple>
 #include "oxrmp/native_weapon_catalog.hpp"
 #include "oxrmp/equipment.hpp"
+#include "oxrmp/visual_overlay.hpp"
 
 namespace oxrmp::native_pm_presentation {
 // Value-only presentation of an already settled native PM action. Never
@@ -45,5 +46,11 @@ inline bool matches_visual_addons(const Cue& c,std::uint8_t actual)noexcept{
     const bool fixed_scope=native_weapon::private_fixed_scope(c.section);
     return actual==(fixed_scope?1u:0u);
 }
-struct Sample {Cue cue;std::uint64_t clip{};};
+// Exact currently playing native torso phase; reserved for authenticated
+// other-role presentation. The ordinary OV9 NPC lane remains independent.
+inline bool valid_reload_phase(const Cue& cue,std::uint64_t clip,const std::optional<visual_overlay::ReloadPhase>& phase){
+    return !phase||(valid(cue)&&cue.serial&&cue.kind==Kind::reload&&clip&&
+        visual_overlay::valid(*phase)&&phase->total_ms<=3000&&phase->speed_milli>0);
+}
+struct Sample {Cue cue;std::uint64_t clip{};std::optional<visual_overlay::ReloadPhase> reload_phase{};};
 }

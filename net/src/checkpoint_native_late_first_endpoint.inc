@@ -71,6 +71,12 @@ std::optional<checkpoint_transfer::LateFirstNotice> Endpoint::checkpoint_native_
 bool Endpoint::acknowledge_checkpoint_native_late_first(const native_guest_role::LocalSource& owner,const checkpoint_transfer::LateFirstNotice& notice){
     namespace ct=checkpoint_transfer;namespace rw=checkpoint_native_role_wire;
     try{
+        // The signed notice ACK permits real host enrollment/save, which
+        // can immediately close this link. Read the exact protected key
+        // before viewing the fresh nonce and pending role scope.
+        if(!p_->checkpoint_guest_actor.local||!p_->checkpoint_guest_actor.local->same(owner))return false;
+        const auto* persisted_grant=p_->checkpoint_guest_grant();
+        if(!persisted_grant||!remote_member_auth::guest_persisted_current(p_->checkpoint_guest_credential,*persisted_grant))return false;
         const auto exact=checkpoint_native_late_first_view(owner);const auto* grant=p_->checkpoint_guest_grant();
         if(!exact||!exact->same(notice)||!grant||!p_->checkpoint_late_first_guest||p_->checkpoint_late_first_guest->acknowledged)return false;
         auto& late=*p_->checkpoint_late_first_guest;const auto body=rw::late_first_bytes(late.notice);

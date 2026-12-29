@@ -179,6 +179,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     ManagedActionPanel inventory_actions_;
     remote_held_hud::IdleHeld held_hud_; // detached original first-eye idle visual only
     remote_native_optic::ScopeMask scope_mask_; // local original stock scope UI only, never inventory authority
+    remote_native_quick_hud::QuickHud quick_hud_;
     remote_native_vital_hud::VitalHud vital_hud_; // original HUD children, read-only verified own condition
     bool box_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
@@ -491,16 +492,14 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                    late->digest()!=source_.imported.digest()||late->content_digest()!=source_.imported.content_digest()||
                    late->minimum_generation()<=source_.imported.offer().base.generation)return false;
                 if(!continuation_armed_){
-                    if(!continuation_persisted_){
-                        if(!continuation_due(now))return true;
-                        // The native receipt verifies the exact current
-                        // credential key in the local vault. Same numeric
-                        // member identity alone cannot arm continuation.
-                        const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
-                        continuation_persisted_=persisted&&source_.resume->durable();
-                        if(!continuation_persisted_)return true;
-                    }
-                    if(!source_.resume->durable())return true; // do not acknowledge a revoked/unreadable profile
+                    if(!continuation_due(now,true))return true;
+                    // A queued or refused ACK never permits a later retry
+                    // to rely on an earlier protected readback. Re-verify the
+                    // actual key on this paced attempt, before the host may
+                    // retire the party for the genuine new writer.
+                    const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
+                    continuation_persisted_=persisted&&source_.resume->durable();
+                    if(!continuation_persisted_)return true;
                     if(source_.prior_retry&&!source_.resume->inherit_retry(*source_.prior_retry,Clock::now()))return false;
                     if(!source_.socket->acknowledge_checkpoint_native_late_first(*own,*late))return true;
                     source_.resume->minimum_generation=late->minimum_generation();continuation_armed_=true;
@@ -515,12 +514,34 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(!remote_native_motion::valid(exact))return false;
             if(!native_receipt(exact))return true; // bounded stream skew; do not install standing fallback
             if(!persistent_.remote_frame([&]{return native_receipt(exact);},now)||!persistent_.remote_exact_feedback(*role,*body))return false;
-            if(source_.socket->acknowledge_checkpoint_native_role(*own,*role,*body)){
-                initial_ack_=*role;(void)progress(6,now);
+            if(!source_.resume||!source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,source_.imported.member())||
+               role->scope.identity.member!=source_.resume->member.player())return false;
+            // Host may commit the actual role and immediately make a stock
+            // common save, retiring this socket BEFORE the first OR feedback.
+            // Therefore persist the real authorized member AFTER the signed
+            // native role/body pair was independently installed here, but
+            // BEFORE queuing its first OT ACK. A downloaded image, role
+            // interest, or pending pose alone never reaches this path.
+            if(!continuation_armed_){
+                if(!continuation_due(now,true))return true;
+                const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
+                continuation_persisted_=persisted&&source_.resume->durable();
+                if(!continuation_persisted_)return true; // no ACK, role activation or gameplay with an uncertain key
+                // A returning owner must keep exactly its original bounded
+                // retry budget until its first real OR install. The current
+                // independently verified candidate becomes the retry floor.
+                if(source_.prior_retry&&!source_.resume->inherit_retry(*source_.prior_retry,Clock::now()))return false;
             }
-            return true; // ACK queued; NOT native handoff or input
+            // The Endpoint rechecks the exact still-current role/solved
+            // frame AFTER the potentially slow Credential Manager call.
+            // If that sample expired or enqueue was refused, no authority
+            // or retry intent is fabricated. A fresh role frame can retry.
+            if(source_.socket->acknowledge_checkpoint_native_role(*own,*role,*body)){
+                initial_ack_=*role;continuation_armed_=true;(void)progress(6,now);
+            }
+            return true; // durable exact member + ACK queued; NOT native handoff or input
         }
-        if(!initial_ack_)return false; // no receipt can skip the actual local inverse/ACK
+        if(!initial_ack_||!continuation_persisted_||!continuation_armed_||!source_.resume)return false; // no receipt can skip the local durable identity/actual inverse/ACK
         if(!motion_bound_){
             if(!source_.socket->bind_checkpoint_native_motion_guest(*approval,*live_offer_,*own,initial_ack_->scope))return false;
             motion_bound_=true;motion_progress_=now;(void)progress(7,now);
@@ -666,6 +687,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
             &&!dialogue_.active()
 #endif
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+            &&!watch_.joined() // read-only observer must not consume or mutate inventory
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
             &&!(load_vote_&&remote_native_load_vote::active(load_vote_->phase))&&!(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))
 #endif
@@ -689,18 +713,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
             (void)source_.socket->subscribe_checkpoint_native_inventory(*own); // do not preempt a queued player action
 #endif
-        // The user's actual Join now has independently installed native
-        // role and solver feedback, not merely a downloaded checkpoint.
-        // Remember precisely this approved guest credential for the
-        // requested persistent campaign/reconnect, never an old role.
-        if(!continuation_armed_&&source_.resume&&
-           source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member())&&continuation_due(now)){
-            const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
-            continuation_armed_=persisted&&source_.resume->durable();
-        }
+        // The exact approved credential was durably retained before the
+        // first native role ACK. Only the actual OR install can reset its
+        // prior bounded recovery budget and permit local gameplay.
+        if(!source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member()))return false;
         if(!motion_accepted_){
             motion_accepted_=true;
-            if(source_.resume)source_.resume->reset_retry();
+            source_.resume->reset_retry();
             if(continuation_armed_)source_.prior_retry.reset(); // exact replacement role owns its new durable origin
 
             old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);input_.focus(input_active_);
@@ -751,6 +770,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             const auto hp=persistent_.verified_health(now);
             const auto status=source_.socket->checkpoint_native_inventory_hud_view(*own);
             if(hp&&status)(void)vital_hud_.prepare(*hp,*status);
+            if(status)(void)quick_hud_.prepare(*status);
         }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
@@ -951,6 +971,21 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
            ||dialogue_.active()
 #endif
            )inventory_actions_.update({},false);
+        // Original active binding and locally loaded slot_N configuration.
+        // The detached frontend cannot call CInventory::Eat on a synthetic
+        // item or copy host shortcuts. Submit the existing verified OI verb.
+        const auto stock_binding=GetBindedAction(key);
+        if(stock_binding>=kQUICK_USE_1&&stock_binding<=kQUICK_USE_4){
+            if(!movement_allowed())inventory_actions_.update({},false);
+            const auto idx=unsigned(stock_binding-kQUICK_USE_1);const auto& configured=ACTOR_DEFS::g_quick_use_slots[idx];
+            const auto end=std::find(configured,configured+sizeof(configured),'\0');
+            const auto verb=end!=configured+sizeof(configured)?native_quick_use::section(std::string_view(configured,std::size_t(end-configured))):std::optional<na::Verb>{};
+            inventory_actions_.quick_press(key,verb.value_or(na::Verb{}),down);return;
+        }
+        if(stock_binding==kUSE_MEDKIT||stock_binding==kUSE_BANDAGE){
+            if(!movement_allowed())inventory_actions_.update({},false);
+            inventory_actions_.quick_press(key,stock_binding==kUSE_MEDKIT?na::Verb::use_medkit:na::Verb::use_bandage,down);return;
+        }
         if(key==SDL_SCANCODE_C){inventory_actions_.cycle_extended(down);return;}
         if(key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L){inventory_actions_.extended_key(key==SDL_SCANCODE_Z,down);return;}
         if(key==SDL_SCANCODE_O){inventory_actions_.consume_key(down);return;}
@@ -979,12 +1014,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     bool continuation_armed_{},continuation_persisted_{};
     unsigned continuation_attempts_{};
     std::chrono::steady_clock::time_point continuation_next_{};
-    bool continuation_due(Clock::time_point now)noexcept{
+    bool continuation_due(Clock::time_point now,bool pending=false)noexcept{
         if(now<continuation_next_)return false;
-        // Saturate the fast-attempt counter: long ordinary sessions cannot
-        // overflow it or repeatedly hammer the protected credential store.
+        // Saturate the ordinary fast-attempt counter. A still-pending
+        // exact role/late-first notice uses the one-second cadence only
+        // inside its original bounded setup/link lifetime.
         if(continuation_attempts_<managed_rejoin_timing::credential_fast_attempts)++continuation_attempts_;
-        continuation_next_=now+std::chrono::milliseconds(managed_rejoin_timing::credential_retry_delay_ms(continuation_attempts_));
+        continuation_next_=now+std::chrono::milliseconds(pending?
+            managed_rejoin_timing::pending_credential_retry_delay_ms():
+            managed_rejoin_timing::credential_retry_delay_ms(continuation_attempts_));
         return true;
     }
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
@@ -1007,7 +1045,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear();
-        vital_hud_.clear(); // release original UI children while renderer/texture registry still exist
+        quick_hud_.clear();vital_hud_.clear(); // release original UI children while renderer/texture registry still exist
         held_hud_.disarm(); // actual meshes remain owned until all renderer tasks drain in clear()
 #endif
         input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
@@ -1063,7 +1101,7 @@ public:
         party_radar_.clear(); // never display a cached roster after a failed native frame
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-        vital_hud_.disarm();
+        quick_hud_.disarm();vital_hud_.disarm();
         scope_mask_.disarm(); // no cached mask may survive a lost native frame
         held_hud_.disarm(); // no cached first-eye mesh may survive a lost native frame
 #endif
@@ -1211,6 +1249,7 @@ public:
             [[maybe_unused]] bool vitals_drawn=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
             vitals_drawn=vital_hud_.draw(movement_allowed());
+            (void)quick_hud_.draw(movement_allowed());
 #endif
             if(auto* font=UI().Font().pFontLetterica18Russian){
                 [[maybe_unused]] bool minimap_drawn=false;
@@ -1361,6 +1400,9 @@ public:
     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
     void IR_OnKeyboardRelease(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(inventory_actions_.release_quick(key))return;
+#endif
         if(movement_keys_.release(key,input_))return;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(inventory_actions_.box_visible()){
@@ -1440,7 +1482,7 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear();
-        vital_hud_.clear();
+        quick_hud_.clear();vital_hud_.clear();
 #endif
         input_.focus(false);persistent_.retire();
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)

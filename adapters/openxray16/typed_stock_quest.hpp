@@ -924,8 +924,13 @@ public:
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->handoff_started)return false;
         try{
             const auto& d=inflight_->before.definition;const auto* rule=stock_shared_turnin::find(d.dialogue);
-            if(!rule||d.phrase!=rule->terminal()||!registry_source_effect(d)||d.item_payment||d.reward||d.info_action||
+            if(!rule||!rule->accepts_terminal(d.phrase)||!registry_source_effect(d)||d.item_payment||d.reward||d.info_action||
                !same_snapshot(inflight_->before,exact)||selected.size()!=rule->item_count())return false;
+            if(rule->blackbox()){
+                const bool materials=d.phrase=="1";
+                if(d.have!=(materials?std::vector<std::string>{"jup_b200_tech_materials_started"}:std::vector<std::string>{})||
+                   d.lacks!=(materials?std::vector<std::string>{}:std::vector<std::string>{"jup_b200_tech_materials_started"}))return false;
+            }
             // Keep the entire original authored terminal list exact even
             // inside Gate; matching a topic ID cannot authorize other effects.
             std::vector<std::string> flags;for(const auto* raw:rule->gives)if(raw)flags.emplace_back(raw);

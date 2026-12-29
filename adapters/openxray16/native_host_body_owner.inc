@@ -323,7 +323,13 @@ std::optional<native_pm_presentation::Sample> HostParticipant::paid_pm_presentat
         const auto names=stock_weapon_animation::action_names(state,kind);
         // Only the actual current native blend, not merely the authored
         // cycle name selected above, can enter the read-only scene image.
-        return Sample{cue,resources_->animation.paid_current(cue)?visual_overlay::active_clip(*actor_,kind,&names):0};
+        Sample out{cue,resources_->animation.paid_current(cue)?visual_overlay::active_clip(*actor_,kind,&names):0};
+        if(out.clip&&kind==visual_overlay::Kind::reload)if(auto* anim=actor_->Visual()->dcast_PKinematicsAnimated()){
+            const auto motion=visual_overlay::resolve_local_clip(*anim,out.clip,kind);
+            out.reload_phase=resources_->animation.observe_paid_reload(*anim,cue,motion);
+            if(!valid_reload_phase(cue,out.clip,out.reload_phase))out.reload_phase.reset();
+        }
+        return out;
     }catch(...){return {};}
 }
 // Future owner-frame stock shot code must reborrow this same actual solved

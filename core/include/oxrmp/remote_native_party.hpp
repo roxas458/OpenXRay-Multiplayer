@@ -18,6 +18,7 @@ struct Source {
     native_pm_presentation::Cue action{};
     party_gait::Gait gait=party_gait::Gait::unknown;
     party_gait::Torso torso{};party_gadget::Mount detector{};
+    std::optional<visual_overlay::ReloadPhase> reload_phase{};
 };
 inline bool valid(const Source& s){
     if(!s.lease.alive()||!s.role.alive()||!native_guest_actor::valid(s.actor)||!nr::valid(s.acknowledged)||
@@ -39,6 +40,8 @@ inline bool valid(const Source& s){
        (s.torso.hold==party_gait::Hold::empty)!=!s.gear->held))return false;
     if(!native_pm_presentation::valid(s.action)||(s.action.serial&&(!s.gear||s.gear->held!=native_pm_presentation::held_section(s.action)||
        s.gear->stock.held_model!=s.action.held_model||!native_pm_presentation::matches_visual_addons(s.action,s.gear->addons))))return false;
+    if(s.reload_phase&&(!s.gear||s.gear->stock.kind!=nc::Kind::reload||s.gear->stock.zoom||
+       !native_pm_presentation::valid_reload_phase(s.action,s.gear->stock.clip,s.reload_phase)))return false;
     if(s.gear){
         const auto& g=*s.gear;
         if(!g.lease.same_lifetime(s.lease)||!native_guest_actor::same_identity(g.actor,s.actor)||
@@ -104,6 +107,12 @@ inline bool valid(const Frame& f){
         if(gear==f.gear->rows.end()||gear->held!=native_pm_presentation::held_section(cue)||gear->stock.held_model!=cue.held_model||!native_pm_presentation::matches_visual_addons(cue,gear->addons))return false;
         if(gear->stock.kind!=nc::Kind::idle&&gear->stock.kind!=(cue.kind==native_pm_presentation::Kind::fire?nc::Kind::fire:nc::Kind::reload))return false;
     }
+    for(std::size_t n=0;n<f.stamps.size();++n)if(f.stamps[n].reload_phase){
+        const auto& stamp=f.stamps[n];
+        const auto gear=std::find_if(f.gear->rows.begin(),f.gear->rows.end(),[&](const auto& g){return g.id==f.poses->rows[n].visual;});
+        if(gear==f.gear->rows.end()||gear->stock.kind!=nc::Kind::reload||gear->stock.zoom||
+           !native_pm_presentation::valid_reload_phase(stamp.action,gear->stock.clip,stamp.reload_phase))return false;
+    }
     for(const auto& name:f.names->rows)if(name.visual&&!index(name.visual,name.model))return false;
     return f.names->rows.size()<=max_others+1;
 }
@@ -112,10 +121,11 @@ namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t cue_width=20,typed_cue_width=cue_width+2,stamp_width=25+cue_width,limit=1199;
+constexpr std::size_t reload_phase_width=7; // one presence byte and original compact values
 static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
-    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+4+party_gadget::wire::mount_width)+typed_cue_width<=limit,
+    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+4+party_gadget::wire::mount_width+reload_phase_width)+typed_cue_width<=limit,
     "Whole companion view must remain within the bounded OG wire image");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4||d[2]==5||d[2]==6);}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4||d[2]==5||d[2]==6||d[2]==7);}
 inline void cue_put(Bytes& out,const native_pm_presentation::Cue& cue,bool typed){
     c::put(out,cue.serial,8);c::put(out,cue.held_model,8);out.push_back(std::uint8_t(cue.kind));
     c::put(out,cue.age_ms,2);out.push_back(cue.empty_reload?1:0);if(typed)c::put(out,std::uint16_t(cue.section),2);
@@ -127,13 +137,30 @@ inline std::optional<native_pm_presentation::Cue> cue_get(c::Reader& r,bool type
     if(typed)cue.section=native_weapon::Section(r.get(2));
     return native_pm_presentation::valid(cue)?std::optional<native_pm_presentation::Cue>{cue}:std::nullopt;
 }
+inline void reload_phase_put(Bytes& out,const std::optional<visual_overlay::ReloadPhase>& phase){
+    out.push_back(phase?1u:0u);
+    if(!phase){c::put(out,0,6);return;}
+    c::put(out,phase->at_ms,2);c::put(out,phase->total_ms,2);
+    c::put(out,std::uint16_t(phase->speed_milli|((phase->part-1u)<<13)),2);
+}
+inline bool reload_phase_get(c::Reader& in,std::optional<visual_overlay::ReloadPhase>& out){
+    if(in.n<reload_phase_width)return false;
+    const auto present=in.get(1),at=in.get(2),total=in.get(2),packed=in.get(2);
+    if(present>1)return false;
+    if(!present){out.reset();return !at&&!total&&!packed;}
+    if(packed&0x8000u)return false;
+    visual_overlay::ReloadPhase phase{std::uint16_t(at),std::uint16_t(total),std::uint16_t(packed&0x1fffu),std::uint8_t((packed>>13)+1u)};
+    if(!visual_overlay::valid(phase))return false;
+    out=phase;return true;
+}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
-    const bool gadget_wire=std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.detector.present();});
+    const bool phase_wire=std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.reload_phase.has_value();});
+    const bool gadget_wire=phase_wire||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.detector.present();});
     const bool torso_wire=gadget_wire||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.torso.hold!=party_gait::Hold::unknown;});
     const bool gait_wire=torso_wire||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.gait!=party_gait::Gait::unknown;});
     const bool typed=gait_wire||f.own_action.section!=native_weapon::Section::none||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.action.section!=native_weapon::Section::none;});
-    Bytes b{'O','G',std::uint8_t(gadget_wire?6:torso_wire?5:gait_wire?4:typed?3:2),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    Bytes b{'O','G',std::uint8_t(phase_wire?7:gadget_wire?6:torso_wire?5:gait_wire?4:typed?3:2),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
     const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
     const auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;
         c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
@@ -141,7 +168,7 @@ inline Bytes payload(const Frame& f){
     if(f.op==Op::snapshot){
         c::put(b,f.source_age_ms,2);b.push_back(f.complete?1u:0u);
         if(!append(os::wire::encode(*f.poses))||!append(nc::wire::encode(*f.gear)))return {};
-        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action,typed);if(gait_wire)b.push_back(std::uint8_t(s.gait));if(torso_wire)b.push_back(party_gait::pack(s.torso));if(gadget_wire)party_gadget::wire::mount_put(b,s.detector);}
+        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action,typed);if(gait_wire)b.push_back(std::uint8_t(s.gait));if(torso_wire)b.push_back(party_gait::pack(s.torso));if(gadget_wire)party_gadget::wire::mount_put(b,s.detector);if(phase_wire)reload_phase_put(b,s.reload_phase);}
         cue_put(b,f.own_action,typed);
     }
     return b.size()+32<=limit?std::move(b):Bytes{};
@@ -160,13 +187,13 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         if(r.n<3)return {};f.source_age_ms=std::uint16_t(r.get(2));const auto complete=r.get(1);if(complete>1)return {};f.complete=complete!=0;
         const auto poses=take();if(!poses)return {};f.poses=os::wire::decode(poses->d,poses->n);
         const auto gear=take();if(!gear)return {};f.gear=nc::wire::decode(gear->d,gear->n);
-        const bool gadget_wire=d[2]==6;const bool torso_wire=d[2]>=5;const bool gait_wire=d[2]>=4;const bool typed=d[2]>=3;
-        if(!f.poses||f.poses->rows.size()>max_others||r.n!=(stamp_width+(typed?2:0)+(gait_wire?1:0)+(torso_wire?1:0)+(gadget_wire?party_gadget::wire::mount_width:0))*f.poses->rows.size()+(typed?typed_cue_width:cue_width))return {};
+        const bool phase_wire=d[2]==7;const bool gadget_wire=d[2]>=6;const bool torso_wire=d[2]>=5;const bool gait_wire=d[2]>=4;const bool typed=d[2]>=3;
+        if(!f.poses||f.poses->rows.size()>max_others||r.n!=(stamp_width+(typed?2:0)+(gait_wire?1:0)+(torso_wire?1:0)+(gadget_wire?party_gadget::wire::mount_width:0)+(phase_wire?reload_phase_width:0))*f.poses->rows.size()+(typed?typed_cue_width:cue_width))return {};
         for(std::size_t i=0;i<f.poses->rows.size();++i){
             Stamp stamp{std::uint8_t(r.get(1)),r.get(8),r.get(8),r.get(8)};
             const auto cue=cue_get(r,typed);if(!cue)return {};stamp.action=*cue;if(gait_wire)stamp.gait=party_gait::Gait(r.get(1));
             if(torso_wire){const auto torso=party_gait::unpack(std::uint8_t(r.get(1)));if(!torso)return {};stamp.torso=*torso;}
-            if(gadget_wire){const auto detector=party_gadget::wire::mount_get(r);if(!detector)return {};stamp.detector=*detector;}f.stamps.push_back(stamp);
+            if(gadget_wire){const auto detector=party_gadget::wire::mount_get(r);if(!detector)return {};stamp.detector=*detector;}if(phase_wire&&!reload_phase_get(r,stamp.reload_phase))return {};f.stamps.push_back(stamp);
         }
         const auto own=cue_get(r,typed);if(!own)return {};f.own_action=*own;
     }
@@ -177,7 +204,8 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
 }
 }
 class Mirror final{
-    struct Subject{std::uint64_t visual{},birth{},role{},step{};native_pm_presentation::Cue action{};};
+    struct Subject{std::uint64_t visual{},birth{},role{},step{};native_pm_presentation::Cue action{};
+        std::optional<visual_overlay::ReloadPhase> phase;std::uint64_t phase_clip{};};
     static bool follows_action(const native_pm_presentation::Cue& old,const native_pm_presentation::Cue& newer){
         if(!newer.serial)return true; // explicit withdrawal retains highwater
         return newer.serial>old.serial||(newer.serial==old.serial&&newer.held_model==old.held_model&&
@@ -199,7 +227,17 @@ public:
             for(std::size_t k=0;k<next.size();++k)if(k!=std::size_t(stamp.slot-2)&&next[k].visual==id)return false;
             if(id==slot.visual&&!follows_action(slot.action,stamp.action))return false;
             const auto prior=id==slot.visual?slot.action:native_pm_presentation::Cue{};
-            slot={id,stamp.birth,stamp.role,stamp.step,stamp.action.serial?stamp.action:prior};
+            const bool same_action=id==slot.visual&&(!stamp.action.serial||stamp.action.serial==prior.serial);
+            auto phase=same_action?slot.phase:std::nullopt;
+            auto phase_clip=phase?slot.phase_clip:0;
+            if(stamp.reload_phase){
+                const auto gear=std::find_if(f.gear->rows.begin(),f.gear->rows.end(),[&](const auto& row){return row.id==id;});
+                if(gear==f.gear->rows.end()||
+                   (phase&&(phase_clip!=gear->stock.clip||phase->total_ms!=stamp.reload_phase->total_ms||
+                        phase->part!=stamp.reload_phase->part||phase->at_ms>stamp.reload_phase->at_ms)))return false;
+                phase=stamp.reload_phase;phase_clip=gear->stock.clip;
+            }
+            slot={id,stamp.birth,stamp.role,stamp.step,stamp.action.serial?stamp.action:prior,phase,phase_clip};
         }
         seen_=next;if(f.own_action.serial)own_action_seen_=f.own_action;frame_=f;received_=now;return true;
     }
@@ -217,9 +255,44 @@ public:
                     stamp.torso={}; // independent expired gear never sustains an old hold
                 if(stamp.detector.present()&&!nc::match(p.gear,nc::Domain::companion,id,frame_->poses->rows[i].model))
                     stamp.detector={};
+                if(stamp.reload_phase){
+                    const auto model=frame_->poses->rows[i].model;
+                    const auto source=std::find_if(frame_->gear->rows.begin(),frame_->gear->rows.end(),[&](const auto& row){return row.id==id&&row.model==model;});
+                    const auto* fresh=nc::match(p.gear,nc::Domain::companion,id,model);
+                    if(!fresh||source==frame_->gear->rows.end())stamp.reload_phase.reset();
+                    else{
+                        const auto index=std::size_t(source-frame_->gear->rows.begin());
+                        const auto age=elapsed+frame_->gear->source_age_ms[index];
+                        if(age>=nc::view_ttl_ms)stamp.reload_phase.reset();
+                        else p.reload_phase_age_ms.emplace(id,std::uint16_t(age));
+                    }
+                }
                 p.slots.emplace(id,stamp.slot);p.stamps.emplace(id,stamp);
             }}
         return std::make_shared<const PartyProjection>(std::move(p));
     }
 };
+// Renderer-only augmentation from the very same authenticated OG snapshot.
+// Never promote a phase from a copied, stale, separate ordinary OV9 row.
+inline std::optional<visual_overlay::Row> companion_overlay(const PartyProjection& party,const nc::Row* current){
+    if(!party.gear||!nc::valid(*party.gear)||!current||current->domain!=nc::Domain::companion)return {};
+    const auto exact=std::find_if(party.gear->rows.begin(),party.gear->rows.end(),[&](const auto& row){return &row==current;});
+    if(exact==party.gear->rows.end())return {};
+    const auto index=std::size_t(exact-party.gear->rows.begin());
+    auto out=nc::overlay(*current);
+    if(!out||!out->actual)return out;
+    const auto stamp=party.stamps.find(current->id);const auto age=party.reload_phase_age_ms.find(current->id);
+    if(stamp!=party.stamps.end()&&age!=party.reload_phase_age_ms.end()&&stamp->second.birth==current->birth&&
+       stamp->second.role==current->role&&stamp->second.step==current->step&&stamp->second.reload_phase&&
+       current->stock.kind==nc::Kind::reload&&current->held==native_pm_presentation::held_section(stamp->second.action)&&
+       current->stock.held_model==stamp->second.action.held_model&&native_pm_presentation::matches_visual_addons(stamp->second.action,current->addons)&&
+       native_pm_presentation::valid_reload_phase(stamp->second.action,current->stock.clip,stamp->second.reload_phase)&&
+       party.serial&&party.serial==party.gear->sequence&&party.serial<=UINT32_MAX&&index<party.gear->source_age_ms.size()&&
+       age->second>=party.gear->source_age_ms[index]&&age->second<nc::view_ttl_ms){
+        out->actual->reload_phase=stamp->second.reload_phase;
+        out->reload_phase_sequence=std::uint32_t(party.serial);out->reload_phase_age_ms=age->second;
+    }
+    return out;
+}
+
 }

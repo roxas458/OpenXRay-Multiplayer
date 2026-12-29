@@ -15,12 +15,15 @@ inline std::vector<Verb> choices(const rb::Image& image,const na::Outcome& actua
     if(!logical||!rb::valid(image)||!na::valid(actual)||!actual.inventory_known||actual.status==na::Status::waiting||
        actual.status==na::Status::recovery||actual.status==na::Status::stale)return result;
     // Currency belongs to the independently signed OH Image, not OI Outcome.
-    // These existing consume/drop/equip operations never authorize a payment.
+    // Ordinary consume/drop/equip never authorize a payment; the separate
+    // exact current native repair quote must independently match OH cash.
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(row==image.rows.end())return result;
     const auto unique=std::count_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.kind==row->kind;})==1;
     const bool match_medkit=actual.medkits&&row->count==actual.medkits;
     const auto add=[&](Verb v){if(remote_native_inventory::available(v,actual))result.push_back(v);};
+    if(actual.repair_quote&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt&&
+       native_repair::matches(*actual.repair_quote,*row,image.money))add(Verb::repair_passive);
     switch(row->kind){
     case Kind::medkit:if(unique&&match_medkit){add(Verb::use_medkit);add(Verb::drop_medkit);}break;
     case Kind::bandage:if(unique&&actual.bandages_known&&row->count==actual.bandages){add(Verb::use_bandage);add(Verb::drop_bandage);}break;
@@ -51,9 +54,10 @@ inline std::vector<Verb> choices(const rb::Image& image,const na::Outcome& actua
     }
     return result;
 }
-struct Choice{std::uint64_t serial{},edition{};std::uint16_t logical{};Verb verb{};};
+struct Choice{std::uint64_t serial{},edition{};std::uint16_t logical{};Verb verb{};std::optional<native_repair::Quote> repair{};};
 inline bool allowed(const Choice& choice,const rb::View& view,const na::Outcome& actual){
     if(!(choice.serial&&choice.edition==view.edition&&choice.logical))return false;
+    if(na::repair_verb(choice.verb)?(!choice.repair||!actual.repair_quote||!(*choice.repair==*actual.repair_quote)):bool(choice.repair))return false;
     const auto available=choices(view.image,actual,choice.logical);
     return std::find(available.begin(),available.end(),choice.verb)!=available.end();
 }

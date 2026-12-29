@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/native_repair.hpp"
 #include "managed_supply_checkpoint.hpp"
 #include "managed_supply_debit.hpp"
 #include "managed_world_drop.hpp"
@@ -724,6 +725,69 @@ public:
         u.local->parent(&actor_);item.m_pInventory=&inv_;item.m_ItemCurrPlace.type=eItemPlaceRuck;u.entity->ID_Parent=se_.ID;
         inv_.m_all.insert(inv_.m_all.begin()+n,&item);inv_.m_ruck.insert(inv_.m_ruck.begin()+ruck_at,&item);se_.children.insert(se_.children.begin()+n,u.entity->ID);
         pending_.reset();inv_.CalcTotalWeight();inv_.InvalidateState();return true;
+    }
+    // Price quoted from a reborrowed complete private native inventory.
+    // Use the original unmodded base item cost, never its loaded magazine
+    // value, peer claim, display permille or a reconstructed stock child.
+    std::optional<native_repair::Quote> repair_quote(const personal::State& prior,double discount,const Exact& actual,const Own& owned)const{
+        if(!prior.money||prior.outfit||prior.detector||prior.belt||prior.native_worn||!actual||!owned||pending_||!shape(se_)||
+           &actor_==g_actor||!pSettings)return {};
+        const auto* character=actor_.SpecificCharacter().get_sd();
+        if(!character||!character->IsLoaded()||actor_.InfinitiveMoney())return {};
+        const auto sampled=capture(actual);if(!sampled||!(*sampled==prior))return {};
+        for(const auto& u:units_)if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+        for(const auto& row:prior.items){
+            if(prior.hand==row.id||!native_repair::supported(row))continue;
+            const auto at=std::find_if(units_.begin(),units_.end(),[&](const auto& u){return u.logical==row.id&&u.kind==row.kind;});
+            if(at==units_.end()||!at->local||!at->entity)return {};
+            auto& item=at->local->item();auto& obj=at->local->object();
+            const auto* section=obj.cNameSect().c_str();
+            if(item.m_pInventory!=&inv_||item.CurrPlace()!=eItemPlaceRuck||obj.H_Parent()!=&actor_||at->entity->ID_Parent!=se_.ID||
+               std::count(inv_.m_ruck.begin(),inv_.m_ruck.end(),&item)!=1||!item.IsUsingCondition()||item.IsQuestItem()||item.has_any_upgrades()||
+               !section||!pSettings->section_exist(section)||!pSettings->line_exist(section,"cost")||
+               personal::condition_word(item.GetCondition())!=row.condition_bits||personal::condition_word(at->entity->m_fCondition)!=row.condition_bits)return {};
+            const auto cost=pSettings->r_u32(section,"cost");
+            if(cost!=item.CInventoryItem::Cost()||cost!=at->entity->m_dwCost)return {};
+            const auto price=native_repair::price(cost,*row.condition_bits,discount);if(!price||*price>*prior.money)continue;
+            const native_repair::Quote quote{row.id,*row.condition_bits,*price,*prior.money};
+            if(native_repair::project(prior,quote))return quote;
+        }
+        return {};
+    }
+    reload::Outcome repair_passive(const personal::State& prior,const native_repair::Quote& quote,double discount,const Exact& actual,const Own& owned){
+        using S=reload::Status;
+        const auto current=repair_quote(prior,discount,actual,owned);
+        if(!current||!(*current==quote))return {S::denied,prior};
+        auto next=native_repair::project(prior,quote);if(!next)return {S::denied,prior};
+        const auto old=std::find_if(prior.items.begin(),prior.items.end(),[&](const auto& row){return row.id==quote.logical;});
+        const auto target=std::find_if(next->items.begin(),next->items.end(),[&](const auto& row){return row.id==quote.logical;});
+        auto unit=std::find_if(units_.begin(),units_.end(),[&](const auto& u){return u.logical==quote.logical;});
+        if(old==prior.items.end()||target==next->items.end()||unit==units_.end()||!unit->ticket||
+           !owned(*unit->entity,*unit->ticket,unit->born.mark()))return {S::denied,prior};
+        const auto condition=[&](const personal::Item& from,const personal::Item& to){
+            if(auto* pm=dynamic_cast<LocalPM*>(unit->local.get()))return pm->set_repair_condition(*unit->entity,from,to);
+            auto* jacket=dynamic_cast<LocalJacket*>(unit->local.get());
+            const auto wear=personal::condition_float(to),original=personal::condition_float(from);
+            if(!jacket||!wear||!original||jacket->worn_entity_||!jacket->wear_capture_ready()||!(jacket->row_==from)||
+               !jacket->exact(*unit->entity,from.id))return false;
+            auto projected=from;if(!personal::exact_jacket_condition(projected,*wear)||!(projected==to))return false;
+            jacket->SetCondition(*wear);unit->entity->m_fCondition=jacket->GetCondition();jacket->row_=to;
+            try{const auto row=jacket->exact(*unit->entity,to.id);if(row&&*row==to)return true;}catch(...){}
+            jacket->SetCondition(*original);unit->entity->m_fCondition=jacket->GetCondition();jacket->row_=from;return false;
+        };
+        // One genuine original repair condition mutation and stock local
+        // finite-money setter, without GE_MONEY to the quarantined actor.
+        // No NPC/host wallet or item is ever moved, minted or consumed.
+        if(!condition(*old,*target)){
+            const auto still=capture(actual);return still&&*still==prior?reload::Outcome{S::denied,prior}:reload::Outcome{S::recovery,{}};
+        }
+        actor_.set_money(*next->money,false);se_.m_dwMoney=money_;
+        try{const auto after=capture(actual);if(after&&*after==*next)return {S::applied,*after};}catch(...){}
+        // Exact inverse if a real postimage cannot be proved. The caller
+        // fences checkpoint/retry when either physical side is unresolved.
+        actor_.set_money(*prior.money,false);se_.m_dwMoney=money_;
+        if(!condition(*target,*old))return {S::recovery,{}};
+        const auto restored=capture(actual);return restored&&*restored==prior?reload::Outcome{S::denied,prior}:reload::Outcome{S::recovery,{}};
     }
     bool cancel_pending(const Exact& actual){
         if(!pending_)return true;

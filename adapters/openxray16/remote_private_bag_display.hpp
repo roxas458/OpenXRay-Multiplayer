@@ -134,7 +134,7 @@ class Page final{
     struct Painted{
         struct Item{Frect cell;std::uint16_t logical;};
         struct Option{Frect cell;remote_native_gift::Target target;};
-        struct Local{Frect cell;remote_bag_action::Verb verb;};
+        struct Local{Frect cell;remote_bag_action::Verb verb;std::optional<native_repair::Quote> repair{};};
         std::vector<Item> items;std::vector<Option> options;std::vector<Local> actions;
         std::uint64_t edition{},serial{};std::uint16_t context{};std::size_t page{};u32 frame{},width{},height{};
         void clear()noexcept{items.clear();options.clear();actions.clear();edition=serial=context=0;}
@@ -147,8 +147,8 @@ class Page final{
         std::optional<remote_native_gift::Target> target_at(float x,float y)const{
             for(const auto& item:options)if(remote_inventory_grid::contains(item.cell,x,y))return item.target;return {};
         }
-        std::optional<remote_bag_action::Verb> local_at(float x,float y)const{
-            for(const auto& item:actions)if(remote_inventory_grid::contains(item.cell,x,y))return item.verb;return {};
+        std::optional<Local> local_at(float x,float y)const{
+            for(const auto& item:actions)if(remote_inventory_grid::contains(item.cell,x,y))return item;return {};
         }
     } painted_;
     remote_inventory_grid::Frame stock_;
@@ -262,9 +262,9 @@ public:
         }
         if(key!=MOUSE_1||!logical_||!view_||painted_.context!=logical_||context_edition_!=painted_.edition)return;
         const auto serial=painted_.serial;
-        if(const auto verb=painted_.local_at(cursor_x_,cursor_y_)){
-            const remote_bag_action::Choice action{serial,context_edition_,logical_,*verb};
-            if(action_view_&&std::find(local_options_.begin(),local_options_.end(),*verb)!=local_options_.end()&&remote_bag_action::allowed(action,*view_,*action_view_))local_intent_=action;
+        if(const auto selected=painted_.local_at(cursor_x_,cursor_y_)){
+            const remote_bag_action::Choice action{serial,context_edition_,logical_,selected->verb,selected->repair};
+            if(action_view_&&std::find(local_options_.begin(),local_options_.end(),selected->verb)!=local_options_.end()&&remote_bag_action::allowed(action,*view_,*action_view_))local_intent_=action;
             clear_context();painted_.options.clear();painted_.actions.clear();return;
         }
         const auto target=painted_.target_at(cursor_x_,cursor_y_);
@@ -414,16 +414,18 @@ public:
             const float menu_x=stock_grid?layout->info.x1+10.f:675.f,menu_y=stock_grid?310.f:175.f,menu_w=stock_grid?layout->info.width()-20.f:325.f;
             unsigned item_options=0;
             if(action_view_)for(const auto verb:local_options_){
-                const remote_bag_action::Choice choice{view_->serial,view_->edition,logical_,verb};if(!remote_bag_action::allowed(choice,*view_,*action_view_))continue;
+                const auto quote=native_guest_action::repair_verb(verb)?action_view_->repair_quote:std::nullopt;
+                const remote_bag_action::Choice choice{view_->serial,view_->edition,logical_,verb,quote};if(!remote_bag_action::allowed(choice,*view_,*action_view_))continue;
                 using V=native_guest_action::Verb;
-                const auto label=native_guest_action::consume_verb(verb)||verb==V::use_medkit||verb==V::use_bandage?journal_view::tr(ru,"Use one",u8"Использовать"):
+                const std::string label=quote?std::string(journal_view::tr(ru,"Repair (Cardan): ",u8"Ремонт (Кардан): "))+std::to_string(quote->price)+journal_view::tr(ru," RU",u8" руб."):
+                    native_guest_action::consume_verb(verb)||verb==V::use_medkit||verb==V::use_bandage?journal_view::tr(ru,"Use one",u8"Использовать"):
                     remote_native_inventory::drop_supply(verb)?journal_view::tr(ru,"Drop one",u8"Выбросить 1 шт."):
                     verb==V::reload_pm?journal_view::tr(ru,"Reload",u8"Перезарядить"):
                     verb==V::holster_pm?journal_view::tr(ru,"Holster",u8"Убрать"):
                     verb==V::deactivate_jacket||verb==V::deactivate_echo||verb==V::unbelt_medusa?journal_view::tr(ru,"Unequip",u8"Снять"):
                     journal_view::tr(ru,"Equip",u8"Экипировать");
                 const float y=menu_y+38.f*item_options++;line(menu_x*sx,y*sy,label);
-                painted_.actions.push_back({remote_inventory_grid::rect(menu_x,y,menu_w,38.f),verb});
+                painted_.actions.push_back({remote_inventory_grid::rect(menu_x,y,menu_w,38.f),verb,quote});
             }
             for(std::size_t n=0;n<offered_.size();++n){
                 if(std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end())continue;
