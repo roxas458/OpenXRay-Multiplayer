@@ -260,7 +260,7 @@ void report_save_gate(const char* stage)noexcept{
 bool save_refused(const char* stage)noexcept{report_save_gate(stage);return false;}
 std::filesystem::path directory(){
     string_path local;FS.update_path(local,"$game_saves$","oxrmp.local");convert_path_separators(local);
-    return std::filesystem::path(local).parent_path();
+    return std::filesystem::path(local).parent_path().lexically_normal();
 }
 template<class T> void notify(const char* en,const T* ru){
     const char* text=journal_view::tr(dialogue_hud::russian(),en,ru);Msg("OXRMP: %s",text);native::talk_local(text);
