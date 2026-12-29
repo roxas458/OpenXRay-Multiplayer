@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "world_asset_archive.hpp"
 #include <future>
 #include "menu_text.hpp"

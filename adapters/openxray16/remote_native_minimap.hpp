@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "remote_native_scope_mask.hpp"
 #include "bounded_format.hpp"
 #include "managed_party_radar_display.hpp"

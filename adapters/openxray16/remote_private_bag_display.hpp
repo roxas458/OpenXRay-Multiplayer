@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "oxrmp/remote_native_bag.hpp"
 #include "oxrmp/remote_bag_action.hpp"
 #include "oxrmp/remote_native_gift.hpp"

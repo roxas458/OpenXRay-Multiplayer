@@ -69,6 +69,7 @@ CHECKS = (
     ("check_remote_native_sleep_source.py", ""),
     ("check_managed_menu_inputs.py", ""),
     ("check_native_menu_safe_join.py", ""),
+    ("check_menu_russian_encoding.py", "positional"),
     ("check_native_party_menu_actions.py", ""),
     ("check_native_coop_submenu.py", "positional"),
     ("check_vanilla_campaign_catalog.py", ""),

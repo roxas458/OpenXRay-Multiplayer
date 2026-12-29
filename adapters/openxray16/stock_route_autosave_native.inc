@@ -1,4 +1,4 @@
-#include "stock_route_autosave.hpp"
+﻿#include "stock_route_autosave.hpp"
 #include <set>
 #include <algorithm>
 #include <functional>

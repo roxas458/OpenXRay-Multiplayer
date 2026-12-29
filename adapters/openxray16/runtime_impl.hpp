@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "bounded_format.hpp"
 // Only Level.cpp includes this implementation. Level_network.cpp sees the API
 // declarations, avoiding a second compilation of every engine-specific header.

@@ -1,4 +1,4 @@
-// Compiled into Level_start.cpp. No changes to the xrEngine ABI or layout.
+﻿// Compiled into Level_start.cpp. No changes to the xrEngine ABI or layout.
 #include "static_surface_entry.hpp"
 #include "oxrmp/cop_campaign_maps.hpp"
 #include "static_surface_layout.hpp"

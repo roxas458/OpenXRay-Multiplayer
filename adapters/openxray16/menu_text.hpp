@@ -1,14 +1,39 @@
 ﻿#pragma once
 // The retail Russian font reads Windows-1251 bytes. Keep readable UTF-16
-// literals, converted at compile time (ASCII+Cyrillic; no system locale/ACP).
+// literals in UTF-8 BOM-marked source files so MSVC cannot interpret them
+// using the machine's ANSI code page. Do not change upstream source charset.
 #include <array>
+#include <cstddef>
 namespace oxrmp::menu_text {
-template<std::size_t N> constexpr std::array<char,N> russian(const char16_t (&s)[N]) {
-    std::array<char,N> out{};
-    for(std::size_t i=0;i<N;++i) {
-        const auto c=s[i];
-        out[i]=static_cast<char>(c<128?c:(c>=0x410&&c<=0x44f?0xc0+c-0x410:(c==0x401?0xa8:(c==0x451?0xb8:'?'))));
+constexpr bool russian_letter(char16_t c) noexcept {
+    return (c>=0x410&&c<=0x44f)||c==0x401||c==0x451;
+}
+constexpr char russian_glyph(char16_t c) {
+    if(c<128)return static_cast<char>(c);
+    if(c>=0x410&&c<=0x44f)return static_cast<char>(0xc0+c-0x410);
+    if(c==0x401)return static_cast<char>(0xa8);
+    if(c==0x451)return static_cast<char>(0xb8);
+    // Ordinary CP1251 punctuation in localized menus.
+    switch(c){
+    case 0x00ab:return static_cast<char>(0xab); // left guillemet
+    case 0x00bb:return static_cast<char>(0xbb);
+    case 0x2013:return static_cast<char>(0x96); // en dash
+    case 0x2014:return static_cast<char>(0x97);
+    case 0x2026:return static_cast<char>(0x85); // ellipsis
+    case 0x2116:return static_cast<char>(0xb9); // number sign
+    default:break;
     }
+    // All callers initialize constexpr labels. A misdecoded or unsupported
+    // source literal is now a compile-time error rather than rows of '?'.
+    throw "OXRMP Russian menu literal must be UTF-8 BOM and use supported Cyrillic glyphs";
+}
+template<std::size_t N> constexpr std::array<char,N> russian(const char16_t (&s)[N]) {
+    std::array<char,N> out{};bool has_russian=false;
+    for(std::size_t i=0;i<N;++i) {
+        has_russian=has_russian||russian_letter(s[i]);
+        out[i]=russian_glyph(s[i]);
+    }
+    if(!has_russian)throw "OXRMP Russian menu literal contains no Cyrillic";
     return out;
 }
 inline const char* mode(bool ru,bool shared) {

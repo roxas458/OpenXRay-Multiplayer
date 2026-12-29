@@ -6,6 +6,7 @@
 #include "xrCore/xr_ini.h"
 #include "xrMaterialSystem/GameMtlLib.h"
 #include "xrServerEntities/clsid_game.h"
+#include "object_factory.h"
 #include <thread>
 #include <utility>
 
@@ -28,8 +29,19 @@ inline std::optional<NativeConfig> capture_local(){
     const auto* settings=pSettings;
     if(!settings||!settings->section_exist("actor")||!settings->line_exist("actor","class"))return {};
     const auto* class_name=settings->r_string("actor","class");
-    if(!class_name||(std::string_view(class_name)!="O_ACTOR"&&std::string_view(class_name)!="O_ACTOR ")||
-       settings->r_clsid("actor","class")!=CLSID_OBJECT_ACTOR)return {};
+    if(!class_name)return {};
+    const std::string_view configured(class_name);
+    const auto cls=settings->r_clsid("actor","class");
+    const bool native=(configured=="O_ACTOR"||configured=="O_ACTOR ")&&cls==CLSID_OBJECT_ACTOR;
+    bool original_cop=false;
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+    // Retail CoP maps its actual actor config to CActor via the original
+    // registered two-sided script factory. Only read the body recipe here;
+    // the prepared guest object remains the internally owned native CActor.
+    original_cop=(configured=="S_ACTOR"||configured=="S_ACTOR ")&&cls==xray::make_clsid("S_ACTOR")&&
+        g_object_factory&&g_object_factory->OXRMP_MatchesScriptPair(cls,"CActor","se_actor.se_actor","script_actor");
+#endif
+    if(!native&&!original_cop)return {};
     const float shift=cammera_into_collision_shift;
     auto read=[settings](std::string_view key)->std::optional<std::string_view>{
         const std::string name(key);

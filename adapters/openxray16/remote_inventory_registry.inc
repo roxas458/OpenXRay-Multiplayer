@@ -1,4 +1,4 @@
-// Actual authenticated remote inventory provider. This path does not use
+﻿// Actual authenticated remote inventory provider. This path does not use
 // the loopback fixture's Runtime, environment opt-in or an observer bag.
 // Every admitted action resolves the same live NativeReceipt, managed
 // CActor, exact StockRuck child tickets and owner's immutable Handoff.

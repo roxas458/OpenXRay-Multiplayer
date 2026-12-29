@@ -1,6 +1,7 @@
 #include "menu_session.hpp"
 #include "menu_preferences.hpp"
 #include "menu_text.hpp"
+#include "dropin_menu_text.hpp"
 #include "bridge.hpp"
 #include "oxrmp/endpoint.hpp"
 #include <chrono>
@@ -14,6 +15,21 @@ int main() {
     // supersede them when chosen; untouched launcher must keep its settings.
     if(std::strcmp(launch_value("OXRMP_MANIFEST"),"launch-profile") || effective().role!=Role::client) return 1;
     if(static_cast<unsigned char>(menu_text::title(true)[0])!=0xca || std::strcmp(menu_text::title(false),"Cooperative")) return 2;
+    // Verify actual CP1251 byte glyphs, not just first Russian letter.
+    // ASCII UCNs keep this fixture independent of the test compiler ACP.
+    constexpr auto letters=menu_text::russian(u"\u0401\u0451\u0410\u042f\u0430\u044f");
+    static_assert(static_cast<unsigned char>(letters[0])==0xa8&&static_cast<unsigned char>(letters[1])==0xb8&&
+        static_cast<unsigned char>(letters[2])==0xc0&&static_cast<unsigned char>(letters[3])==0xdf&&
+        static_cast<unsigned char>(letters[4])==0xe0&&static_cast<unsigned char>(letters[5])==0xff&&letters[6]==0);
+    constexpr auto punctuation=menu_text::russian(u"\u0410\u00ab\u00bb\u2013\u2014\u2026\u2116?");
+    static_assert(static_cast<unsigned char>(punctuation[1])==0xab&&static_cast<unsigned char>(punctuation[2])==0xbb&&
+        static_cast<unsigned char>(punctuation[3])==0x96&&static_cast<unsigned char>(punctuation[4])==0x97&&
+        static_cast<unsigned char>(punctuation[5])==0x85&&static_cast<unsigned char>(punctuation[6])==0xb9&&punctuation[7]=='?');
+    if(std::strcmp(dropin_menu::probe_label(true),"\xcf\xf0\xee\xe2\xe5\xf0\xe8\xf2\xfc \xf5\xee\xf1\xf2 [F2]")||
+       std::strcmp(dropin_menu::probe_label(false),"Check host [F2]")||
+       std::strcmp(dropin_menu::message(dropin_menu::Result::offline,true),
+           "\xd5\xee\xf1\xf2 \xed\xe5\xe4\xee\xf1\xf2\xf3\xef\xe5\xed. \xcf\xf0\xee\xe2\xe5\xf0\xfc \xef\xee\xf0\xf2 \xe8 \xe2\xe5\xf0\xf1\xe8\xfe \xf1\xe1\xee\xf0\xea\xe8."))return 38;
+
     // A cold picker that is backed out must restore inherited CLI settings,
     // not turn a later unrelated stock game into a shared host.
     Settings staged;staged.role=Role::host;staged.shared_campaign=true;

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "oxrmp/observer_action.hpp"
 #include <array>
 #include <chrono>
@@ -85,52 +85,52 @@ public:
     // locally inferred counts. Inventory is explicitly the last host result.
     std::vector<std::string> lines(bool ru,bool read_only=false)const{
         using observer_action::Result;
-        const auto tr=[ru](const char* en,const char* rus){return ru?rus:en;};
+        const auto tr=[ru](const char* en,const auto* rus){return ru?reinterpret_cast<const char*>(rus):en;};
         if(view_.phase==PairingPhase::disabled)return {};
-        std::vector<std::string> out{read_only?tr("PERSONAL INVENTORY (READ-ONLY)","ЛИЧНЫЙ ИНВЕНТАРЬ (ПРОСМОТР)"):
-            tr("PRIVATE ACTIONS (TEST)","ЛИЧНЫЕ ДЕЙСТВИЯ (ТЕСТ)")};
+        std::vector<std::string> out{read_only?tr("PERSONAL INVENTORY (READ-ONLY)",u8"ЛИЧНЫЙ ИНВЕНТАРЬ (ПРОСМОТР)"):
+            tr("PRIVATE ACTIONS (TEST)",u8"ЛИЧНЫЕ ДЕЙСТВИЯ (ТЕСТ)")};
         if(view_.phase==PairingPhase::revoked){
-            out.emplace_back(tr("Pairing unavailable or lost. Reconnect.","Привязка не подтверждена или потеряна. Переподключись."));return out;
+            out.emplace_back(tr("Pairing unavailable or lost. Reconnect.",u8"Привязка не подтверждена или потеряна. Переподключись."));return out;
         }
         if(view_.phase!=PairingPhase::paired){
-            if(pair_failed_)out.emplace_back(tr("Pairing unavailable. Check private setup; P: retry.","Привязка недоступна. Проверь профиль; P: повторить."));
-            else if(view_.phase==PairingPhase::requested)out.emplace_back(tr("Pairing requested. Awaiting host.","Запрос привязки. Ожидаем хост."));
-            else out.emplace_back(tr("P: request local profile pairing","P: привязать локальный профиль"));
+            if(pair_failed_)out.emplace_back(tr("Pairing unavailable. Check private setup; P: retry.",u8"Привязка недоступна. Проверь профиль; P: повторить."));
+            else if(view_.phase==PairingPhase::requested)out.emplace_back(tr("Pairing requested. Awaiting host.",u8"Запрос привязки. Ожидаем хост."));
+            else out.emplace_back(tr("P: request local profile pairing",u8"P: привязать локальный профиль"));
             return out;
         }
-        if(read_only)out.emplace_back(tr("I: refresh actual personal medkit count","I: проверить личные аптечки"));
+        if(read_only)out.emplace_back(tr("I: refresh actual personal medkit count",u8"I: проверить личные аптечки"));
         else{
-            out.emplace_back(tr("E: nearby action   I: inventory","E: взаимодействие   I: инвентарь"));
-            out.emplace_back(tr("G: drop private medkit   F: pick up","G: выброс личной аптечки   F: подобрать"));
+            out.emplace_back(tr("E: nearby action   I: inventory",u8"E: взаимодействие   I: инвентарь"));
+            out.emplace_back(tr("G: drop private medkit   F: pick up",u8"G: выброс личной аптечки   F: подобрать"));
         }
         if(waiting_){
-            out.emplace_back(timed_out_?tr("No host result. Reconnect before retry.","Нет ответа. Переподключись перед повтором."):
-                tr("Awaiting host result...","Ожидаем ответ хоста..."));
+            out.emplace_back(timed_out_?tr("No host result. Reconnect before retry.",u8"Нет ответа. Переподключись перед повтором."):
+                tr("Awaiting host result...",u8"Ожидаем ответ хоста..."));
             return out;
         }
-        if(inventory_blocked_)out.emplace_back(tr("I: refresh count; last result does not allow this.","I: обнови число; текущий ответ не позволяет действие."));
-        if(send_failed_)out.emplace_back(tr("Request not sent.","Запрос не отправлен."));
+        if(inventory_blocked_)out.emplace_back(tr("I: refresh count; last result does not allow this.",u8"I: обнови число; текущий ответ не позволяет действие."));
+        if(send_failed_)out.emplace_back(tr("Request not sent.",u8"Запрос не отправлен."));
         if(view_.receipt&&!send_failed_&&(!read_only||view_.receipt->kind==observer_action::Kind::inspect)){
             const auto& r=*view_.receipt;
             const char* text=nullptr;
             switch(r.result){
-            case Result::denied:text=tr("Host declined the request.","Хост отклонил запрос.");break;
-            case Result::no_target:text=tr("No permitted nearby target.","Нет подходящей цели рядом.");break;
-            case Result::inspected:text=r.kind==observer_action::Kind::inspect?tr("Private inventory checked.","Личный инвентарь проверен."):
-                tr("Nearby target inspected.","Цель рядом осмотрена.");break;
-            case Result::talk_requested:text=tr("Talk requested. Host confirmation needed.","Запрос диалога. Нужно подтверждение хоста.");break;
-            case Result::dropped:text=tr("Host confirmed private medkit drop.","Хост подтвердил выброс личной аптечки.");break;
-            case Result::picked_up:text=tr("Host confirmed private medkit pickup.","Хост подтвердил подбор личной аптечки.");break;
-            case Result::host_too_far:text=tr("Host is too far for this action.","Хост слишком далеко для действия.");break;
-            case Result::busy:text=tr("Host is busy. Try a new request later.","Хост занят. Повтори позже.");break;
+            case Result::denied:text=tr("Host declined the request.",u8"Хост отклонил запрос.");break;
+            case Result::no_target:text=tr("No permitted nearby target.",u8"Нет подходящей цели рядом.");break;
+            case Result::inspected:text=r.kind==observer_action::Kind::inspect?tr("Private inventory checked.",u8"Личный инвентарь проверен."):
+                tr("Nearby target inspected.",u8"Цель рядом осмотрена.");break;
+            case Result::talk_requested:text=tr("Talk requested. Host confirmation needed.",u8"Запрос диалога. Нужно подтверждение хоста.");break;
+            case Result::dropped:text=tr("Host confirmed private medkit drop.",u8"Хост подтвердил выброс личной аптечки.");break;
+            case Result::picked_up:text=tr("Host confirmed private medkit pickup.",u8"Хост подтвердил подбор личной аптечки.");break;
+            case Result::host_too_far:text=tr("Host is too far for this action.",u8"Хост слишком далеко для действия.");break;
+            case Result::busy:text=tr("Host is busy. Try a new request later.",u8"Хост занят. Повтори позже.");break;
             }
             if(text)out.emplace_back(text);
             if(r.inventory_known&&observer_action::valid(r.kind,{r.result,r.medkits,r.inventory_known})){
-                out.emplace_back(std::string(tr("Private medkits (last host result): ","Личные аптечки (ответ хоста): "))+std::to_string(r.medkits));
+                out.emplace_back(std::string(tr("Private medkits (last host result): ",u8"Личные аптечки (ответ хоста): "))+std::to_string(r.medkits));
                 return out;
             }
         }
-        out.emplace_back(tr("Private inventory: not confirmed","Личный инвентарь: нет подтверждения"));
+        out.emplace_back(tr("Private inventory: not confirmed",u8"Личный инвентарь: нет подтверждения"));
         return out;
     }
 };

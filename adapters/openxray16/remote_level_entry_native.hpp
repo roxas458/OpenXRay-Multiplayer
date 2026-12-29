@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "remote_level_entry.hpp"
 #include "menu_text.hpp"
 namespace oxrmp::remote_entry {

@@ -1,4 +1,4 @@
-// Included only inside static_surface's private native Level_start owner.
+﻿// Included only inside static_surface's private native Level_start owner.
 // This consumes the authenticated import as precondition for a *local*
 // serverless static map acquisition. The exact authenticated native owner
 // may subsequently reuse the prepared guest frontend; no remote checkpoint

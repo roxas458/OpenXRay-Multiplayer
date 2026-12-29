@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "oxrmp/remote_dialogue_watch.hpp"
 #include "oxrmp/snapshot_slot.hpp"
 #include "dialogue_view.hpp"

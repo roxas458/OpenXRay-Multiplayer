@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "dropin_menu_flow.hpp"
 #include "menu_text.hpp"
 namespace oxrmp::dropin_menu {

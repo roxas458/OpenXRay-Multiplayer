@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "remote_native_minimap.hpp"
 #include "remote_native_pda.hpp"
 #include "observer_journal_view.hpp"

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "managed_dialogue_panel.hpp"
 #include "dialogue_pages.hpp"
 #include "observer_action_display.hpp"

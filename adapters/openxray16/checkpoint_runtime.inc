@@ -1,4 +1,4 @@
-// Included once from Level.cpp's adapter. Own-thread transport/stock ALife only.
+﻿// Included once from Level.cpp's adapter. Own-thread transport/stock ALife only.
 #include "checkpoint_hooks.hpp"
 #include "arrival_writer_hooks.hpp"
 #include "stock_quest_witness.hpp"
