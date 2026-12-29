@@ -444,7 +444,7 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
     // SP stock ApplySkinModel chooses the actual installed actor_visual
     // (no multiplayer TeamSection override). An unknown/custom skin is not
     // a guessed actor0 or generic OnChangeVisual callback.
-    if(r.retained_jacket_skin||!original_rig||!corpse_pose::native_rig::signature(*original_rig)||Game().getTeamSection(a.g_Team()))return false;
+    if(r.retained_jacket_skin||!original_rig||!corpse_pose::native_rig::signature(*original_rig)||::Game().getTeamSection(a.g_Team()))return false;
     const auto name=jacket.armor_skin(child,logical);if(!name||name->empty()||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
     string_path filename;if(!FS.exist(filename,"$game_meshes$",(*name+".ogf").c_str()))return false;
     const shared_str original_name=a.NameVisual,original_default=a.GetDefaultVisualOutfit();bool borrowed=false;

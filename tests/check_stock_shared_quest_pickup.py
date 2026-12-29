@@ -22,12 +22,12 @@ ordered(source,'task_target(', 'stock_quest::owner_rows(registry)', 'OXRMP_TaskR
 ordered(source,'original_passive_pda(', 'box::no_treasure(obj.ID())', 'cs::exact_instance(l,lua_gettop(l),cls,"se_pda")', 'cs::no_secret', 'box::native_relcase', 'box::inert_storage')
 ordered(source,'aimed(CActor& guest)', 'host_ruck_anchor()', 'guest.cam_FirstEye()->Direction()', 'RayPick(eye.origin,eye.direction,3.f', 'smart_cast<CPda*>(direct.O)', 'geom::in_range', 'obj->H_Parent()', 'bool(obj->IsQuestItem())', 'r_bool(section,"quest_item")', 'r_bool(section,"can_trade")', 'OXRMP_MatchesScriptPair','campaign_native::host_world_row', 'entity->ID_Parent!=UINT16_MAX','passive_ini', 'inv.CanTakeItem(obj)', 'task_target(id,*entity)','!obj->IsQuestItem()&&!package_lineage(*obj,*task->first)','obj->OXRMP_StockQuestPickupUseCallback()', 'original_passive_pda(*obj,*entity)', 'other->children.begin()', 'return Source{')
 ordered(offer,'struct Offer','const void* task','std::string section,task_id','task==o.task&&marker==o.marker','task_id==o.task_id&&received==o.received')
-ordered(source,'bool begin(CActor& guest','role.alive()', 'source->same(offered)', 'same_scene(p)','active()=p;','Game().SendPickUpEvent(g_actor->ID(),source->id)')
+ordered(source,'bool begin(CActor& guest','role.alive()', 'source->same(offered)', 'same_scene(p)','active()=p;','::Game().SendPickUpEvent(g_actor->ID(),source->id)')
 ordered(source,'Result observe(', 'pending->role.same(role)', 'same_scene(p)', 'item->spawn_time()!=p.source.spawn', 'entity!=p.source.entity','entity->ID_Parent==UINT16_MAX','Result::pending','entity->ID_Parent!=g_actor->ID()', 'item->H_Parent()!=g_actor', 'std::count(inv.m_all.begin()', 'inv.GetItemFromInventory', 'std::count_if(inv.m_all.begin()', 'count!=1||e!=host||++parents!=1','parents!=1','pending.reset();return Result::delivered;')
 ordered(source,'bool package_lineage(CPda& obj,const CGameTask& task)','zat_b33_safe_container','std::strcmp(task.m_ID.c_str(),"zat_b33_zaporojec")','g_actor->HasInfo("zat_b33_find_package")','g_actor->HasInfo("zat_b33_refuse_task")','g_actor->HasInfo("zat_b33_package_returned")','text("story_id",section)','cop_resource','observe_registered_pair(GEnv.ScriptEngine->lua(),section,obj.ID(),true)==trace::Pair::matched')
 assert 'bool(item->IsQuestItem())!=p.source.quest_flag' in source and 'quest_flag==o.quest_flag' in offer
 assert 'zat_b57_gas' not in source # stock task targets a box; not the gas item
-assert source.count('Game().SendPickUpEvent(')==1
+assert source.count('::Game().SendPickUpEvent(')==1
 for forbidden in ['Process_spawn(', 'DestroyObject(', 'H_SetParent(', 'TransferInfo(', 'GiveItem(', 'GiveMoney(', 'u_EventGen(', 'inventory().Take(', 'lua_call(']:
  assert forbidden not in source, forbidden
 net=read('core/include/oxrmp/native_guest_action.hpp')

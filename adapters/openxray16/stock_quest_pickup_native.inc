@@ -246,7 +246,7 @@ bool begin(CActor& guest,const lifetime::Mark& role,const Offer& offered)noexcep
             managed_scripted_emission::native_load_serial(),native::connection_epoch(),role,Clock::now()+std::chrono::seconds(5),false};
         if(!same_scene(p))return false;
         active()=p; // latch before the real original ownership request
-        Game().SendPickUpEvent(g_actor->ID(),source->id);
+        ::Game().SendPickUpEvent(g_actor->ID(),source->id);
         return true;
     }catch(...){if(active()&&active()->role.same(role)){active()->failed=true;return true;}return false;}
 }

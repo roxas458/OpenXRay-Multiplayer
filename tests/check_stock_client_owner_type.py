@@ -24,3 +24,9 @@ for f, checks in expected.items():
  s=(p/f).read_text(encoding='utf-8-sig'); assert all(c in s for c in checks),f
  assert 'GetServerClient()->owner' not in s and 'source->local.owner' not in s,f
 print('STOCK_CLIENT_OWNER_TYPE_OK checked base/derived stock pointer identity and exact reverse ownership')
+
+# Inside oxrmp namespaces, unqualified Game() is the protocol enum, not
+# the stock global game_cl_GameState accessor (MSVC C2228).
+assert 'IC game_cl_GameState& Game()' in (engine/'src/xrGame/Level.h').read_text(encoding='utf-8-sig')
+assert '::Game().getTeamSection(a.g_Team())' in (p/'native_host_resources.inc').read_text(encoding='utf-8-sig')
+assert '::Game().SendPickUpEvent(g_actor->ID(),source->id)' in (p/'stock_quest_pickup_native.inc').read_text(encoding='utf-8-sig')
