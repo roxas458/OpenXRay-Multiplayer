@@ -110,9 +110,11 @@ struct CheckpointMotionHostLane{
 #include "checkpoint_native_sleep_state.inc"
 struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
+    checkpoint_read_schedule::Rotation read_schedule;
     std::uint64_t journal_read_serial{},marker_read_serial{};
     std::optional<native_guest_role::Frame> journal_subscription;JournalStream journal_cursor;
     observer_journal::Supersession journal_supersession;std::uint32_t journal_sequence{};Clock::time_point journal_pulse{};
+    bool journal_room_blocked{};
     std::optional<native_guest_role::Frame> marker_subscription;std::uint32_t marker_sequence{};
     Clock::time_point marker_sent{};bool marker_available{};JournalPtr marker_book;
     struct Watch{std::uint64_t request{},sequence{},publication{};std::size_t offset{};bool joined{};
@@ -1482,9 +1484,6 @@ void flush_checkpoint_transfer(Clock::time_point now){
                 if(!flush_checkpoint_bag(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_gift(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_dialogue(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
-                if(!flush_checkpoint_journal(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
-                if(!flush_checkpoint_markers(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
-                if(!flush_checkpoint_dialogue_watch(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 auto& hold=row.context_hold;
                 if(hold.phase==CheckpointContextPhase::grant_pending){
                     if(!hold.original||!checkpoint_signed_send(peer,row,*grant,ct::Op::native_context_reserved,
@@ -1511,6 +1510,32 @@ void flush_checkpoint_transfer(Clock::time_point now){
                     // Only the guest's first authenticated heartbeat makes
                     // the matched host receipt usable, not this outbound send.
                 }
+                // Keep all action receipts and lifecycle controls ahead of
+                // optional ordered publications. A per-member blocked page
+                // keeps its turn across RTT/queue drains, without moving a
+                // journal cursor or sending a marker for an incomplete book.
+                namespace cr=checkpoint_read_schedule;
+                if(!row.control.read_schedule.run([&](cr::Stream stream){
+                    bool blocked=false,ok=false;std::uint64_t before{},after{};
+                    switch(stream){
+                        case cr::Stream::journal:
+                            before=row.control.journal_sequence;
+                            ok=flush_checkpoint_journal(peer,row,*grant,now,blocked);
+                            after=row.control.journal_sequence;break;
+                        case cr::Stream::markers:
+                            before=row.control.marker_sequence;
+                            ok=flush_checkpoint_markers(peer,row,*grant,now,blocked);
+                            after=row.control.marker_sequence;break;
+                        case cr::Stream::watch:
+                            before=row.control.watch.sequence;
+                            ok=flush_checkpoint_dialogue_watch(peer,row,*grant,now,blocked);
+                            after=row.control.watch.sequence;break;
+                        default:return cr::Step::error;
+                    }
+                    if(!ok)return cr::Step::error;
+                    if(after!=before)return cr::Step::queued;
+                    return blocked?cr::Step::blocked:cr::Step::idle;
+                })){checkpoint_drop(peer);continue;}
             }
         }catch(...){checkpoint_drop(peer);}
     }

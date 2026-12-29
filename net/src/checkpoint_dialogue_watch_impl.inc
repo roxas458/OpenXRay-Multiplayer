@@ -117,8 +117,8 @@ bool service_checkpoint_dialogue_watch(const ENetEvent& event,const std::uint8_t
     if(state.skipping)return true; // never reconstruct a partial gap as a full original list
     return state.mirror.apply(*packet,now);
 }
-bool flush_checkpoint_dialogue_watch(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){
-    namespace cw=remote_dialogue_watch;namespace nd=native_guest_dialogue;
+bool flush_checkpoint_dialogue_watch(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now,bool& blocked){
+    namespace cw=remote_dialogue_watch;namespace nd=native_guest_dialogue;blocked=false;
     auto& state=row.control.watch;if(!state.joined||!state.request)return true;
     const auto ack=checkpoint_dialogue_host_ack(row,now);if(!ack||!row.selected)return true;
     std::optional<WatchConversation> candidate;
@@ -135,7 +135,7 @@ bool flush_checkpoint_dialogue_watch(ENetPeer* peer,CheckpointPeer& row,const re
     cw::Frame frame{cw::Op::withdraw,row.selected->offer.token,ack->scope.token,row.native.request_serial,state.sequence+1,state.request,0,*ack};
     if(state.pending)frame=cw::page(std::move(frame),*state.pending,state.offset,state.publication);
     bool sent=false;if(!checkpoint_watch_send(peer,grant,std::move(frame),sent))return false;
-    if(!sent)return true;++state.sequence;
+    if(!sent){blocked=true;return true;}++state.sequence;
     if(state.pending){
         state.offset=std::min(state.pending->options.size(),state.offset+cw::per_page);
         if(state.offset==state.pending->options.size()){state.sent=std::move(state.pending);state.pending.reset();state.offset=0;state.publication=0;state.at=now;}

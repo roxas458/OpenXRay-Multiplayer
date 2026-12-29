@@ -4,7 +4,11 @@ bool checkpoint_journal_send(ENetPeer* peer,const remote_member_auth::Grant& gra
     namespace rj=remote_native_journal;namespace ra=remote_member_auth;sent=false;
     const auto payload=rj::wire::payload(frame);if(!peer||payload.empty())return false;
     if(!bulk_room(peer,payload.size()+32))return true;
-    if((frame.op==rj::Op::rows||(frame.op==rj::Op::part&&frame.journal->part==observer_journal::Part::row))&&!probe_scene_room(peer,payload.size()+32))return true;
+    // Only the authoritative withdrawal retains the immediate bulk gate.
+    // Header, pulse and rows are optional display and share the same bounded
+    // scene budget as marker and dialogue watcher pages.
+    if((frame.op==rj::Op::rows||(frame.op==rj::Op::part&&frame.journal->part!=observer_journal::Part::withdraw))&&
+       !probe_scene_room(peer,payload.size()+32))return true;
     const auto tag=grant.sign(rj::host_to_guest(frame.op)?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     if(!send_bytes(peer,rj::wire::encode(frame),0))return false;sent=true;return true;
@@ -51,8 +55,8 @@ bool service_checkpoint_journal(const ENetEvent& event,const std::uint8_t* d,std
     // completely checked host book (or its exact pulse) refreshes display.
     local.journal_last_ack=packet->ack;local.journal_received=local.journal_mirror.view()&&checkpoint_dialogue_guest_ack(now,false)?now:Clock::time_point{};return true;
 }
-bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){
-    namespace rj=remote_native_journal;namespace oj=observer_journal;
+bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now,bool& blocked){
+    namespace rj=remote_native_journal;namespace oj=observer_journal;blocked=false;
     auto& transport=row.control;
     if(!transport.journal_subscription)return true;
     const auto ack=checkpoint_dialogue_host_ack(row,now);
@@ -68,18 +72,23 @@ bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_me
     // Missing/truncated/old observation is not an authoritative empty book.
     if(!current||current->omitted||current->epoch!=ground_generation||!current->revision||
        journal_observed==Clock::time_point{}||now<journal_observed||now-journal_observed>=rj::view_ttl){
+        transport.journal_room_blocked=false;
         if(cursor.active||cursor.sent){oj::Frame part;part.part=oj::Part::withdraw;bool sent=false;
-            if(!send_part(part,sent))return false;if(sent){cursor={};transport.journal_supersession={};transport.journal_pulse={};}}
+            if(!send_part(part,sent))return false;
+            if(sent){cursor={};transport.journal_supersession={};transport.journal_pulse={};}else blocked=true;}
         return true;
     }
-    if(now<cursor.next)return true;cursor.next=now+rj::part_period;
+    if(now<cursor.next){blocked=transport.journal_room_blocked;return true;}
+    // Retry an expensive journal plan only at the normal cadence, but
+    // preserve a blocked scheduler turn across the intermediate owner ticks.
+    cursor.next=now+rj::part_period;transport.journal_room_blocked=false;
     const auto retained=journal_pending_plan(level(),cursor.active,current,cursor.pos);
     if(!transport.journal_supersession.ready(cursor.active,current,now)&&
        (!retained.prefix||retained.prefix!=cursor.pos))return true;
     if(!cursor.active&&cursor.sent==current){
         if(now>=transport.journal_pulse&&now-transport.journal_pulse>=rj::pulse_period){
             oj::Frame part;part.part=oj::Part::pulse;part.epoch=current->epoch;part.revision=current->revision;bool sent=false;
-            if(!send_part(part,sent))return false;if(sent)transport.journal_pulse=now;
+            if(!send_part(part,sent))return false;if(sent)transport.journal_pulse=now;else {blocked=transport.journal_room_blocked=true;return true;}
         }return true;
     }
     if(!cursor.active||cursor.active!=current){
@@ -89,7 +98,7 @@ bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_me
         auto header=journal_plan(level(),cursor.sent,current);if(!valid_journal_header(header))return false;
         if(retained.prefix>header.prefix+header.suffix)header=retained;
         oj::Frame part;part.part=oj::Part::header;part.header=header;bool sent=false;
-        if(!send_part(part,sent))return false;if(!sent)return true;
+        if(!send_part(part,sent))return false;if(!sent){blocked=transport.journal_room_blocked=true;return true;}
         cursor.active=current;cursor.header=header;cursor.pos=header.prefix;
     }
     const auto end=cursor.header.count-cursor.header.suffix;
@@ -109,7 +118,8 @@ bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_me
             if(rj::wire::payload(packet).empty())continue;
             bool sent=false;
             if(!checkpoint_journal_send(peer,grant,std::move(packet),sent))return false;
-            if(!sent)continue;
+            if(!sent){blocked=transport.journal_room_blocked=true;continue;}
+            blocked=transport.journal_room_blocked=false;
             transport.journal_sequence+=std::uint32_t(count);cursor.pos+=std::uint16_t(count);break;
         }
     }

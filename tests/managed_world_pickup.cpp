@@ -497,6 +497,54 @@ int main(){
         auto foreign_box=legacy_box;foreign_box.kind=personal::Kind::ammo;foreign_box.native_ammo=native_weapon::Ammo::fmj9x18;
         CHECK(!p::project_gift(*received_pm,foreign_box));
     }
+    // Equipped private pair: value projection is independent of every
+    // retained native slot, and only the selected real child may move.
+    {
+        auto source=personal::managed_armed_starter();
+        source.money=51;source.wounds=managed_wound::Snapshot{};
+        source.metabolism=managed_metabolism::capture(.5f,.5f,.6f,.7f);
+        source.psy_health_bits=managed_metabolism::one;
+        personal::Item jacket{11,personal::Kind::jacket,1,1000,0};
+        jacket.native_outfit=personal::OutfitSection::sunrise;CHECK(personal::exact_jacket_condition(jacket,.75f));
+        source.items.push_back(jacket);source.items.push_back({12,personal::Kind::medusa,1,1000,0});
+        source.outfit=11;source.belt=12;source.hand=1;
+        source.native_worn=personal::NativeWornOutfit{11,*jacket.condition_bits,11,22,33,44,55};
+        const auto clock=managed_medusa_belt::advance(managed_medusa_belt::Clock{},.05f,managed_medusa_belt::stock_rate);
+        CHECK(clock);source.medusa_clock=clock->next;
+        CHECK(pending_inventory::managed_worn_checkpoint_state(source));
+        CHECK(!p::debit_private_gift(source,source.outfit));
+        CHECK(!p::debit_private_gift(source,source.belt));
+        CHECK(!p::debit_private_gift(source,source.hand));
+        auto absent=source;absent.native_worn.reset();CHECK(!p::debit_private_gift(absent,4));
+        auto other=source;other.money=103;other.hand=0;
+        for(const auto kind:{personal::Kind::medkit,personal::Kind::bandage,personal::Kind::antirad,
+            personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+            const auto one=p::project_gift(source,personal::Item{63,kind,1,1000,0});CHECK(one);
+            const auto selected=std::find_if(one->items.begin(),one->items.end(),[&](const auto& row){return row.kind==kind;});
+            CHECK(selected!=one->items.end());
+            const auto debit=p::debit_private_gift(*one,selected->id);CHECK(debit&&*debit==source);
+            const auto recipient=p::project_gift(other,*selected);CHECK(recipient&&recipient->money==other.money&&recipient->native_worn==other.native_worn&&
+                recipient->medusa_clock==other.medusa_clock&&recipient->belt==other.belt&&recipient->hand==other.hand);
+            const auto arrived=std::find_if(recipient->items.begin(),recipient->items.end(),[&](const auto& row){return row.kind==kind;});CHECK(arrived!=recipient->items.end());
+            const auto undo=p::debit_private_gift(*recipient,arrived->id);CHECK(undo&&*undo==other);
+        }
+        auto echo=starter;echo.money=20;echo.items.push_back({22,personal::Kind::echo,1,1000,0});echo.detector=22;
+        CHECK(pending_inventory::managed_checkpoint_state(echo));
+        personal::Item box{63,personal::Kind::ammo,15,1000,0};box.native_ammo=native_weapon::private_cartridges.back();
+        const auto has_box=p::project_gift(source,box);CHECK(has_box);
+        const auto credit=p::project_gift(echo,box);CHECK(credit&&credit->detector==echo.detector&&credit->money==echo.money);
+        const auto* arrived=p::received_private_stock_gift(echo,*credit,box);
+        const auto* debit_row=p::received_private_stock_gift(source,*has_box,box);CHECK(arrived&&debit_row&&arrived->count==box.count);
+        const auto returned=p::debit_private_stock_gift(*has_box,debit_row->id);CHECK(returned&&*returned==source);
+        CHECK(!p::project_gift(*credit,box));
+        CHECK(!p::debit_private_gift(echo,echo.detector));
+        CHECK(!p::project_gift(source,jacket)); // same real outfit cannot be replaced
+        const auto passive_suit=p::project_gift(echo,jacket);CHECK(passive_suit&&passive_suit->detector==echo.detector);
+        auto forged=jacket;forged.native_ammo=native_weapon::private_cartridges.front();CHECK(!p::project_gift(echo,forged));
+        // Existing generic public pickup does not inherit this separate
+        // private gift permission, including an otherwise valid worn bag.
+        CHECK(!p::project(source,personal::Kind::medkit));
+    }
     CHECK(!p::project(starter,personal::Kind::pm));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.

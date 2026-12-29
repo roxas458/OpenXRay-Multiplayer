@@ -34,8 +34,8 @@ bool service_checkpoint_markers(const ENetEvent& event,const std::uint8_t* data,
     local.marker_displayable=checkpoint_dialogue_guest_ack(now,false).has_value();
     local.marker_received_serial=frame.sequence;return true;
 }
-bool flush_checkpoint_markers(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){
-    namespace qm=native_quest_markers;
+bool flush_checkpoint_markers(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now,bool& blocked){
+    namespace qm=native_quest_markers;blocked=false;
     auto& transport=row.control;
     if(!transport.marker_subscription)return true;
     const auto ack=checkpoint_dialogue_host_ack(row,now);
@@ -54,6 +54,6 @@ bool flush_checkpoint_markers(ENetPeer* peer,CheckpointPeer& row,const remote_me
         frame.age=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-source.sampled).count());}
     remote_native_markers::Frame packet{row.selected->offer.token,ack->scope.token,row.native.request_serial,frame.sequence,std::move(frame)};
     bool sent=false;if(!checkpoint_markers_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++transport.marker_sequence;transport.marker_available=ready;transport.marker_book=ready?current:JournalPtr{};transport.marker_sent=now;}
+    if(sent){++transport.marker_sequence;transport.marker_available=ready;transport.marker_book=ready?current:JournalPtr{};transport.marker_sent=now;}else blocked=true;
     return true;
 }

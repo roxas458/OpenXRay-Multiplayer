@@ -17,7 +17,7 @@ stock=read(A+"managed_stock_ruck.hpp")
 ordered(stock,"move_unit(","private_passive_gear(units_[n].kind)","capture(exact)","unit_ok(candidate,true)","private_passive_gear(kind)&&std::any_of(target.units_", "source_layout->held==n","source_layout->outfit==n","source_layout->escrow==n","scope.gate.move_child","moved.ticket=*ticket","moved.local->parent(&target.actor_)","entity.owner=&target.client_","entity.ID_Parent=target.se_.ID","target.units_.insert","shape(se_)","return TransferReceipt","transfer_one","private_passive_gear(kind)","move_unit(to")
 # Paired expectation update is not a public stamp, fake pickup, or side effect of capture.
 handoff=read(A+"managed_supply_checkpoint.hpp")
-ordered(handoff,"class Handoff {","friend class native_guest::Registry","note_private_gear_gift_pair","&source==&target","kind!=personal::Kind::echo&&kind!=personal::Kind::medusa","same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)","same_members(source.base_->group,target.base_->group)","source.detector_expected_","source.worn_expected_","source.snapshot_live","target.snapshot_live","source.echo_expected_:source.medusa_expected_","target.echo_expected_:target.medusa_expected_","!old||next","old->id!=logical","echo_recipe::item(*old)","expected_source.items.erase(at)","world_pickup::project_gift(before_target,*old)","after_source==expected_source","after_target==*expected_target","echo_recipe::item(*received)","is_nothrow_copy_assignable_v","next=value;old.reset()","public:")
+ordered(handoff,"class Handoff {","friend class native_guest::Registry","note_private_gear_gift_pair","&source==&target","kind!=personal::Kind::echo&&kind!=personal::Kind::medusa","same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)","same_members(source.base_->group,target.base_->group)","managed_checkpoint_state(before_source)","managed_checkpoint_state(before_target)","source.snapshot_live","target.snapshot_live","source.echo_expected_:source.medusa_expected_","target.echo_expected_:target.medusa_expected_","!old||next","old->id!=logical","echo_recipe::item(*old)","world_pickup::debit_private_gift(before_source,logical)","world_pickup::project_gift(before_target,*old)","after_source==*expected_source","after_target==*expected_target","echo_recipe::item(*received)","is_nothrow_copy_assignable_v","next=value;old.reset()","public:")
 provider=read(A+"remote_gift_registry.inc")
 ordered(provider,"remote_host_gift_begin","!rg::ordinary_supply(item->kind)","remote_gift_transfer","selectable_for(accepted.before.image","checkpoint_native_gift_target_clear","private_passive_gear(item->kind)","wp::project_gift(b.state,selected_item)","gear::journal().begin(role)","from.transfer_one","if(moved&&(rg::private_passive_gear(kind)||typed))","if(!current())return fault()","from.private_bag_edition(after_a","owned_supply(sender,e,t,b)","to.private_bag_edition(*after_b","owned_supply(receiver,e,t,b)","remote_gift_moved_units(a.source,*one,born,logical,false)","remote_gift_moved_units(b.source,*two,born,received_row->id,true)","note_private_gear_gift_pair","if(!gear_committed)","to.return_exact(from,*moved,reverse,exact,current)","remote_gift_same_party(*before,*restored)","const auto actual=remote_gift_party(false)","if(gear_committed)return fault()","gear::journal().finish(role)","revoke_checkpoint_native_gift_target_bag","return S::applied")
 assert "note_echo_pickup(" not in provider and "note_medusa_pickup(" not in provider and "CALifeSimulator__spawn_item2(" not in provider
@@ -30,9 +30,10 @@ ordered(wire,"private_passive_gear(personal::Kind kind)","personal::Kind::jacket
     "const bool jacket=row->kind==personal::Kind::jacket","jacket?personal::condition_value(*row).has_value()",
     "row->id!=image.outfit","selectable_for","target.slot!=1","ordinary_supply(row->kind)||public_ammo_row(*row)||public_equipment_row(*row)")
 ledger=read(A+"managed_world_drop.hpp")
-ordered(ledger,"project_gift(const personal::State& before,const personal::Item& exact)",
-    "!jacket_recipe::owned_item(exact)","project(before,exact.kind,{},exact.native_outfit)",
-    "const auto id=arrived->id;*arrived=exact;arrived->id=id","pending_inventory::managed_state(*projected)")
+ordered(ledger,"private_gear_row","jacket_recipe::owned_item(row)",
+    "project_gift(const personal::State& before,const personal::Item& exact)",
+    "!private_gear_row(exact)","auto next=before","if(!supply||!private_supply_row(row))return {}",
+    "arrival=exact;arrival.id=id;arrival.count=1","pending_inventory::managed_checkpoint_state(next)")
 ordered(stock,"move_unit(","source_layout->outfit==n","dynamic_cast<LocalJacket*>(candidate.local.get())",
     "jacket->row_.id!=old","jacket->wear_capture_ready()","jacket->exact(*candidate.entity,old)","scope.gate.move_child","if(!ticket)return {}",
     "if(jacket)jacket->row_.id=logical","moved.logical=logical","moved.local->parent(&target.actor_)","target.units_.insert","target.shape")
@@ -56,7 +57,7 @@ ordered(wire,"private_stock_item(personal::Kind kind)","personal::weapon_kind(ki
     "bool selectable","const bool typed=private_stock_item(row->kind)","typed?private_stock_row(*row)",
     "row->id!=image.hand","row->id!=image.outfit","row->id!=image.detector","row->id!=image.belt","selectable_for","target.slot!=1","ordinary_supply(row->kind)||public_ammo_row(*row)||public_equipment_row(*row)")
 ordered(ledger,"project_private_stock_gift","private_stock_row(exact)","managed_carry_units(before)>=personal::capacity",
-    "arrival=exact;arrival.id=id","pending_inventory::managed_state(next)","debit_private_stock_gift",
+    "arrival=exact;arrival.id=id","pending_inventory::managed_checkpoint_state(next)","debit_private_stock_gift",
     "logical==before.hand","private_stock_row(*at)","out.items.erase(at)","received_private_stock_gift",
     "prior.id==item.id","restored.id=exact.id","restored==exact","project_gift","private_stock_item(exact.kind)")
 ordered(stock,"move_unit(","private_stock_item(units_[n].kind)","unit_ok(candidate,true)","const bool typed=remote_native_gift::private_stock_item(kind)",

@@ -155,20 +155,18 @@ class Handoff {
            resident_inventory::same(source.base_->member.key,target.base_->member.key)||
            !resident_inventory::same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)||
            !pending_inventory::same_members(source.base_->group,target.base_->group)||
-           source.detector_expected_||target.detector_expected_||source.worn_expected_||target.worn_expected_||
-           !pending_inventory::managed_state(before_source)||!pending_inventory::managed_state(before_target)||
+           !pending_inventory::managed_checkpoint_state(before_source)||!pending_inventory::managed_checkpoint_state(before_target)||
            !source.snapshot_live(*source.base_,from,before_source)||!target.snapshot_live(*target.base_,to,before_target))return false;
         auto& old=kind==personal::Kind::jacket?source.jacket_expected_:(kind==personal::Kind::echo?source.echo_expected_:source.medusa_expected_);
         auto& next=kind==personal::Kind::jacket?target.jacket_expected_:(kind==personal::Kind::echo?target.echo_expected_:target.medusa_expected_);
         if(!old||next||old->id!=logical||old->kind!=kind||
            (kind==personal::Kind::jacket?!jacket_recipe::owned_item(*old):(kind==personal::Kind::echo?!echo_recipe::item(*old):!medusa_recipe::item(*old))))return false;
-        auto expected_source=before_source;
-        const auto at=std::find_if(expected_source.items.begin(),expected_source.items.end(),[&](const auto& row){return row.id==logical;});
-        if(at==expected_source.items.end()||!(*at==*old))return false;
-        expected_source.items.erase(at);
+        const auto at=std::find_if(before_source.items.begin(),before_source.items.end(),[&](const auto& row){return row.id==logical;});
+        if(at==before_source.items.end()||!(*at==*old))return false;
+        const auto expected_source=world_pickup::debit_private_gift(before_source,logical);
         const auto expected_target=world_pickup::project_gift(before_target,*old);
-        if(!expected_target||!pending_inventory::managed_state(expected_source)||
-           !(after_source==expected_source)||!(after_target==*expected_target)||
+        if(!expected_source||!expected_target||
+           !(after_source==*expected_source)||!(after_target==*expected_target)||
            !source.gift_condition_continuity(after_source)||!target.gift_condition_continuity(after_target))return false;
         const auto received=std::find_if(after_target.items.begin(),after_target.items.end(),[kind](const auto& row){return row.kind==kind;});
         if(received==after_target.items.end()||(kind==personal::Kind::jacket?!jacket_recipe::owned_item(*received):(kind==personal::Kind::echo?!echo_recipe::item(*received):!medusa_recipe::item(*received))))return false;
@@ -189,7 +187,7 @@ class Handoff {
            resident_inventory::same(source.base_->member.key,target.base_->member.key)||
            !resident_inventory::same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)||
            !pending_inventory::same_members(source.base_->group,target.base_->group)||
-           !pending_inventory::managed_state(before_source)||!pending_inventory::managed_state(before_target)||
+           !pending_inventory::managed_checkpoint_state(before_source)||!pending_inventory::managed_checkpoint_state(before_target)||
            !source.snapshot_live(*source.base_,from,before_source)||!target.snapshot_live(*target.base_,to,before_target))return false;
         const auto selected=std::find_if(before_source.items.begin(),before_source.items.end(),[&](const auto& row){return row.id==logical;});
         if(selected==before_source.items.end()||selected->kind!=kind||!remote_native_gift::private_stock_row(*selected))return false;

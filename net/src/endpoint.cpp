@@ -14,6 +14,7 @@
 #include "checkpoint_vpn.hpp"
 #include "probe_reliable_budget.hpp"
 #include "checkpoint_disposable_budget.hpp"
+#include "checkpoint_read_schedule.hpp"
 #include "probe_scene_schedule.hpp"
 #include "oxrmp/motion_stream.hpp"
 #include <chrono>

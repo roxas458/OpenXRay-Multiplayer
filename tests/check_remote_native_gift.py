@@ -75,7 +75,8 @@ ordered(scene,"bag_page_.update_targets","checkpoint_native_gift_view","bag_page
 print("REMOTE_SUPPLY_GIFT_UI_SOURCE_OK exact selected ordinary item, nearby signed native peers, real right-click/recipient action; success only signed native receipt")
 
 # Cohort is a read-only witness; a third player's original worn armor or active
-# detector cannot act as a veto on the actual sender and receiver.
+# detector cannot act as a veto on the actual sender and receiver. The
+# private pair can now move a different ruck unit without removing active gear.
 cohort=reg.split("remote_gift_party(bool ready)",1)[1].split("\n}",1)[0]
 assert "pending_inventory::managed_checkpoint_state(*state)" in cohort and "remote_condition_mutation_ready(r,*state,step)" in cohort, "read-only bystander must accept the captured worn or detector state"
 assert "state->native_worn" not in cohort and "remote_inventory_mutation_ready(" not in cohort
@@ -83,9 +84,31 @@ ordered(reg,"bool remote_gift_writer_ready(","pending_inventory::managed_state(m
         "remote_inventory_mutation_ready(*member.row,member.state,member.step)")
 ordered(reg,"remote_host_gift_begin(","found==before.end()","!remote_gift_writer_ready(*found)",
         "found->source.same(accepted.before)","prepare_host_supply_credit(","stock.begin_withdrawal")
-ordered(reg,"const auto& a=(*before)[src]", "!remote_gift_writer_ready(a)","!remote_gift_writer_ready(b)",
+ordered(reg,"bool remote_private_gift_writer_ready(","pending_inventory::managed_checkpoint_state(member.state)",
+        "remote_condition_mutation_ready(*member.row,member.state,member.step)")
+ordered(reg,"const auto& a=(*before)[src]", "!remote_private_gift_writer_ready(a)","!remote_private_gift_writer_ready(b)",
         "a.source.same(accepted.before)","remote_gift_reach(sender,receiver)","from.transfer_one",
         "next.state==prior.state&&next.source.same(prior.source)")
 ordered(reg,"remote_host_gift_settle(","const auto after=remote_gift_party(false)",
         "old.source.same(now->source)","finish_host_supply_credit(escrow.key)")
 print("REMOTE_SUPPLY_GIFT_BYSTANDER_SOURCE_OK real writers remain gated; all bystanders retain original native custody/readback")
+
+# Full value/identity projections preserve all other actual native slots,
+# independently of the old passive action lane and public actor0 Take.
+ledger=read("adapters/openxray16/managed_world_drop.hpp")
+ordered(ledger,"debit_private_gift","pending_inventory::managed_checkpoint_state(before)",
+        "logical==before.hand||logical==before.outfit||logical==before.detector||logical==before.belt",
+        "private_supply_row(*at)&&!private_gear_row(*at)","!--at->count","managed_checkpoint_state(out)",
+        "project_gift","private_supply_row(exact)","managed_checkpoint_state(before)","managed_carry_units(before)>=personal::capacity",
+        "auto next=before","!supply||!private_supply_row(row)","++row.count","arrival=exact;arrival.id=id;arrival.count=1","managed_checkpoint_state(next)")
+ordered(reg,"remote_gift_transfer","remote_private_gift_writer_ready(a)","remote_private_gift_writer_ready(b)",
+        "debit_private_gift(a.state,logical)","wp::project_gift(b.state,selected_item)",
+        "managed_checkpoint_state(after_a)","managed_checkpoint_state(*after_b)","custody.gift_condition_continuity(after_a)",
+        "custody.gift_condition_continuity(*after_b)","gear::journal().begin(role)","from.transfer_one",
+        "next.state==after_a","next.state==*after_b","next.state==prior.state","revoke_checkpoint_native_gift_target_bag")
+fixture=read("tests/managed_world_pickup.cpp")
+ordered(fixture,"Equipped private pair","CHECK(!p::debit_private_gift(source,source.outfit))",
+        "CHECK(!p::debit_private_gift(source,source.belt))","for(const auto kind:","native_worn==","medusa_clock==",
+        "project_gift(echo,box)","debit_private_stock_gift","!p::project_gift(*credit,box)",
+        "CHECK(!p::debit_private_gift(echo,echo.detector))")
+print("EQUIPPED_PRIVATE_GIFT_SOURCE_OK native pair moves selected closed unit without removing or resetting distinct equipment/physiology, host Take unchanged")

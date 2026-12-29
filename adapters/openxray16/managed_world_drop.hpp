@@ -458,8 +458,8 @@ inline std::optional<personal::State> project(const personal::State& before,cons
 // the exact entire remaining contents of a reserve box. A destination
 // uses a fresh logical row (never a stack/replacement or native NETID).
 inline std::optional<personal::State> project_private_stock_gift(const personal::State& before,const personal::Item& exact){
-    if(!remote_native_gift::private_stock_row(exact)||!pending_inventory::managed_state(before)||
-       before.detector||before.belt||pending_inventory::managed_carry_units(before)>=personal::capacity)return {};
+    if(!remote_native_gift::private_stock_row(exact)||!pending_inventory::managed_checkpoint_state(before)||
+       pending_inventory::managed_carry_units(before)>=personal::capacity)return {};
     auto next=before;
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         const auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
@@ -467,17 +467,17 @@ inline std::optional<personal::State> project_private_stock_gift(const personal:
         auto arrival=exact;arrival.id=id;next.items.insert(at,arrival);
         // Includes max carrier count, one legacy PM and no duplicate
         // physical ammo boxes of the same original cartridge section.
-        return pending_inventory::managed_state(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
+        return pending_inventory::managed_checkpoint_state(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
     }
     return {};
 }
 inline std::optional<personal::State> debit_private_stock_gift(const personal::State& before,std::uint16_t logical){
-    if(!logical||!pending_inventory::managed_state(before)||before.detector||before.belt||
+    if(!logical||!pending_inventory::managed_checkpoint_state(before)||
        logical==before.hand||logical==before.outfit||logical==before.detector||logical==before.belt)return {};
     auto out=before;const auto at=std::find_if(out.items.begin(),out.items.end(),[&](const auto& row){return row.id==logical;});
     if(at==out.items.end()||!remote_native_gift::private_stock_row(*at))return {};
     out.items.erase(at);
-    return pending_inventory::managed_state(out)?std::optional<personal::State>{std::move(out)}:std::nullopt;
+    return pending_inventory::managed_checkpoint_state(out)?std::optional<personal::State>{std::move(out)}:std::nullopt;
 }
 inline const personal::Item* received_private_stock_gift(const personal::State& before,const personal::State& after,const personal::Item& exact)noexcept{
     const personal::Item* result=nullptr;
@@ -488,18 +488,48 @@ inline const personal::Item* received_private_stock_gift(const personal::State& 
     }
     return result;
 }
-// Private gear travels as the same native object; unlike a stock-world
-// intake, its old original section and condition must be preserved exactly.
+// A PRIVATE gift is an in-ruck edit between two already proven live
+// owners, never a public pickup or new world item. Legitimate active slots
+// need not be emptied first. The exact physiology, wallet, held/outfit/
+// detector/belt rows, native worn fingerprint and belt clock stay unchanged.
+inline bool private_supply_row(const personal::Item& row)noexcept{
+    return row.id&&row.count&&remote_native_gift::ordinary_supply(row.kind)&&row.condition==1000&&!row.rounds&&
+        !row.condition_bits&&!row.native_weapon&&!row.native_outfit&&!row.native_ammo;
+}
+inline bool private_gear_row(const personal::Item& row)noexcept{
+    if(row.native_weapon||row.native_ammo||(row.kind!=personal::Kind::jacket&&row.native_outfit))return false;
+    return row.kind==personal::Kind::jacket?jacket_recipe::owned_item(row):
+        row.kind==personal::Kind::echo?echo_recipe::item(row):row.kind==personal::Kind::medusa&&medusa_recipe::item(row);
+}
+inline std::optional<personal::State> debit_private_gift(const personal::State& before,std::uint16_t logical){
+    if(!logical||!pending_inventory::managed_checkpoint_state(before)||
+       logical==before.hand||logical==before.outfit||logical==before.detector||logical==before.belt)return {};
+    auto out=before;const auto at=std::find_if(out.items.begin(),out.items.end(),[&](const auto& row){return row.id==logical;});
+    if(at==out.items.end())return {};
+    if(remote_native_gift::private_stock_item(at->kind))return debit_private_stock_gift(before,logical);
+    if(!private_supply_row(*at)&&!private_gear_row(*at))return {};
+    if(!--at->count)out.items.erase(at);
+    return pending_inventory::managed_checkpoint_state(out)?std::optional<personal::State>{std::move(out)}:std::nullopt;
+}
 inline std::optional<personal::State> project_gift(const personal::State& before,const personal::Item& exact){
     if(remote_native_gift::private_stock_item(exact.kind))return project_private_stock_gift(before,exact);
-    if(exact.kind!=personal::Kind::jacket)return project(before,exact.kind);
-    if(!jacket_recipe::owned_item(exact))return {};
-    auto projected=project(before,exact.kind,{},exact.native_outfit);if(!projected)return {};
-    auto arrived=std::find_if(projected->items.begin(),projected->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
-    if(arrived==projected->items.end())return {};
-    const auto id=arrived->id;*arrived=exact;arrived->id=id;
-    if(!pending_inventory::managed_state(*projected))return {};
-    return projected;
+    const bool supply=private_supply_row(exact);
+    if((!supply&&!private_gear_row(exact))||!pending_inventory::managed_checkpoint_state(before)||
+       pending_inventory::managed_carry_units(before)>=personal::capacity)return {};
+    auto next=before;
+    for(auto& row:next.items)if(row.kind==exact.kind){
+        if(!supply||!private_supply_row(row))return {}; // never replace an existing passive or equipped gear row
+        ++row.count;
+        return pending_inventory::managed_checkpoint_state(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
+    }
+    for(std::uint16_t id=1;id<=personal::capacity;++id){
+        const auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
+        if(at!=next.items.end()&&at->id==id)continue;
+        auto arrival=exact;arrival.id=id;arrival.count=1;
+        next.items.insert(at,arrival);
+        return pending_inventory::managed_checkpoint_state(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
+    }
+    return {};
 }
 
 // A generic weapon is a new independent physical row, NOT a stack or an

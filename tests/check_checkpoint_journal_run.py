@@ -23,6 +23,6 @@ ordered(net,"checkpoint_journal_send","bulk_room(peer,payload.size()+32)","rj::O
         "service_checkpoint_journal","packet->op!=rj::Op::subscribe","grant->verify(ra::Direction::guest_to_host",
         "grant->verify(ra::Direction::host_to_guest","local.journal_mirror.apply_run")
 ordered(net,"if(cursor.pos<end)","journal_run_max","for(","rj::Op::rows","packet.run.push_back",
-        "rj::wire::payload(packet).empty()","checkpoint_journal_send","if(!sent)continue","transport.journal_sequence+=",
+        "rj::wire::payload(packet).empty()","checkpoint_journal_send","if(!sent){blocked=transport.journal_room_blocked=true;continue;}","transport.journal_sequence+=",
         "cursor.pos+=","cursor.sent=std::move(cursor.active)")
 print("CHECKPOINT_JOURNAL_RUN_SOURCE_OK contiguous exact signed bounded row runs and atomic revision visibility")

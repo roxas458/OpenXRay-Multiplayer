@@ -321,7 +321,7 @@ private:
                 if(restore==projected->items.end())return {};
                 restore->id=logical;
                 std::sort(projected->items.begin(),projected->items.end(),[](const auto& a,const auto& b){return a.id<b.id;});
-                if(!pending_inventory::managed_state(*projected))return {};
+                if(!pending_inventory::managed_checkpoint_state(*projected))return {};
             }
         }
         if(!logical){

@@ -36,4 +36,32 @@ for name in ('npc_scene_impl.inc','native_npc_identity_impl.inc'):
     text=(r/'net/src'/name).read_text()
     budget=text.index('if(!probe_scene_room(peer,bytes.size()))break;')
     assert budget<text.index('if(!send_bytes(peer,bytes))',budget),name
+# Dedicated checkpoint-native journal/markers/watch all share channel zero.
+# A real failed enqueue must preserve that exact member's next turn.
+read=(r/'net/src/checkpoint_read_schedule.hpp').read_text()
+transport=(r/'net/src/checkpoint_transfer_impl.inc').read_text()
+j=(r/'net/src/checkpoint_native_journal_impl.inc').read_text()
+m=(r/'net/src/checkpoint_native_markers_impl.inc').read_text()
+w=(r/'net/src/checkpoint_dialogue_watch_impl.inc').read_text()
+assert 'checkpoint_read_schedule::Rotation read_schedule;' in transport
+assert 'if(result==Step::error)return false;' in read
+assert read.index('if(result==Step::blocked)return true;')<read.index('next_=(next_+1)%count;')
+f=transport.split('auto& native=row.native;',1)[-1]
+for critical in ('flush_checkpoint_pending_link','flush_checkpoint_load_vote','flush_checkpoint_inventory','flush_checkpoint_bag','flush_checkpoint_gift',
+                 'flush_checkpoint_dialogue','ct::Op::native_context_reserved','ct::Op::load_granted','ct::Op::native_confirmed'):
+    assert f.index(critical)<f.index('row.control.read_schedule.run('),critical
+for lane,seq in [('journal','journal_sequence'),('markers','marker_sequence'),('watch','watch.sequence')]:
+    piece=f.split('case cr::Stream::'+lane+':',1)[1]
+    assert piece.index('before=row.control.'+seq)<piece.index('ok=flush_checkpoint_')<piece.index('after=row.control.'+seq)
+assert 'if(after!=before)return cr::Step::queued;' in f and 'return blocked?cr::Step::blocked:cr::Step::idle' in f
+assert 'frame.journal->part!=observer_journal::Part::withdraw' in j
+assert 'if(!sent){blocked=transport.journal_room_blocked=true;return true;}' in j
+assert 'if(now<cursor.next){blocked=transport.journal_room_blocked;return true;}' in j
+assert j.index('if(!sent){blocked=transport.journal_room_blocked=true;continue;}')<j.index('transport.journal_sequence+=')
+assert 'else blocked=true;' in m and 'if(!sent){blocked=true;return true;}++state.sequence' in w
+assert 'source.book==transport.journal_cursor.sent&&!transport.journal_cursor.active' in m
+assert 'row.control.read_schedule.run' in transport
+assert 'add_executable(oxrmp_probe_reliable_priority tests/probe_reliable_priority.cpp)' in (r/'CMakeLists.txt').read_text()
+assert 'add_test(NAME probe_reliable_priority COMMAND oxrmp_probe_reliable_priority)' in (r/'CMakeLists.txt').read_text()
+assert 'slow read pacing' in fixture and 'read_round.run' in fixture and 'acknowledgments remain withheld' in fixture
 print('PROBE_RELIABLE_PRIORITY_SOURCE_OK actual ENet queues, bounded scene/pose/control, priority receipts, fair per-native-peer scene rotation')

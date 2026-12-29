@@ -17,7 +17,7 @@ ordered(net,"grant->verify(ra::Direction::host_to_guest","local.journal_mirror.a
         "const auto retained=journal_pending_plan","journal_supersession.ready(cursor.active,current,now)",
         "retained.prefix!=cursor.pos","journal_plan(level(),cursor.sent,current)",
         "retained.prefix>header.prefix+header.suffix","header=retained","send_part(part,sent)",
-        "if(!sent)return true","cursor.active=current;cursor.header=header;cursor.pos=header.prefix")
+        "if(!sent){blocked=transport.journal_room_blocked=true;return true;}","cursor.active=current;cursor.header=header;cursor.pos=header.prefix")
 legacy=read("net/src/observer_journal_impl.inc")
 assert "journal_pending_plan" not in legacy
 print("CHECKPOINT_JOURNAL_REBASE_SOURCE_OK exact immutable sent prefix reuse under current same-world signed rebase")

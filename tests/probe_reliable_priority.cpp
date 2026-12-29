@@ -1,5 +1,6 @@
 #include "probe_reliable_budget.hpp"
 #include "probe_scene_schedule.hpp"
+#include "checkpoint_read_schedule.hpp"
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -98,6 +99,54 @@ int main()try{
     presentation={};observed_lanes.clear();
     CHECK(presentation.run([]{return true;},[&](std::size_t slot){observed_lanes.push_back(slot);return true;}));
     CHECK(observed_lanes.size()==ps::count&&observed_lanes.front()==0&&observed_lanes.back()==ps::count-1);
+    // Actual ENet queue: the checkpoint read round must preserve its
+    // blocked turn even across repeated polls while acknowledgments remain withheld.
+    // The host's journal packet may move first ONCE; all saturated intervals
+    // must not repeatedly favor the same stream (slow read pacing).
+    namespace cr=checkpoint_read_schedule;
+    cr::Rotation read_round,another_member;
+    std::vector<cr::Stream> native_order;
+    expected.clear();received.clear();
+    auto serve_read=[&](cr::Stream stream){
+        if(!probe_scene_room(peer,1200))return cr::Step::blocked;
+        native_order.push_back(stream);queue(1200);return cr::Step::queued;
+    };
+    for(unsigned turn=0;turn<6;++turn){
+        while(probe_scene_room(peer,2400))queue(1200);
+        CHECK(probe_scene_room(peer,1200));
+        CHECK(read_round.run(serve_read));
+        CHECK(native_order.size()==turn+1&&native_order.back()==static_cast<cr::Stream>(turn%3));
+        for(unsigned n=0;n<11;++n) CHECK(read_round.run(serve_read)); // many no-room game ticks
+        CHECK(native_order.size()==turn+1);
+        CHECK(probe_control_room(peer,128));queue(128);
+        enet_host_flush(sender.get());
+        std::this_thread::sleep_for(milliseconds(100));pump(receiver.get());
+        std::this_thread::sleep_for(milliseconds(100));
+        wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
+        CHECK(received==expected);
+    }
+    // A due watch page can be larger than the next available allowance.
+    // Preserve its turn rather than permanently spending that allowance on
+    // the smaller journal pulse or marker. A different member stays independent.
+    CHECK(read_round.run([&](cr::Stream stream){
+        return stream==cr::Stream::journal||stream==cr::Stream::markers?cr::Step::idle:cr::Step::blocked;
+    }));
+    while(probe_scene_room(peer,2400))queue(1200);
+    CHECK(probe_scene_room(peer,1200)&&!probe_scene_room(peer,2400));
+    CHECK(read_round.run([&](cr::Stream stream){CHECK(stream==cr::Stream::watch);return cr::Step::blocked;}));
+    CHECK(another_member.run([&](cr::Stream stream){CHECK(stream==cr::Stream::journal);return cr::Step::blocked;}));
+    enet_host_flush(sender.get());
+    wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
+    unsigned sent_reads=0;
+    CHECK(read_round.run([&](cr::Stream stream){
+        if(sent_reads)return cr::Step::idle;
+        CHECK(stream==cr::Stream::watch&&probe_scene_room(peer,2400));queue(2400);++sent_reads;
+        return cr::Step::queued;
+    }));
+    CHECK(sent_reads==1);
+    enet_host_flush(sender.get());wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
+    CHECK(received==expected);
+    CHECK(!read_round.run([](cr::Stream){return cr::Step::error;}));
     std::cout<<"PROBE_RELIABLE_PRIORITY_OK real ENet queued scenes, reserved pose/control, 200 ms ACK hold, ordered receipts and fair per-peer scene resumption\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

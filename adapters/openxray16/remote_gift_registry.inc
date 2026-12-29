@@ -20,7 +20,7 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
         u64 step{};if(!r.participant->body_native_exact(step)||step!=r.managed->applied_step)return {};
         const auto state=remote_inventory_capture(r,step,false);
         // Every live party member is a custody witness, but only the
-        // actual sender/recipient must be eligible to mutate a passive bag.
+        // actual sender/recipient must be eligible to move a closed ruck unit.
         // Capture the real supported worn/active state of observers unchanged.
         if(!state||!pending_inventory::managed_checkpoint_state(*state)||
            (ready&&!remote_condition_mutation_ready(r,*state,step)))return {};
@@ -41,6 +41,13 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
 bool remote_gift_writer_ready(const GiftBag& member){
     return member.row&&pending_inventory::managed_state(member.state)&&
         remote_inventory_mutation_ready(*member.row,member.state,member.step);
+}
+// This separate private-private path can preserve already equipped items.
+// Host stock Take is an asynchronous public transaction and retains its
+// stricter passive writer gate above.
+bool remote_private_gift_writer_ready(const GiftBag& member){
+    return member.row&&pending_inventory::managed_checkpoint_state(member.state)&&
+        remote_condition_mutation_ready(*member.row,member.state,member.step);
 }
 bool remote_gift_reach(Row& from,Row& to)const{
     if(&from==&to||!managed_pickup_origin(from)||!managed_pickup_origin(to)||!g_pGamePersistent||
@@ -239,7 +246,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     if(src>=before->size()||dst>=before->size()||src==dst)return S::denied;
     const auto& a=(*before)[src];const auto& b=(*before)[dst];auto& receiver=*b.row;
-    if(!remote_gift_writer_ready(a)||!remote_gift_writer_ready(b)||!a.source.same(accepted.before)||!remote_gift_reach(sender,receiver))return S::denied;
+    if(!remote_private_gift_writer_ready(a)||!remote_private_gift_writer_ready(b)||!a.source.same(accepted.before)||!remote_gift_reach(sender,receiver))return S::denied;
     // The target may have a separate exact action/dialogue receipt. Never
     // mutate a bag that has such a pending operation or an ongoing vote.
     for(const auto& member:*before)if(member.row!=&sender){
@@ -259,11 +266,14 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
         // entire actual row, preserving exact count and descriptor.
         const auto debit=wp::debit_private_stock_gift(a.state,logical);if(!debit)return S::denied;
         after_a=*debit;
-    }else if(!--item->count)after_a.items.erase(item);
+    }else{
+        const auto debit=wp::debit_private_gift(a.state,logical);if(!debit)return S::denied;
+        after_a=*debit;
+    }
     const auto after_b=wp::project_gift(b.state,selected_item);
-    if(!after_b||!pending_inventory::managed_state(after_a)||!pending_inventory::managed_state(*after_b))return S::denied;
-    if((rg::private_passive_gear(kind)||typed)&&(a.state.detector||b.state.detector||!sender.managed->remote_active->custody.gift_condition_continuity(after_a)||
-       !receiver.managed->remote_active->custody.gift_condition_continuity(*after_b)))return S::denied;
+    if(!after_b||!pending_inventory::managed_checkpoint_state(after_a)||!pending_inventory::managed_checkpoint_state(*after_b)||
+       !sender.managed->remote_active->custody.gift_condition_continuity(after_a)||
+       !receiver.managed->remote_active->custody.gift_condition_continuity(*after_b))return S::denied;
     // Unlike ordinary stackable supplies, several independently-owned
     // carriers may have the same kind/section. Find only the added row.
     const auto first_kind=std::find_if(after_b->items.begin(),after_b->items.end(),[kind](const auto& row){return row.kind==kind;});
