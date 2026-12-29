@@ -15,6 +15,13 @@
 #endif
 namespace oxrmp::checkpoint_file {
 namespace fs=std::filesystem;
+ // Preserve the narrow CRT encoding used by the pinned engine's _open.
+ // Do not guess UTF-8 from byte patterns: legacy names can be ambiguous.
+ inline fs::path engine_path(const char* value) {
+     if(!value||!*value)return {};
+     return fs::path(value);
+ }
+
 inline std::uint64_t fingerprint(const void* ptr,std::size_t n,std::uint64_t h=14695981039346656037ull){
     const auto* p=static_cast<const unsigned char*>(ptr);
     for(std::size_t i=0;i<n;++i){h^=p[i];h*=1099511628211ull;}return h;
