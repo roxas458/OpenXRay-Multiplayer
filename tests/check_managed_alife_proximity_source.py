@@ -57,25 +57,57 @@ ordered(worker,'Scope scope(const CALifeSimulator&','sim.initialized()','sim.gra
         'bool canonical','row.ID!=UINT16_MAX','row.ID_Parent==UINT16_MAX','row.m_bALifeControl','M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM',
         'sim.objects().object(row.ID,true)==&row','game->valid_vertex_id(row.m_tGraphID)','level_id()==s.level',
         'sim.story_objects().object(row.m_story_id,true)==&row','bool creature','CSE_ALifeHumanStalker','CSE_ALifeMonsterBase',
-        '!dynamic_cast<const CSE_ALifePsyDogPhantom*>','SM_DOG_F','bool nearby','if(!active)return false','!npc&&!squad','world_kind(row,active->world_classes)',
-        '!current(s)||!canonical(row,sim,s)','if(npc)return distance(s,row.o_Position,limit)',
-        'if(world!=WorldKind::none)','world_ready(row,sim,world)&&current(s)','squad->squad_members().size()>256','member->ID!=id','member->m_group_id!=squad->ID',
-        'member->g_Alive()','!canonical(*member,sim,s)','distance(s,member->o_Position,limit)','return member_in_range&&current(s);')
+        '!dynamic_cast<const CSE_ALifePsyDogPhantom*>','SM_DOG_F','bool nearby','if(!availability_active)return false','!npc&&!squad','world_kind(row,availability_active->world_classes)',
+        '!availability_current(s)||!canonical(row,sim,s)','if(npc)return availability_distance(s,row.o_Position,limit)',
+        'if(world!=WorldKind::none)','world_ready(row,sim,world)&&availability_current(s)','squad->squad_members().size()>256','member->ID!=id','member->m_group_id!=squad->ID',
+        'member->g_Alive()','!canonical(*member,sim,s)','availability_distance(s,member->o_Position,limit)','return member_in_range&&availability_current(s);')
 for forbidden in ('native::is_host','visit_managed_sensory_party','g_actor','Endpoint','CActor*','switch_online(', 'switch_offline(', 'Perform_spawn','Send('):
     assert forbidden not in worker,forbidden
 book=read('adapters/openxray16/managed_alife_proximity.hpp')
 ordered(book,'struct Scope','simulator==b.simulator','actor==b.actor','load==b.load','level==b.level','bool fresh','scope==s',
-        'now>=at','now-at<std::chrono::milliseconds(250)','era().compare_exchange_weak','OwnerFrame','if(!owner_published)clear()','std::make_shared<const Frame>',
-        'inline thread_local const Frame* active','class Pass','publication().load()','current->fresh(scope,Clock::now())',
-        'active->era==era().load(std::memory_order_acquire)','bool distance','!current(scope)','distance_to(object)<=limit')
+        'now>=at','now-at<std::chrono::milliseconds(250)','generation.compare_exchange_weak','clear_complete()','revoke(era())','clear_availability()','revoke(availability_era())',
+        'clear_complete();clear_availability();','OwnerFrame','if(!owner_published)clear_complete()','if(!availability_published)clear_availability()',
+        'void publish_availability(','frame.era=0','frame.availability_generation=availability_era().load','std::make_shared<const Frame>',
+        'availability_publication().store(image)','void publish(Frame','publication().store(image);owner_view=image',
+        'availability_publication().store(image);availability_owner_view=std::move(image)',
+        'inline thread_local const Frame* active','inline thread_local const Frame* availability_active','class Pass','publication().load()','current->fresh(scope,Clock::now())',
+        'availability_publication().load()','presence->fresh(scope,Clock::now())',
+        'active->era==era().load(std::memory_order_acquire)','availability_active->availability_generation==availability_era().load','nearest_distance2','!current(scope)',
+        'bool distance','!current(scope)','distance_to(object)<=limit','availability_distance','!availability_current(scope)','distance_to(object)<=limit','return availability_current(scope)')
 owner=read('adapters/openxray16/managed_ai_attention_native.hpp')
 frame=owner.split('void refresh_owner_frame()',1)[1].split('bool sensory_current',1)[0]
-ordered(frame,'if(!allowed_world())return;','HostAgentSource::bind(*g_actor)','source->sim.graph().actor()',
+ordered(frame,'if(!allowed_world()){managed_alife_proximity::clear();return;}','HostAgentSource::bind(*g_actor)','source->sim.graph().actor()',
         'story->owner==&source->local','source->sim.objects().object(story->ID,true)==story','proximity.scope=',
         'visit_managed_sensory_party_ai','exact_frame_body(guest,entity,pose,solved,frame)','guest.Position()',
         'Level().ObjectSpace.GetBoundingVolume().contains(foot)','pose.body.position==std::array','proximity.positions[proximity.count++]=foot',
         'complete&&!malformed&&proximity.count==collected.size()','proximity.scope==managed_alife_proximity::scope(ai().alife())','proximity.world_classes=managed_alife_proximity::capture_world_types()',
         'managed_alife_proximity::publish(proximity)')
+# Independently active members may supply *positive* stock streaming
+# distance during an incomplete authenticated cohort, never a partial
+# nearest/negative condition, attack/zone/quest, or projectile proof.
+ordered(frame,'managed_alife_proximity::publish(proximity)','else{','clear_complete()','visit_remote_alife_presence(',
+    'lease.alive()','managed_relation::source(entity)','exact_frame_body(guest,entity,pose,solved,frame)','guest.Position()',
+    'present.positions[present.count++]=foot','read&&!duplicate&&present.count','present.scope==managed_alife_proximity::scope(ai().alife())',
+    'publish_availability(present)','clear_availability()','if(complete&&!malformed&&!collected.empty())sensory_hints')
+partial=frame.split('clear_complete()',1)[1].split('if(complete&&!malformed&&!collected.empty())',1)[0]
+assert 'OXRMP_RefreshManagedProjectile' not in partial and 'sensory_hints=' not in partial
+registry=read('adapters/openxray16/native_guest_registry.hpp')
+ordered(registry,'visit_remote_alife_presence(','visit_remote_visuals(','same_lifetime(lease)','observer_action::same(exact->member,member)',
+    'exact->managed->remote_active','role_life.mark().same(role)','role.alive()','exact->participant->actor_!=&actor','exact->actor->ID!=pose.id',
+    'inspect(actor,static_cast<const CSE_ALifeCreatureActor&>(*exact->actor),lease,member,role,pose,solved)','return current&&!malformed;',
+    'visit_remote_sensory_party(','checkpoint_native_sensory_party()','if(!same_party())return false','for(std::size_t n=0;n<party->size();++n)if(!seen[n])return false')
+owner_presence=read('adapters/openxray16/remote_native_registry_owner.hpp')
+ordered(owner_presence,'visit_alife_presence(','owner_.owner_thread()','frame_!=Device.dwFrame','anchor()','listener_.alive()','writer_.alive()',
+    'owner_.frame','visit_remote_alife_presence','current_active(lease)','active->role.same(role)','observer_action::same(active->member,member)',
+    'active->sampled_ms','now-active->sampled_ms>=bootstrap::observed_grace_ms','active->solved->step!=solved.step',
+    'active->solved->seed.body==pose.body','active->solved->seed.pitch!=pose.pitch','inspect(actor,entity,lease,pose,solved)',
+    'return complete&&frame_==Device.dwFrame&&anchor()')
+# Keep both publications separately scoped; only complete owner_view is
+# used by existing artifact reveal, stock proximity script and zone paths.
+assert 'availability_owner_view' not in read('adapters/openxray16/managed_artifact_native.hpp')
+assert 'availability_owner_view' not in read('adapters/openxray16/managed_zone_native.hpp')
+assert 'availability_distance' not in read('adapters/openxray16/stock_squad_spawn_native.inc')
+assert 'availability_distance' not in read('adapters/openxray16/stock_smart_proximity_native.inc')
 # Authorized party distances also reach actual unparented world carriers,
 # not a second local loot simulation. Factory Lua-name lookup is performed
 # only on the owner thread; the ALife worker sees immutable class bits.
@@ -216,4 +248,13 @@ assert world_extra([300,250,42],100)
 assert not world_extra([300,250,142],100)
 for failure in ('current','shape','canonical','ready','saveable','unparented','childless','inventory_base'):
     assert not world_extra([5,6,7],100,**{failure:False}),failure
+# Policy oracle: admission of an additional pending/stale member cannot
+# erase positive stock availability for independently current members;
+# absent complete proof may never feed negative/all-party reads.
+def books(distances,limit,complete,valid=True):
+    return valid and any(d is not None and d<=limit for d in distances),valid and complete and all(d is not None for d in distances)
+assert books([20,70,None],100,False)==(True,False)
+assert books([None,120,190],100,False)==(False,False)
+assert books([10,40,90],100,True)==(True,True)
+assert books([10,None],100,False,False)==(False,False)
 print('MANAGED_NATIVE_ALIFE_PROXIMITY_SOURCE_OK five exact stock distance gates, complete current acknowledged cohort, original scheduler, world carrier lifecycle, 27 retail/30 direct loose equipment classes and canonical same-level source')

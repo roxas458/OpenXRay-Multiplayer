@@ -37,7 +37,7 @@ assert '!script_dialogue::permits_commit(o.contact.script)' in w
 assert 'if(script_only(o.contact)&&(o.wallet||' in w
 assert 'script_dialogue::permits_commit(e.contact.script)' in w
 assert 'result.status!=nd::Status::committed&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f435059u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f43505au' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

@@ -8,6 +8,8 @@ $ErrorActionPreference='Stop'
 # Explicitly check every native exit code, including the intentional wrong-password probe.
 $PSNativeCommandUseErrorActionPreference=$false
 $root=Split-Path $PSScriptRoot -Parent
+. (Join-Path $root 'tools/stage-native-host-contact-local.ps1')
+$contract=Get-OxrNativeKitProtocol $root
 $stage=Join-Path $root 'playtest-native-host-contact-local'
 $output=Join-Path $root 'protected-playtest-output'
 $secret=$env:OXRMP_PLAYTEST_PASSWORD
@@ -18,7 +20,8 @@ if($LASTEXITCODE -ne 0 -or $commit -cnotmatch '^[0-9a-f]{40}$'){throw 'Missing p
 $markerPath=Join-Path $stage 'NATIVE-HOST-CONTACT.json'
 $m=Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
 if($m.Format -ne 1 -or $m.Mode -cne 'matched-native-host-contact-local' -or $m.Source -cne $commit -or
-   $m.Engine -cne 'e973013044fd9afcfa4eb214a811988d14b71a0d' -or $m.Configuration -cne 'Release|x64'){
+   $m.Engine -cne 'e973013044fd9afcfa4eb214a811988d14b71a0d' -or $m.Configuration -cne 'Release|x64' -or
+   $m.NativeEpoch -cne $contract.NativeEpoch -or $m.WireVersion -ne $contract.WireVersion){
     throw 'Wrong or incomplete local kit marker.'
 }
 $seen=@{}
@@ -55,7 +58,7 @@ $seven=(Get-Command 7z.exe -ErrorAction SilentlyContinue).Source
 if(!$seven){$seven=Join-Path $env:ProgramFiles '7-Zip\7z.exe'}
 if(!(Test-Path -LiteralPath $seven -PathType Leaf)){throw '7-Zip is required on the Windows runner.'}
 New-Item -ItemType Directory -Path $output | Out-Null
-$archive=Join-Path $output ('OXRMP-gameplay-x64-'+$commit.Substring(0,12)+'.7z')
+$archive=Join-Path $output ('OXRMP-gameplay-x64-'+$contract.NativeEpoch+'-'+$commit.Substring(0,12)+'.7z')
 Push-Location $stage
 try{
     # AES-256 7z, encrypted headers and payload. The password is only in the

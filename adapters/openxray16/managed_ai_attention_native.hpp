@@ -351,11 +351,11 @@ float schedule_scale(const CCustomMonster& npc,float stock) noexcept {
     // The pinned CGameObject scheduler uses camera distance / 200. Keep its
     // exact result unless a closer verified guest is near this living
     // native NPC. Private CActors never enter CCustomMonster's override.
-    const auto view=managed_alife_proximity::owner_view;
+    const auto view=managed_alife_proximity::availability_owner_view;
     if(!view||!std::isfinite(stock)||stock<=0.f)return stock;
     try{
-        const auto generation=managed_alife_proximity::era().load(std::memory_order_acquire);
-        if(view->era!=generation||!view->fresh(view->scope,Clock::now())||
+        const auto generation=managed_alife_proximity::availability_era().load(std::memory_order_acquire);
+        if(view->availability_generation!=generation||!view->fresh(view->scope,Clock::now())||
            !npc.Local()||!npc.g_Alive()||!npc.getReady()||npc.getDestroy()||!npc.is_spawned()||!_valid(npc.Position()))return stock;
         float best=stock;
         for(std::size_t n=0;n<view->count;++n){
@@ -372,7 +372,7 @@ float schedule_scale(const CCustomMonster& npc,float stock) noexcept {
         const auto* row=source->sim.objects().object(npc.ID(),true);
         if(!row||!row->m_bALifeControl||!row->m_bOnline||source->host.ID_to_entity(npc.ID())!=row||
            !managed_alife_proximity::creature(*row)||!source->birth(*live,live->cast_stalker()!=nullptr))return stock;
-        if(view->era==managed_alife_proximity::era().load(std::memory_order_acquire)&&view->fresh(view->scope,Clock::now()))return best;
+        if(view->availability_generation==managed_alife_proximity::availability_era().load(std::memory_order_acquire)&&view->fresh(view->scope,Clock::now()))return best;
     }catch(...){}
 #else
     (void)npc;
@@ -387,7 +387,7 @@ void clear() noexcept {
 void refresh_owner_frame() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     clear();try{
-        if(!allowed_world())return;
+        if(!allowed_world()){managed_alife_proximity::clear();return;}
         // A complete actual native body cohort feeds both the read-only
         // sights and independently reborrowed stock firearm/melee receipts.
         // No singular first-owner attack hint remains.
@@ -426,9 +426,43 @@ void refresh_owner_frame() noexcept{
             proximity.world_classes=managed_alife_proximity::capture_world_types();
             proximity.retail_artifact_keep=managed_artifact_stock::retail_source_current();
             managed_alife_proximity::publish(proximity); // actual same-native cohort; no stock state mutation
+        }else{
+            // The complete-census proof is revoked before any subsequent
+            // source-script/AI geometry consumer in this owner frame. A
+            // different partly admitted member cannot erase another
+            // authenticated body's positive stock streaming distance.
+            managed_alife_proximity::clear_complete();
+            managed_alife_proximity::Frame present{};
+            present.scope=proximity.scope;present.at=Clock::now();
+            std::array<u16,bootstrap::max_managed_guests> ids{};
+            bool duplicate=false;
+            const bool read=present.scope.valid()&&allowed_world()&&native_guest_host_runtime::visit_remote_alife_presence(
+                [&](const CActor& guest,const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,
+                    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+                    if(!lease.alive()||present.count>=present.positions.size()||
+                       std::find(ids.begin(),ids.begin()+present.count,pose.id)!=ids.begin()+present.count){
+                        duplicate=true;return;
+                    }
+                    const auto seed=managed_relation::source(entity);
+                    if(!seed||!managed_relation::matches(guest,*seed))return;
+                    const Frame frame{pose,seed->profile.c_str(),seed->specific.c_str(),seed->community,seed->rank,seed->reputation,
+                        native::connection_epoch(),solved.step,g_pGameLevel,pSettings,Clock::now()};
+                    if(!exact_frame_body(guest,entity,pose,solved,frame))return;
+                    const auto& foot=guest.Position();
+                    if(!_valid(foot)||std::abs(foot.x)>100000.f||std::abs(foot.y)>100000.f||std::abs(foot.z)>100000.f||
+                       !Level().ObjectSpace.GetBoundingVolume().contains(foot)||
+                       !(pose.body.position==std::array<std::int32_t,3>{std::int32_t(std::lround(foot.x*100.f)),
+                           std::int32_t(std::lround(foot.y*100.f)),std::int32_t(std::lround(foot.z*100.f))}))return;
+                    ids[present.count]=pose.id;present.positions[present.count++]=foot;
+                });
+            if(read&&!duplicate&&present.count&&allowed_world()&&present.scope==managed_alife_proximity::scope(ai().alife())){
+                present.world_classes=managed_alife_proximity::capture_world_types();
+                present.retail_artifact_keep=managed_artifact_stock::retail_source_current();
+                managed_alife_proximity::publish_availability(present); // no complete sensory grant or projectile refresh
+            }else managed_alife_proximity::clear_availability();
         }
         if(complete&&!malformed&&!collected.empty())sensory_hints=std::move(collected);
-    }catch(...){clear();}
+    }catch(...){clear();managed_alife_proximity::clear();}
 #endif
 }
 namespace {

@@ -13,6 +13,10 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_animation_manager.h"
+#include "host_agent_source.hpp"
+#include "alife_graph_registry.h"
+#include <cstring>
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include <typeinfo>
 #endif
 
@@ -101,17 +105,42 @@ inline std::optional<ReloadPhase> observe_reload_phase(const CGameObject& object
     if(usable<=0.f||best->timeCurrent>usable+.00001f)return {};
     return capture_reload_phase(best->timeCurrent,best->timeTotal,best->speed,std::uint8_t(part+1));
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// Exact ordinary story actor and native held CSE child. The private guests
+// do not run the public stock UpdateXForm lifecycle and cannot enter this
+// path. No new item/action or input authority is granted here.
+inline bool stock_host_weapon_owner(const CActor& actor,const CWeapon& weapon){
+    if(!(&actor==g_actor&&actor.ID()==0&&actor.getReady()&&!actor.getDestroy()&&actor.g_Alive()&&
+          weapon.getReady()&&!weapon.getDestroy()&&weapon.is_spawned()&&weapon.ID()!=0&&weapon.ID()!=UINT16_MAX))return false;
+    const auto source=campaign_native::HostAgentSource::bind(const_cast<CActor&>(actor));if(!source)return false;
+    const auto* parent=dynamic_cast<const CSE_ALifeCreatureActor*>(source->host.ID_to_entity(actor.ID()));
+    const auto* child=dynamic_cast<const CSE_ALifeItemWeapon*>(source->host.ID_to_entity(weapon.ID()));
+    if(!parent||parent->owner!=&source->local||parent->owner->owner!=parent||
+       parent!=source->sim.graph().actor()||parent!=source->sim.objects().object(actor.ID(),true)||
+       !child||child->ID!=weapon.ID()||Level().Objects.net_Find(weapon.ID())!=&weapon||
+       child!=source->sim.objects().object(weapon.ID(),true)||child->ID_Parent!=actor.ID()||child->owner!=parent->owner||
+       std::count(parent->children.begin(),parent->children.end(),child->ID)!=1||
+       !child->s_name.c_str()||!weapon.cNameSect().c_str()||std::strcmp(child->s_name.c_str(),weapon.cNameSect().c_str()))return false;
+    return weapon.H_Parent()==&actor;
+}
+#endif
 // This is an actual completed stock CWeapon::UpdateXForm mount from the
 // native owner/visual, not a reconstruction from an AI goal or item name.
 inline std::optional<WeaponMount> observe_weapon_mount(const CGameObject& object,const CWeapon& weapon){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    const auto* stalker=dynamic_cast<const CAI_Stalker*>(&object);
-    if(!stalker||typeid(*stalker)!=typeid(CAI_Stalker)||!stalker->g_Alive()||!stalker->getReady()||stalker->getDestroy())return {};
-    const auto& inv=stalker->inventory();const auto slot=inv.GetActiveSlot();
+    const auto* actor=dynamic_cast<const CActor*>(&object);
+    const CInventoryOwner* owner=nullptr;
+    if(actor){if(!stock_host_weapon_owner(*actor,weapon))return {};owner=static_cast<const CInventoryOwner*>(actor);}
+    else{
+        const auto* stalker=dynamic_cast<const CAI_Stalker*>(&object);
+        if(!stalker||typeid(*stalker)!=typeid(CAI_Stalker)||!stalker->g_Alive()||!stalker->getReady()||stalker->getDestroy())return {};
+        owner=static_cast<const CInventoryOwner*>(stalker);
+    }
+    const auto& inv=owner->inventory();const auto slot=inv.GetActiveSlot();
     const auto* item=static_cast<const CInventoryItem*>(&weapon);
-    if(slot==NO_ACTIVE_SLOT||slot>inv.LastSlot()||inv.GetOwner()!=static_cast<const CInventoryOwner*>(stalker)||
+    if(slot==NO_ACTIVE_SLOT||slot>inv.LastSlot()||inv.GetOwner()!=owner||inv.ActiveItem()!=item||
        inv.ItemFromSlot(slot)!=item||item->CurrPlace()!=eItemPlaceSlot||item->CurrSlot()!=slot||item->m_pInventory!=&inv||
-       std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1||weapon.H_Parent()!=stalker)return {};
+       std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1||weapon.H_Parent()!=&object)return {};
     auto* rig=object.Visual()?object.Visual()->dcast_PKinematics():nullptr;if(!rig)return {};
     u16 right{},support{};bool strapped{};Fmatrix offset;
     if(!weapon.OXRMP_ObserveWeaponMount(object,right,support,strapped,offset)||right>=rig->LL_BoneCount()||
@@ -174,7 +203,7 @@ inline std::optional<Row> observe(const CGameObject& object,Row row,bool living)
             row.actual=StockState{action,clip,mesh,health,zoom};
             if(!actor&&action==Kind::reload&&clip)if(auto* anim=object.Visual()->dcast_PKinematicsAnimated())
                 row.actual->reload_phase=observe_reload_phase(object,*weapon,*anim,clip);
-            if(!actor)row.actual->weapon_mount=observe_weapon_mount(object,*weapon);
+            if(!actor||actor==g_actor)row.actual->weapon_mount=observe_weapon_mount(object,*weapon);
         }
     }
     if(row.kind!=Kind::idle&&!row.clip)row.kind=Kind::idle; // legacy v2/v3 unchanged

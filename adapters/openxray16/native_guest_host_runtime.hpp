@@ -678,6 +678,14 @@ template<class Visitor>bool visit_managed_sensory_party_ai(Visitor&& inspect){
 #endif
     return runtime().visit_managed_sensory_party(std::forward<Visitor>(inspect));
 }
+// Read-only stock A-Life positive streaming distance, never an AI target
+// selector. Only this narrow remote provider can permit partial presence.
+template<class Visitor>bool visit_remote_alife_presence(Visitor&& inspect){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(remote_ai_owner())return remote_pending::native_owner().visit_alife_presence(std::forward<Visitor>(inspect));
+#endif
+    return false;
+}
 
 template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return runtime().visit_single_managed_party(std::forward<Visitor>(inspect));}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -712,6 +720,7 @@ template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_sensory_party(Visitor&&){return false;}
 inline bool remote_ai_owner()noexcept{return false;}
 template<class Visitor>bool visit_managed_sensory_party_ai(Visitor&&){return false;}
+template<class Visitor>bool visit_remote_alife_presence(Visitor&&){return false;}
 template<class Visitor>bool visit_single_managed_party(Visitor&&){return false;}
 }
 #endif

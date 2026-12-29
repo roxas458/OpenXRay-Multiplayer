@@ -5,19 +5,38 @@
 #include "host_agent_source.hpp"
 #include "Torch.h"
 #include "CustomDetector.h"
+#include "SimpleDetector.h"
+#include "AdvancedDetector.h"
+#include "EliteDetector.h"
+#include <typeinfo>
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "Inventory.h"
 
 namespace oxrmp::stock_gadget_native {
+inline bool stock_detector_type(const CCustomDetector& detector){
+    const auto* section=detector.cNameSect().c_str();if(!section)return false;
+    // Exact local native class at the original section, not any modded
+    // detector wearing that name or the private managed Echo subclass.
+    if(!std::strcmp(section,"detector_simple"))return typeid(detector)==typeid(CSimpleDetector);
+    if(!std::strcmp(section,"detector_advanced"))return typeid(detector)==typeid(CAdvancedDetector);
+    if(!std::strcmp(section,"detector_elite"))return typeid(detector)==typeid(CEliteDetector);
+    if(!std::strcmp(section,"detector_scientific"))return typeid(detector)==typeid(CScientificDetector);
+    return false;
+}
 // Real installed local stock object + exact configured mount on its actual
 // owner rig. The protected Echo has no stock public attachment; its visible
 // offhand is the original authored attachment of an independently proved
 // actual active detector, never a generic guessed bone/identity offset.
 inline party_gadget::Mount stock_mount(const CActor& actor,const CGameObject& item,bool torch){
     const auto* section=item.cNameSect().c_str();
-    if(!section||std::strcmp(section,torch?"device_torch":"detector_simple")||!item.Visual()||item.getDestroy()||
+    if(!section||(torch?std::strcmp(section,"device_torch")!=0:!party_gadget::host_detector_section(section_id(section)))||!item.Visual()||item.getDestroy()||
        item.H_Parent()!=&actor||!actor.Visual()||!pSettings||!pSettings->section_exist(section)||
        FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+    if(!torch){
+        if(!pSettings->line_exist(section,"class"))return {};
+        const auto* cls=pSettings->r_string(section,"class");
+        if(!cls||!party_gadget::host_detector_class(section_id(section),cls))return {};
+    }
     const auto actual=item.cNameVisual();const auto name=normalize_model(actual.c_str()?actual.c_str():"");
     if(!pSettings->line_exist(section,"visual")||name.empty())return {};
     const auto* installed=pSettings->r_string(section,"visual");if(!installed||normalize_model(installed)!=name)return {};
@@ -67,8 +86,9 @@ inline party_gadget::Host observe(CActor& actor,const npc_scene::HostActor& shot
             }
         }
     if(dynamic_cast<CSE_ALifeItemDetector*>(child(DETECTOR_SLOT)))
-        if(auto* echo=smart_cast<CCustomDetector*>(inv.ItemFromSlot(DETECTOR_SLOT));echo&&echo->IsWorking()&&!echo->IsHidden()&&!echo->IsHiding())
-            out.detector=stock_mount(actor,*echo,false);
+        if(auto* detector=smart_cast<CCustomDetector*>(inv.ItemFromSlot(DETECTOR_SLOT));detector&&stock_detector_type(*detector)&&
+           detector->IsWorking()&&!detector->IsHidden()&&!detector->IsHiding())
+            out.detector=stock_mount(actor,*detector,false);
     return party_gadget::valid(out)?out:party_gadget::Host{};
 }
 }

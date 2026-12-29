@@ -10,7 +10,7 @@ namespace oxrmp::remote_ip_menu {
 #define OXRMP_IP_TEXT(fn,r,e) inline const char* fn(bool ru){static constexpr auto msg=menu_text::russian(u##r);return ru?msg.data():e;}
 OXRMP_IP_TEXT(optional_invite,"Можно войти по IP. Код приглашения необязателен.","Join by IP. An invitation is optional.")
 OXRMP_IP_TEXT(clear_invite,"Убрать код","Clear invitation")
-OXRMP_IP_TEXT(connect_ip,"Запросить вход по IP","Request IP join")
+OXRMP_IP_TEXT(connect_ip,"Подключиться по IP","Connect by IP")
 OXRMP_IP_TEXT(connect_invite,"Войти по приглашению","Join with invitation")
 OXRMP_IP_TEXT(no_secret_entry,"Если хост попросит, сверьте код. Вводить его не нужно.","If the host asks, compare the code. No entry needed.")
 OXRMP_IP_TEXT(confirm_on,"Подтверждать подключения: Да","Confirm joins: Yes")

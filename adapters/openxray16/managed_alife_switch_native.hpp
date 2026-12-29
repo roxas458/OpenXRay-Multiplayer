@@ -219,21 +219,21 @@ inline bool world_ready(const CSE_ALifeDynamicObject& row,const CALifeSimulator&
 }
 inline bool nearby(const CSE_ALifeDynamicObject& row,float limit,bool switching_offline=false)noexcept{
     try{
-        if(!active)return false;
+        if(!availability_active)return false;
         const bool npc=creature(row);
         const auto* squad=npc?nullptr:dynamic_cast<const CSE_ALifeOnlineOfflineGroup*>(&row);
-        const auto world=!npc&&!squad?world_kind(row,active->world_classes):WorldKind::none;
+        const auto world=!npc&&!squad?world_kind(row,availability_active->world_classes):WorldKind::none;
         if(!npc&&!squad&&world==WorldKind::none)return false;
         const auto& sim=row.alife();const auto s=scope(sim);
-        if(!current(s)||!canonical(row,sim,s))return false;
-        if(npc)return distance(s,row.o_Position,limit);
+        if(!availability_current(s)||!canonical(row,sim,s))return false;
+        if(npc)return availability_distance(s,row.o_Position,limit);
         if(world!=WorldKind::none){
             // Original CoP se_artefact:can_switch_offline protects its
             // actual artifact within 150 m of actor0. The virtual stock
             // gate already ran. Retain the same protection for verified
             // guests, ONLY in the additional offline-distance comparison.
 #if defined(OXRMP_ARTIFACT_WRAPPER_WITNESS_PRESENT)
-            if(switching_offline&&row.m_bOnline&&world==WorldKind::artifact&&active->retail_artifact_keep&&
+            if(switching_offline&&row.m_bOnline&&world==WorldKind::artifact&&availability_active->retail_artifact_keep&&
                row.m_tClassID==xray::make_clsid("SCRPTART")){
                 const auto* artifact=dynamic_cast<const CSE_ALifeItemArtefact*>(&row);
                 if(artifact&&managed_artifact_stock::OXRMP_ManagedArtefactScriptWrapper(*artifact))limit=std::max(limit,150.f);
@@ -241,7 +241,7 @@ inline bool nearby(const CSE_ALifeDynamicObject& row,float limit,bool switching_
 #else
             (void)switching_offline;
 #endif
-            return distance(s,row.o_Position,limit)&&world_ready(row,sim,world)&&current(s);
+            return availability_distance(s,row.o_Position,limit)&&world_ready(row,sim,world)&&availability_current(s);
         }
         if(!squad||squad->squad_members().empty()||squad->squad_members().size()>256)return false;
         bool member_in_range=false;
@@ -250,9 +250,9 @@ inline bool nearby(const CSE_ALifeDynamicObject& row,float limit,bool switching_
         // canonical squad membership for the extra guest distance only.
         for(const auto& [id,member]:squad->squad_members()){
             if(!member||member->ID!=id||member->m_group_id!=squad->ID||!member->g_Alive()||!creature(*member)||!canonical(*member,sim,s))return false;
-            if(distance(s,member->o_Position,limit))member_in_range=true;
+            if(availability_distance(s,member->o_Position,limit))member_in_range=true;
         }
-        return member_in_range&&current(s);
+        return member_in_range&&availability_current(s);
     }catch(...){return false;}
 }
 }

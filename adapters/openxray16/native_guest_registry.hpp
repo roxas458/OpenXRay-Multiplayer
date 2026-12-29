@@ -1203,6 +1203,29 @@ public:
         return gate_ready()&&prepared_clients_exact()&&std::all_of(witnessed.begin(),witnessed.end(),current);
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // Independent positive stock streaming evidence ONLY. A newly invited
+    // pending row must not revoke another already authenticated resident's
+    // A-Life distance. The existing actual visual reader rechecks receipt,
+    // native solver/ACK, each role lifetime, and the final Registry fence.
+    // No incomplete cohort is exposed to combat, zone, script or inventory.
+    template<class Visitor>bool visit_remote_alife_presence(Visitor&& inspect){
+        bool malformed=false;
+        const bool current=visit_remote_visuals([&](const CActor& actor,const Lease& lease,const personal::Binding& member,
+            const lifetime::Mark& role,const native_guest_role::Frame&,const Observation& pose,
+            const native_solved_body::NativeSample&,const guest_motion::SolvedBody& solved,Direction,bool,const auto&,const party_gadget::Mount&){
+            const Row* exact=nullptr;
+            for(const auto& row:rows_)if(row&&row->lease.same_lifetime(lease)){
+                if(exact){malformed=true;return;}exact=&*row;
+            }
+            if(!exact||!observer_action::same(exact->member,member)||!exact->actor||!exact->managed||
+               !exact->managed->remote_active||!exact->managed->role_life.mark().same(role)||!role.alive()||
+               !exact->participant||exact->participant->actor_!=&actor||exact->actor->ID!=pose.id||!exact->actor->g_Alive()){
+                malformed=true;return;
+            }
+            inspect(actor,static_cast<const CSE_ALifeCreatureActor&>(*exact->actor),lease,member,role,pose,solved);
+        }); // no gadget visit or stock action
+        return current&&!malformed;
+    }
     // The visual visitor intentionally permits partial presentation. AI
     // geometry/nearest body tests cannot: require every actual attached
     // authenticated native role + exact private CSE and same solved ACK.

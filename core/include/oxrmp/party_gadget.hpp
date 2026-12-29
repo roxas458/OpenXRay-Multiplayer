@@ -5,6 +5,7 @@
 #include <cmath>
 #include <tuple>
 #include <optional>
+#include <string_view>
 
 namespace oxrmp::party_gadget {
 // Exact observed stock visual, installed rig and authored relative mount.
@@ -26,7 +27,23 @@ struct Host {
     bool operator==(const Host& h)const noexcept{return detector==h.detector&&torch==h.torch;}
 };
 inline bool valid(const Mount& m){return m.present()?m.model&&m.rig&&m.offset&&m.bone<64:!m.model&&!m.rig&&!m.offset&&!m.bone;}
+// Host singleton may use every original authored CoP detector. Private
+// managed guest custody currently provisions only the Echo; its existing
+// signed companion row deliberately retains the smaller allowlist.
+inline bool host_detector_section(std::uint64_t section){
+    return section==section_id("detector_simple")||section==section_id("detector_advanced")||
+        section==section_id("detector_elite")||section==section_id("detector_scientific");
+}
+inline bool host_detector_class(std::uint64_t section,std::string_view cls){
+    while(!cls.empty()&&cls.back()==' ')cls.remove_suffix(1);
+    if(section==section_id("detector_simple"))return cls=="DET_SIMP"||cls=="D_SIMDET";
+    if(section==section_id("detector_advanced"))return cls=="DET_ADVA"||cls=="D_ADVANC";
+    if(section==section_id("detector_elite"))return cls=="DET_ELIT"||cls=="D_ELITE";
+    if(section==section_id("detector_scientific"))return cls=="DET_SCIE"||cls=="D_SCIENT";
+    return false;
+}
 inline bool detector(const Mount& m){return valid(m)&&(!m.present()||m.section==section_id("detector_simple"));}
+inline bool host_detector(const Mount& m){return valid(m)&&(!m.present()||host_detector_section(m.section));}
 inline bool valid_beam(const std::array<std::int16_t,3>& beam){
     double v=0;for(auto x:beam){if(x< -10000||x>10000)return false;v+=double(x)*x;}
     return v>=99960000.&&v<=100040000.;
@@ -36,7 +53,7 @@ inline bool valid(const Torch& t){
        (t.item.present()&&t.item.section!=section_id("device_torch"))||(!t.on&&t.has_beam()))return false;
     return !t.has_beam()||valid_beam(t.beam);
 }
-inline bool valid(const Host& h){return detector(h.detector)&&valid(h.torch);}
+inline bool valid(const Host& h){return host_detector(h.detector)&&valid(h.torch);}
 inline std::optional<std::array<std::int16_t,3>> capture_beam(const std::array<float,3>& v){
     double n=0;for(auto f:v){if(!std::isfinite(f)||std::abs(f)>1.0001f)return {};n+=double(f)*f;}
     if(n<.999||n>1.001)return {};

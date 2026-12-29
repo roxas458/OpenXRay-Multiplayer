@@ -175,6 +175,21 @@ int main()try{
     // Actual mount is an optional same-row native rig/offset fingerprint,
     // not peer-selected transforms. Previous phase bytes remain deployed.
     const vo::WeaponMount mounted{81,92,3,7,true};CHECK(vo::valid(mounted));
+    // Actor0 may now carry the actual stock mount in the same typed
+    // snapshot; ordinary timed and private companion receipts still refuse.
+    auto host_mounted=timed;host_mounted.op=nc::Op::weapon_mount_snapshot;
+    host_mounted.rows.front().stock.weapon_mount=vo::WeaponMount{81,92,3,7,false};
+    CHECK(nc::valid(host_mounted));const auto host_mount_bytes=nc::wire::encode(host_mounted);
+    CHECK(host_mount_bytes.size()==dated.size()+nc::wire::phase_mask_width+nc::wire::mount_mask_width+nc::wire::mount_width);
+    const auto host_mount_read=nc::wire::decode(host_mount_bytes.data(),host_mount_bytes.size());
+    CHECK(host_mount_read&&host_mount_read->rows==host_mounted.rows);
+    auto invalid_host_mount=host_mounted;invalid_host_mount.op=nc::Op::timed_snapshot;CHECK(!nc::valid(invalid_host_mount));
+    invalid_host_mount=host_mounted;invalid_host_mount.rows.front().id=1;CHECK(!nc::valid(invalid_host_mount));
+    invalid_host_mount=host_mounted;invalid_host_mount.rows.back().stock.weapon_mount=mounted;CHECK(!nc::valid(invalid_host_mount));
+    const auto host_mount_view=nc::presentation(std::make_shared<const nc::Frame>(*host_mount_read),120);
+    const auto* exact_host_mount=nc::match(host_mount_view,nc::Domain::host,0,host.model);
+    CHECK(exact_host_mount&&exact_host_mount->stock.weapon_mount==host_mounted.rows.front().stock.weapon_mount);
+
     auto mount_frame=phase_frame;mount_frame.op=nc::Op::weapon_mount_snapshot;mount_frame.sequence=6;
     mount_frame.rows[0].stock.weapon_mount=mounted;
     const auto mount_bytes=nc::wire::encode(mount_frame);

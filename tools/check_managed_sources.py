@@ -129,6 +129,7 @@ CHECKS = (
     ("check_ranked_prefix_source.py", ""),
     ("check_checkpoint_host_stock_animation.py", "flag"),
     ("check_checkpoint_native_gadgets.py", "flag"),
+    ("check_stock_host_gear_presentation.py", "positional"),
     ("check_checkpoint_native_weather_source.py", ""),
     ("check_cop_surge_av_source.py", "positional"),
     ("check_cop_final_fade_source.py", "positional"),

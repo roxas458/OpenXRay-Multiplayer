@@ -43,6 +43,18 @@ have a consistent bounded original child roster before the additional distance
 criterion can apply. The actual host's canonical A-Life registry, level, graph
 and story registry must agree; expired or unrelated observations grant nothing.
 
+During late join/rejoin, one pending or temporarily unacknowledged additional
+member no longer withdraws a different member's independently confirmed native
+body from stock streaming. A separate, same-load/same-level, owner-published
+positive availability image uses each actually active authenticated role's
+current solved body and exact owner-frame position. Only A-Life distance tests
+and the native NPC scheduling scale can consult it. The complete cohort image
+is still required for script geometry, actual AI attack/contact, artifact
+reveal, quest and zone/condition paths; a partial image is never accepted as
+a complete nearest-body or negative fact. Both images expire within 250ms
+and are separately revoked on lifecycle loss; no queued input coordinate,
+previous-world body or pending guest is admitted.
+
 Only the original distance criterion is extended. Original stock virtual
 `can_switch_online`/`can_switch_offline` decisions (including the original
 secret-item gates), spawn/unspawn, physical objects, item attachment, and box

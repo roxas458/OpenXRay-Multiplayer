@@ -242,6 +242,28 @@ public:
             },true);});
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    template<class Visitor>bool visit_alife_presence(Visitor&& inspect)noexcept{
+        try{
+            if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
+               !listener_.alive()||!writer_.alive()||Device.Paused())return false;
+            const bool complete=owner_.frame([&](Registry& registry,const Borrow&){
+                return registry.visit_remote_alife_presence([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+                    const Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
+                    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+                    const auto active=current_active(lease);
+                    const auto now=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+                    if(!active||!active->role.same(role)||!observer_action::same(active->member,member)||!active->solved||
+                       !active->sampled_ms||now<active->sampled_ms||now-active->sampled_ms>=bootstrap::observed_grace_ms||
+                       active->solved->step!=solved.step||!(active->solved->seed.body==pose.body)||active->solved->seed.pitch!=pose.pitch){
+                        return; // unavailable member never contributes a coordinate
+                    }
+                    inspect(actor,entity,lease,pose,solved);
+                });
+            });
+            return complete&&frame_==Device.dwFrame&&anchor()&&listener_.alive()&&writer_.alive()&&!Device.Paused();
+        }catch(...){return false;}
+    }
     template<class Visitor>bool visit_ai_sensory(Visitor&& inspect)noexcept{
         try{
             if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||

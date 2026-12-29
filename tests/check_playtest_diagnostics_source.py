@@ -50,3 +50,7 @@ assert 'FsgameSha256=' in stage and "(Join-Path $stage 'fsgame.ltx') -Algorithm 
 assert '$m.FsgameSha256' in source and "$seen['fsgame.ltx']" in source
 assert 'legacy kit: fsgame.ltx not attested' in source
 assert "if ($rel -ceq 'fsgame.ltx')" in source
+# Legacy kits remain readable; a complete newer manifest declares precisely
+# the epoch and wire protocol for comparing host and guest installations.
+assert 'Local matched-kit native epoch:' in source and 'Local matched-kit wire version:' in source
+assert 'legacy kit: protocol metadata not attested' in source

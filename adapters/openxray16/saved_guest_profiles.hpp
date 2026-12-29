@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/checkpoint_transfer.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -44,6 +45,41 @@ public:
         return current(owner,offer)&&members_==locally_rechecked?selected_:std::nullopt;
     }
     bool has_choice()const noexcept{return selected_.has_value();}
+};
+// Default IP-only title Connect is also the normal returning-player path.
+// A protected vault with no exact campaign member is the ONLY way to open
+// a fresh pairing. Unknown/unreadable isn't empty, and after the first real
+// read a changed roster/offer/owner cannot turn an old identity into a new one.
+// This classifier stores only local public GUIDs, never a key or admission.
+class IpGuestProfiles final{
+    using Guid=personal::Guid;
+    using Selection=checkpoint_transfer::Selection;
+    std::optional<Selection> offer_;
+    std::uint64_t owner_{};
+    std::vector<Guid> members_;
+    bool fault_{};
+public:
+    enum class Decision:std::uint8_t {waiting,fresh,single,multiple,changed};
+    void clear()noexcept{offer_.reset();owner_=0;members_.clear();fault_=false;}
+    Decision observe(std::uint64_t owner,const Selection& offer,
+                     const std::optional<std::vector<Guid>>& locally_observed){
+        const auto refuse=[&](){fault_=true;return Decision::changed;};
+        if(fault_||!owner||!checkpoint_transfer::valid(offer)||
+           (offer_&&(owner_!=owner||!checkpoint_transfer::same(*offer_,offer))))return refuse();
+        if(!locally_observed)return Decision::waiting; // bounded wait, never interpret as empty
+        const auto& ids=*locally_observed;
+        if(ids.size()>bootstrap::max_managed_guests||!std::is_sorted(ids.begin(),ids.end())||
+           std::adjacent_find(ids.begin(),ids.end())!=ids.end()||std::find(ids.begin(),ids.end(),Guid{})!=ids.end()||
+           std::find(ids.begin(),ids.end(),offer.offer.campaign)!=ids.end())return refuse();
+        if(offer_){if(members_!=*locally_observed)return refuse();}
+        else{offer_=offer;owner_=owner;members_=ids;}
+        if(members_.empty())return Decision::fresh;
+        return members_.size()==1?Decision::single:Decision::multiple;
+    }
+    std::optional<Guid> single()const noexcept{
+        return !fault_&&offer_&&members_.size()==1?std::optional<Guid>(members_.front()):std::nullopt;
+    }
+    bool returning()const noexcept{return !fault_&&offer_&&!members_.empty();}
 };
 // Match the first 12 hex characters of the stable public member portion of
 // the invitation, NOT its private key. Ordinal buttons remain independent,

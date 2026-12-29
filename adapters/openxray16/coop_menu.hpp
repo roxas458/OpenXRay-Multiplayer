@@ -455,7 +455,7 @@ class Dialog final: public CUIDialogWnd {
         remote_ip_approval_=ip_approval;invalid_pasted_invite_=false;
         remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_,saved,ip_approval},remote_invite_,dropin_menu::time_ms());
         remote_shown_=remote_flow_.result();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
-        remote_status(ip_approval&&remote_flow_.busy()?remote_ip_menu::request_sent(ru_):remote_join_menu::text(remote_shown_,ru_));
+        remote_status(remote_join_menu::text(remote_shown_,ru_));
     }
     void remote_host_button(){
         auto& host=remote_join_menu::host_transfer();
@@ -510,11 +510,12 @@ class Dialog final: public CUIDialogWnd {
                 remote_status(queued==remote_join_menu::SceneQueueStatus::queued?remote_join_menu::map_queued(ru_):remote_join_menu::map_refused(ru_));
                 return;
             }
+            const bool pairing_before=remote_probe_.waiting_ip_approval();
             remote_flow_.tick(dropin_menu::time_ms());const auto state=remote_flow_.result();
             if(state!=remote_shown_){
                 remote_shown_=state;
-                if(remote_ip_approval_&&(state==remote_join_menu::Result::auth_failed||state==remote_join_menu::Result::offline))remote_status(remote_ip_menu::join_failed(ru_));
-                else if(remote_ip_approval_&&state==remote_join_menu::Result::timeout)remote_status(remote_ip_menu::join_timeout(ru_));
+                if(remote_ip_approval_&&pairing_before&&(state==remote_join_menu::Result::auth_failed||state==remote_join_menu::Result::offline))remote_status(remote_ip_menu::join_failed(ru_));
+                else if(remote_ip_approval_&&pairing_before&&state==remote_join_menu::Result::timeout)remote_status(remote_ip_menu::join_timeout(ru_));
                 else remote_status(remote_join_menu::text(state,ru_));
             }
             if(remote_ip_approval_&&remote_flow_.busy()&&remote_probe_.waiting_ip_approval()){
@@ -523,11 +524,14 @@ class Dialog final: public CUIDialogWnd {
                     world_assets_->SetText((std::string(remote_ip_menu::code_prefix(ru_))+code).c_str());
                     help_->SetText(remote_ip_menu::no_secret_entry(ru_));
                     remote_status(remote_ip_menu::waiting(ru_));
-                }
+                }else remote_status(remote_ip_menu::request_sent(ru_));
             }else if(remote_ip_approval_){
-                // The fingerprint is not an approval receipt: remove it
-                // once authentication advances or the request terminates.
-                world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
+                // IP Connect may resolve a real prior profile or display
+                // the existing exact multi-profile chooser. Never paint a
+                // generic new-request caption over either one.
+                if(remote_probe_.saved_choices().empty())
+                    world_assets_->SetText(remote_probe_.returning_ip_profile()&&state==remote_join_menu::Result::authenticating?
+                        remote_join_menu::choose_saved_confirmed(ru_):remote_ip_menu::optional_invite(ru_));
                 if(!remote_flow_.busy())remote_ip_approval_=false;
             }
             if(state==remote_join_menu::Result::transferring){

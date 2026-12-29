@@ -1,5 +1,6 @@
 #include "oxrmp/endpoint.hpp"
 #include "pending_resident_book.hpp"
+#include "saved_guest_profiles.hpp"
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -802,7 +803,41 @@ int main(int argc,char** argv){
     CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return pair_reader.received_checkpoint_transfer().has_value();}));
     CHECK(pair_reader.received_checkpoint_transfer()->member().player()==pair_invite->member&&!pair_reader.is_ready()&&
           primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot&&attached_receipt.live());
+    // The host's three stable member slots are now allocated. Persist only
+    // the real authenticated receipt, then perform a new blank-code menu
+    // decision against the actual Windows protected campaign roster.
+    CHECK(pair_reader.persist_checkpoint_transfer_member(true));
     pair_reader.close();
+    CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
+    Endpoint returning_ip;
+    CHECK(returning_ip.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    CHECK(attached_wait([&]{dialogue_tick();returning_ip.poll();return returning_ip.checkpoint_transfer_selection().has_value();}));
+    const auto returning_offer=returning_ip.checkpoint_transfer_selection();CHECK(returning_offer);
+    const auto known_profiles=ra::members(ra::Role::guest,returning_offer->offer.target,returning_offer->offer.campaign,true);
+    CHECK(known_profiles&&std::find(known_profiles->begin(),known_profiles->end(),pair_invite->member)!=known_profiles->end());
+    remote_join_menu::IpGuestProfiles ip_login;
+    using IpDecision=remote_join_menu::IpGuestProfiles::Decision;
+    const auto decision=ip_login.observe(1,*returning_offer,known_profiles);
+    std::optional<personal::Guid> selected_member;
+    if(decision==IpDecision::single)selected_member=ip_login.single();
+    else{
+        // This same-PC ENet fixture may already own the first profile.
+        // Real UI must make this exact choice, never silently use front().
+        CHECK(decision==IpDecision::multiple);
+        remote_join_menu::SavedGuestProfiles picker;
+        CHECK(picker.begin(1,*returning_offer,*known_profiles)&&
+              picker.choose(1,*returning_offer,pair_invite->member,*known_profiles,true));
+        selected_member=picker.selected(1,*returning_offer,*known_profiles);
+    }
+    CHECK(selected_member&&*selected_member==pair_invite->member);
+    const auto returning_key=ra::load(ra::Role::guest,returning_offer->offer.target,returning_offer->offer.campaign,*selected_member,true);
+    CHECK(returning_key&&returning_key->durable()&&primary.pending_checkpoint_ip_pairings(attachment_owner.mark()).empty()&&
+          !returning_ip.checkpoint_ip_pairing_credential()&&
+          returning_ip.authorize_checkpoint_transfer(*returning_offer,content,returning_key,true));
+    CHECK(attached_wait([&]{dialogue_tick();returning_ip.poll();return returning_ip.received_checkpoint_transfer().has_value();}));
+    CHECK(returning_ip.received_checkpoint_transfer()->member().player()==pair_invite->member&&!returning_ip.is_ready()&&
+          primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot&&attached_receipt.live());
+    returning_ip.close();
     CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
     CHECK(normal.connect(primary_port,profile)&&primary_wait([&]{dialogue_tick();return normal.is_ready()&&primary.sync_members().size()==1;}));
     const auto normal_after_vote=normal.id();

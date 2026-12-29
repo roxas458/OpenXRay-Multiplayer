@@ -26,3 +26,12 @@ print('WINDOWS_PROTECTED_GAMEPLAY_EXIT_OK explicit success only after successful
 # Require its exact digest before encrypting the package, not just presence.
 assert '$m.FsgameSha256' in p and "Join-Path $stage 'fsgame.ltx'" in p
 assert 'Kit filesystem configuration validation failed.' in p
+# Existing older artifacts coexist in Downloads. The archive identifies the
+# exact native epoch AND immutable source revision; no label guessed by CI.
+stage=(root/'tools/stage-native-host-contact-local.ps1').read_text(encoding='utf-8-sig')
+assert 'function Get-OxrNativeKitProtocol' in stage
+assert 'core/include/oxrmp/checkpoint_transfer.hpp' in stage and 'core/include/oxrmp/motion.hpp' in stage
+assert 'NativeEpoch=$contract.NativeEpoch' in stage and 'WireVersion=$contract.WireVersion' in stage
+assert 'Get-OxrNativeKitProtocol $root' in p and '$m.NativeEpoch -cne $contract.NativeEpoch' in p
+assert '$m.WireVersion -ne $contract.WireVersion' in p
+assert "'OXRMP-gameplay-x64-'+$contract.NativeEpoch+'-'+$commit.Substring(0,12)+'.7z'" in p

@@ -506,7 +506,7 @@ public:
         try {held_.position(bones,renderable.xform);}catch(...){held_.hide();}
         // Exact same-source gadget bytes select only local presentation
         // assets; a missing/withdrawn/stale mount extinguishes the light.
-        try{detector_.update_exact(party_gadget::detector(detector)?detector:party_gadget::Mount{},bones,renderable.xform,{},false,false);}
+        try{detector_.update_exact(party_gadget::host_detector(detector)?detector:party_gadget::Mount{},bones,renderable.xform,{},false,false);}
         catch(...){detector_.clear();}
         try{
             std::array<float,3> beam{};for(unsigned i=0;i<3;++i)beam[i]=torch.beam[i]*.0001f;

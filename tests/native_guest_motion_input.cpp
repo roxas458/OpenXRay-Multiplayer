@@ -437,6 +437,23 @@ int main(){
     CHECK(sparse_gadgets[2]==3&&rs::wire::decode(sparse_gadgets.data(),sparse_gadgets.size()));
     const auto gadget_read=rs::wire::decode(gadget_scene_bytes.data(),gadget_scene_bytes.size());
     CHECK(gadget_read&&gadget_read->host_gadgets==gadget_scene.host_gadgets);
+    // Every original host tier fits the same authenticated OY byte layout.
+    // Private guests remain Echo-only; no inventory or permission expands.
+    for(const auto& type:std::array<std::pair<const char*,const char*>,4>{{{"detector_simple","DET_SIMP"},
+        {"detector_advanced","DET_ADVA"},{"detector_elite","DET_ELIT"},{"detector_scientific","DET_SCIE"}}}){
+        auto tier=gadget_scene;tier.host_gadgets.detector.section=section_id(type.first);
+        CHECK(party_gadget::host_detector_class(tier.host_gadgets.detector.section,type.second));
+        CHECK(rs::valid(tier)&&party_gadget::host_detector(tier.host_gadgets.detector));
+        CHECK(party_gadget::detector(tier.host_gadgets.detector)==(tier.host_gadgets.detector.section==section_id("detector_simple")));
+        const auto tier_bytes=rs::wire::encode(tier);CHECK(tier_bytes.size()==gadget_scene_bytes.size());
+        const auto tier_read=rs::wire::decode(tier_bytes.data(),tier_bytes.size());
+        CHECK(tier_read&&tier_read->host_gadgets==tier.host_gadgets);
+    }
+    CHECK(party_gadget::host_detector_class(section_id("detector_elite"),"D_ELITE ")&&
+        !party_gadget::host_detector_class(section_id("detector_elite"),"DET_ADVA")&&
+        !party_gadget::host_detector_class(section_id("custom_detector"),"DET_ELIT"));
+    auto foreign_detector=gadget_scene;foreign_detector.host_gadgets.detector.section=section_id("custom_detector");CHECK(!rs::valid(foreign_detector));
+
     auto wrong_gadget=gadget_scene;wrong_gadget.host.reset();CHECK(!rs::valid(wrong_gadget));
     wrong_gadget=gadget_scene;wrong_gadget.host_gadgets.torch.on=false;CHECK(!rs::valid(wrong_gadget));
     wrong_gadget=gadget_scene;wrong_gadget.host_gadgets.torch.beam[2]=0; // on but exact dynamic beam unavailable
@@ -459,6 +476,7 @@ int main(){
     detail.identity=ni::Page{ni::Op::snapshot_community,rs::scope(grant.scope),1,1,0,{{1,19,29,AgentKind::stalker,UINT32_MAX,"Actual name",section_id("stalker")}}};
     nc::Row host_gear{nc::Domain::host,0,0,0,0,23,65,{vo::Kind::idle,0,77,1000,false},3,{1,2,3},0};
     nc::Row npc_gear{nc::Domain::npc,1,0,0,0,19,65,{vo::Kind::reload,81,77,1000,false},2,{1,2,3},0};
+    host_gear.stock.weapon_mount=vo::WeaponMount{22,33,1,2,false}; // real original host-only attachment
     npc_gear.stock.reload_phase=vo::ReloadPhase{100,1000,1000,1};
     npc_gear.stock.weapon_mount=vo::WeaponMount{22,33,1,2,true};
     detail.gear=nc::Frame{nc::Op::weapon_mount_snapshot,rs::scope(grant.scope),1,{host_gear,npc_gear},{0,0}};
@@ -479,6 +497,8 @@ int main(){
     auto projection=details.fresh(*initial,receive+milliseconds(100));
     CHECK(projection&&projection->names->rows[0].name=="Actual name"&&projection->names->rows[0].community==section_id("stalker")&&projection->combat.count(0)&&projection->combat.count(1)&&
         projection->cycles.at(1).age_ms==180);
+    const auto* stock_host_mount=nc::match(projection->combat.at(0),nc::Domain::host,0,23);
+    CHECK(stock_host_mount&&stock_host_mount->stock.weapon_mount==host_gear.stock.weapon_mount);
     const auto gear=projection->combat.at(1);const auto* row=nc::match(gear,nc::Domain::npc,1,19);
     CHECK(row&&row->addons==2&&row->stock.held_model==77&&nc::reload_phase_age(gear,row)==100);
     auto late=details.fresh(*initial,receive+milliseconds(500));
@@ -817,6 +837,7 @@ int main(){
     CHECK(detector_read&&detector_read->stamps==detector_frame.stamps);
     auto wrong_detector=detector_frame;wrong_detector.stamps[0].detector=detector_frame.stamps[1].detector;CHECK(!rp::valid(wrong_detector));
     wrong_detector=detector_frame;wrong_detector.stamps[1].detector.section=section_id("device_torch");CHECK(!rp::valid(wrong_detector));
+    wrong_detector=detector_frame;wrong_detector.stamps[1].detector.section=section_id("detector_elite");CHECK(!rp::valid(wrong_detector));
     rp::Mirror detector_mirror;CHECK(detector_mirror.apply(detector_frame,receive));
     CHECK(detector_mirror.fresh(receive)->stamps.at(22).detector.present());
     CHECK(!detector_mirror.fresh(receive+milliseconds(nc::view_ttl_ms))->stamps.at(22).detector.present());

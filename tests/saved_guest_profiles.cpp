@@ -12,6 +12,34 @@ int main(){
     bootstrap::Offer offer{{1,2,3,4},profile,{2,campaign_level_id(profile.adapter),9876,4096,1},0,0,9876,campaign,bootstrap::Basis::checkpoint_bound};
     checkpoint_transfer::Selection selection{offer};selection.digest[0]=42;selection.content[0]=43;
     CHECK(checkpoint_transfer::valid(selection));
+    // IP-only Connect never consumes another host slot if the local
+    // protected roster already identifies a returning guest. An unavailable
+    // read is NOT a proven empty roster. Bind classification to this exact
+    // selected campaign and owner; changing the roster refuses this Join.
+    using Decision=remote_join_menu::IpGuestProfiles::Decision;
+    using Roster=std::vector<personal::Guid>;
+    remote_join_menu::IpGuestProfiles ip;
+    CHECK(ip.observe(1,selection,std::nullopt)==Decision::waiting);
+    CHECK(ip.observe(1,selection,Roster{first})==Decision::single&&ip.single()==first);
+    CHECK(ip.observe(1,selection,std::nullopt)==Decision::waiting);
+    CHECK(ip.observe(1,selection,Roster{})==Decision::changed); // disappearing key is not a new identity
+    CHECK(ip.observe(1,selection,Roster{first,second})==Decision::changed);
+    CHECK(ip.observe(1,selection,Roster{second})==Decision::changed);
+    auto forged=selection;++forged.offer.token.serial;
+    CHECK(ip.observe(1,forged,Roster{first})==Decision::changed&&ip.observe(2,selection,Roster{first})==Decision::changed);
+    ip.clear();
+    CHECK(ip.observe(2,selection,Roster{first,second,third})==Decision::multiple&&!ip.single());
+    CHECK(ip.observe(2,selection,Roster{first})==Decision::changed);
+    ip.clear();
+    CHECK(ip.observe(3,selection,Roster{second,first})==Decision::changed); // malformed/ambiguous vault
+    CHECK(ip.observe(3,selection,Roster{campaign})==Decision::changed);
+    CHECK(ip.observe(3,selection,Roster{first,first})==Decision::changed);
+    CHECK(ip.observe(3,selection,Roster{personal::Guid{}})==Decision::changed);
+    ip.clear();
+    CHECK(ip.observe(4,selection,Roster{})==Decision::fresh&&!ip.single());
+    CHECK(ip.observe(4,selection,std::nullopt)==Decision::waiting);
+    CHECK(ip.observe(4,selection,Roster{})==Decision::fresh);
+    CHECK(ip.observe(4,selection,Roster{first})==Decision::changed); // before encrypted slot may reach ordinary OM
     const std::vector<personal::Guid> all{first,second,third},other{first,third},invalid{first,first};
     SavedGuestProfiles picker;
     CHECK(!picker.begin(1,selection,invalid));

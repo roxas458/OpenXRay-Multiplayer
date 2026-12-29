@@ -1,5 +1,6 @@
 #pragma once
 #include "held_asset.hpp"
+#include "oxrmp/party_gadget.hpp"
 #include <algorithm>
 #include <array>
 namespace oxrmp::loadout {
@@ -49,6 +50,7 @@ template<class Installed> inline bool gadget_asset(const held::Catalog& c,std::u
  const auto* s=it->second.c_str();const auto& ini=*c.settings;
  if(!ini.line_exist(s,"class")||!ini.line_exist(s,"visual"))return false;
  auto cls=ini.r_string(s,"class");if(!cls||!gadget_class(cls,type))return false;
+ if(strict&&type==Gadget::detector&&!party_gadget::host_detector_class(id,cls))return false;
  const auto* visual=ini.r_string(s,"visual");out.mesh=normalize_model(visual?visual:"");
  if(out.mesh.empty()||!installed(out.mesh))return false;
  out.bone=type==Gadget::torch?"bip01_head":"bip01_l_hand";out.offset.identity();out.trace.clear();

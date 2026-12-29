@@ -59,6 +59,15 @@ else {
         throw 'GameRoot must be the actual local game installation directory.'
     }
     $lines.Add("Local matched-kit revision: $($m.Source)")
+    $hasEpoch=$m.PSObject.Properties.Name -contains 'NativeEpoch'
+    $hasWire=$m.PSObject.Properties.Name -contains 'WireVersion'
+    if($hasEpoch -or $hasWire){
+        if(!$hasEpoch -or !$hasWire -or [string]$m.NativeEpoch -cnotmatch '^[A-Z0-9]{4}$' -or
+           [string]$m.WireVersion -cnotmatch '^[1-9][0-9]{0,2}$' -or [int]$m.WireVersion -gt 255){throw 'Invalid native kit protocol metadata.'}
+        $lines.Add("Local matched-kit native epoch: $($m.NativeEpoch)")
+        $lines.Add("Local matched-kit wire version: $($m.WireVersion)")
+    } else { $lines.Add('Local matched-kit legacy kit: protocol metadata not attested') }
+
     $allMatched=$true
     $configAttested=$false
     # Old manifests cannot establish that the exact mount configuration was installed.

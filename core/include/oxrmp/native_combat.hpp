@@ -55,7 +55,7 @@ inline bool valid(const Row& r){
     if(r.domain>Domain::companion||!r.model||r.stock.kind>Kind::aim||r.stock.health>1000||r.addons>7||
        r.yaw<-18000||r.yaw>18000||!std::all_of(r.cm.begin(),r.cm.end(),[](auto n){return n>=-100000000&&n<=100000000;}))return false;
     if(r.stock.reload_phase&&(!visual_overlay::valid(*r.stock.reload_phase)||r.stock.kind!=Kind::reload||!r.stock.clip||r.domain!=Domain::npc))return false;
-    if(r.stock.weapon_mount&&(!visual_overlay::valid(*r.stock.weapon_mount)||r.domain!=Domain::npc||!r.held||r.stock.kind==Kind::death))return false;
+    if(r.stock.weapon_mount&&(!visual_overlay::valid(*r.stock.weapon_mount)||r.domain==Domain::companion||!r.held||r.stock.kind==Kind::death))return false;
     if((r.domain==Domain::host&&r.id)||(r.domain!=Domain::host&&!r.id))return false;
     if(r.domain==Domain::companion){if(!r.birth||!r.role||!r.step||r.stock.kind==Kind::death)return false;}
     else if(r.birth||r.role||r.step)return false;

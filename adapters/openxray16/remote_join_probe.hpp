@@ -85,6 +85,7 @@ class Probe final {
     bool invited_{},saved_member_{},ip_approval_{},ip_started_{};
     std::optional<ResumeOrigin> resume_required_;
     SavedGuestProfiles saved_picker_;
+    IpGuestProfiles ip_profiles_;
     std::optional<cp::VerifiedImport> verified_;
     std::optional<lifetime::Owner> route_owner_;
     Clock::time_point route_deadline_{};
@@ -120,6 +121,7 @@ public:
         ip_approval_=true;host_.assign(host);port_=port;owner_=owner;return true;
     }
     bool waiting_ip_approval()const noexcept{return ip_approval_&&ip_started_&&!invited_;}
+    bool returning_ip_profile()const noexcept{return owner_&&ip_profiles_.returning();}
     std::string pairing_code()const{return waiting_ip_approval()&&socket_?socket_->checkpoint_ip_pairing_code():std::string{};}
     void require_resume(ResumeOrigin origin){resume_required_=std::move(origin);}
     bool begin_saved(std::string_view host,std::uint16_t port,std::uint64_t owner){
@@ -135,7 +137,7 @@ public:
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
         host_.clear();port_=0;invited_=saved_member_=ip_approval_=ip_started_=false;rechecked_={};credential_retry_at_={};
-        resume_required_.reset();saved_picker_.clear();recovery_.clear();
+        resume_required_.reset();saved_picker_.clear();ip_profiles_.clear();recovery_.clear();
     }
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
@@ -234,22 +236,56 @@ public:
                 if(Clock::now()<credential_retry_at_)
                     return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
             }
-            if(!recovery_.retrying()&&ip_approval_&&ip_started_){
-                if(!mounted_current())return false;
-                credential_=socket_->checkpoint_ip_pairing_credential();
-                if(!credential_)return {}; // same selected owner, still awaiting comparison + approval
+            if(!recovery_.retrying()&&ip_approval_){
+                if(ip_started_){
+                    if(!mounted_current())return false;
+                    credential_=socket_->checkpoint_ip_pairing_credential();
+                    if(!credential_)return {}; // same selected owner, still awaiting comparison + approval
+                }
+                // VFS and Credential Manager checks are bounded on an
+                // unavailable protected read. Wait inside the original
+                // selection deadline; never assume that the vault is empty.
+                if(Clock::now()<credential_retry_at_)
+                    return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
             }
             if(!mounted_current(true))return false;
             if(recovery_.retrying()){
                 if(!credential_||!recovery_.current(selected,credential_->binding()))return false;
             }else if(ip_approval_){
-                if(!ip_started_){
+                using Decision=IpGuestProfiles::Decision;
+                credential_retry_at_=Clock::now()+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);
+                const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                const auto choice=ip_profiles_.observe(owner,selected,ids);
+                if(choice==Decision::waiting)return {};
+                if(choice==Decision::changed||!ids)return false;
+                if(ip_started_){
+                    // The originally proven-empty vault may have changed
+                    // while the host's approval was in flight. Never spend
+                    // a second identity or silently replace a durable one.
+                    if(choice!=Decision::fresh||!credential_||credential_->durable())return false;
+                    // Newly paired ephemeral credential still needs OM.
+                }else if(choice==Decision::multiple){
+                    // Reuse the exact current, explicit GUID chooser. The
+                    // old IP route can no longer fall through to OE2.
+                    if(!saved_picker_.begin(owner,selected,*ids))return false;
+                    saved_member_=true;ip_approval_=false;return {};
+                }else if(choice==Decision::single){
+                    const auto member=ip_profiles_.single();if(!member)return false;
+                    credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,*member,true);
+                    if(!credential_)return {}; // same pinned singleton; no fresh enrollment
+                    if(!credential_->durable()||credential_->binding().player()!=*member||
+                       credential_->binding().manifest()!=selected.offer.target.manifest||
+                       credential_->binding().campaign()!=selected.offer.campaign)return false;
+                    const auto confirmed=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                    const auto proof=ip_profiles_.observe(owner,selected,confirmed);
+                    if(proof==Decision::waiting)return {};
+                    if(proof!=Decision::single)return false;
+                    // Continue with the actual prior key via ordinary OM;
+                    // host never creates another invitation/guest slot.
+                }else if(choice==Decision::fresh){
                     if(!socket_->begin_checkpoint_ip_pairing(selected,mounted_->witness().digest,true))return false;
                     ip_started_=true;return {};
-                }
-                // Opaque ephemeral provisioned credential. It NEVER skips
-                // the existing OM mutual proof or creates Completed here.
-                if(!credential_)return false;
+                }else return false;
             }else if(saved_member_){
                 // Explicit saved-profile button: resolve only this mounted,
                 // exact offered campaign. Never silently choose between two

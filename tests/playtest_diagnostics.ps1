@@ -24,6 +24,18 @@ try{
     $rejected=$false
     try{& $collector -Role host -Log $files[0] -Output $single}catch{$rejected=$true}
     Check ($rejected -and ((Get-Content -LiteralPath $single -Raw) -ceq $content)) 'no overwrite'
+    # Pure parser test, no staging, build or proprietary files.
+    $parserRoot=Join-Path $dir 'parser-root';$include=Join-Path $parserRoot 'core/include/oxrmp'
+    $null=[IO.Directory]::CreateDirectory($include)
+    [IO.File]::WriteAllText((Join-Path $include 'checkpoint_transfer.hpp'),'constexpr std::uint32_t capability=0x4f43505au;')
+    [IO.File]::WriteAllText((Join-Path $include 'motion.hpp'),'inline constexpr std::uint32_t wire_version=19;')
+    . (Join-Path (Split-Path $PSScriptRoot -Parent) 'tools/stage-native-host-contact-local.ps1')
+    $contract=Get-OxrNativeKitProtocol $parserRoot
+    Check ($contract.NativeEpoch -ceq 'OCPZ' -and $contract.WireVersion -eq 19) 'derived source protocol and epoch'
+    [IO.File]::AppendAllText((Join-Path $include 'motion.hpp'),"`ninline constexpr std::uint32_t wire_version=20;")
+    $duplicateRejected=$false
+    try{Get-OxrNativeKitProtocol $parserRoot|Out-Null}catch{$duplicateRejected=$true}
+    Check $duplicateRejected 'ambiguous source protocol rejected'
     # Create a disposable matched kit + installation. Use synthetic bytes,
     # never original game data; both exact and stale fsgame are distinguished.
     $kit=Join-Path $dir 'kit'; $game=Join-Path $dir 'game'
@@ -34,19 +46,21 @@ try{
         @{Path=$rel;Sha256=(Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLowerInvariant()}
     })
     $cfg=Join-Path $game 'fsgame.ltx'; [IO.File]::WriteAllText($cfg,'dummy mount configuration')
-    $m=@{Format=1;Mode='matched-native-host-contact-local';Source=('a'*40);Engine='e973013044fd9afcfa4eb214a811988d14b71a0d';Configuration='Release|x64';Files=$rows;FsgameSha256=(Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash.ToLowerInvariant()}
+    $m=@{Format=1;Mode='matched-native-host-contact-local';Source=('a'*40);Engine='e973013044fd9afcfa4eb214a811988d14b71a0d';Configuration='Release|x64';NativeEpoch='OCPZ';WireVersion=19;Files=$rows;FsgameSha256=(Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash.ToLowerInvariant()}
     $manifest=Join-Path $kit 'NATIVE-HOST-CONTACT.json'; $m|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $manifest
     $localCollector=Join-Path $kit 'collect-playtest.ps1'
     $matchOut=Join-Path $dir 'matched.txt'; & $localCollector -Role host -Log $files[0] -Output $matchOut -GameRoot $game
     $matchResult=Get-Content -LiteralPath $matchOut -Raw
     Check ($matchResult.Contains('fsgame.ltx = matched') -and $matchResult.Contains('all staged files match')) 'matched mount config'
+    Check ($matchResult.Contains('Local matched-kit native epoch: OCPZ') -and $matchResult.Contains('Local matched-kit wire version: 19')) 'matched source protocol labels'
     [IO.File]::WriteAllText($cfg,'different mount configuration')
     $badOut=Join-Path $dir 'mismatch.txt'; & $localCollector -Role host -Log $files[0] -Output $badOut -GameRoot $game
     $badResult=Get-Content -LiteralPath $badOut -Raw
     Check ($badResult.Contains('fsgame.ltx = mismatch') -and !$badResult.Contains('all staged files match')) 'stale mount config'
-    $m.Remove('FsgameSha256'); $m|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $manifest
+    $m.Remove('FsgameSha256'); $m.Remove('NativeEpoch'); $m.Remove('WireVersion'); $m|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $manifest
     $legacyOut=Join-Path $dir 'legacy.txt'; & $localCollector -Role host -Log $files[0] -Output $legacyOut -GameRoot $game
     $legacyResult=Get-Content -LiteralPath $legacyOut -Raw
     Check ($legacyResult.Contains('legacy mount configuration unverified') -and !$legacyResult.Contains('all staged files match')) 'legacy manifest cannot attest mount config'
+    Check ($legacyResult.Contains('protocol metadata not attested')) 'legacy protocol is not guessed'
     Write-Output 'PLAYTEST_DIAGNOSTICS_OK four roles, isolated log, redaction, no overwrite'
 }finally{[IO.Directory]::Delete($dir,$true)}

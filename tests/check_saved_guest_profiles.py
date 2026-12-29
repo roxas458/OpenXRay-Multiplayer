@@ -13,3 +13,31 @@ order(probe,'SavedGuestProfiles saved_picker_', 'void stop()', 'saved_picker_.cl
 menu=(a/'coop_menu.hpp').read_text()
 order(menu,'saved_choice_buttons_', 'displayed_saved_members_', 'void stop_remote_guest()', 'displayed_saved_members_.clear()', 'remote_controls()', 'remote_probe_.saved_choices()', 'row->Enable(shown)', 'profile_display_code(displayed_saved_members_[n])', 'invite_button_->Show(!choosing)', 'choose_saved_label', 'choose_saved_hint', 'remote_probe_.remember_member(true)', 'remote_probe_.current_member_code()', 'const auto actually_displayed=displayed_saved_members_', 'remote_controls()', 'from==saved_choice_buttons_[n]', 'remote_address_==cfg.address', 'remote_port_==cfg.port&&remote_probe_.choose_saved_member(actually_displayed[n],true)')
 print('SAVED_GUEST_PROFILES_SOURCE_OK explicit same-campaign multiple local identities, exact offer+local roster+chosen GUID, no fallback, automatic exact prior member unchanged')
+
+# Blank invite/IP-only connect must resolve the exact local protected roster
+# before attempting a new OE2 exchange. Proven empty is distinct from an
+# unavailable read and must stay empty until the new credential is used.
+assert 'class IpGuestProfiles final' in picker, "missing IP-only returning-profile resolution"
+ip=picker.split('class IpGuestProfiles final',1)[1]
+for exact in ('Decision::waiting','Decision::changed','Decision::fresh','Decision::single','Decision::multiple',
+              'members_!=*locally_observed','checkpoint_transfer::same(*offer_,offer)',
+              'std::adjacent_find','bootstrap::max_managed_guests'):
+    assert exact in ip,exact
+order(probe,'IpGuestProfiles ip_profiles_', 'void stop()', 'ip_profiles_.clear()', 'authenticated(',
+      'ip_profiles_.observe(owner,selected,ids)', 'Decision::waiting','Decision::changed','Decision::multiple',
+      'saved_picker_.begin(owner,selected,*ids)','saved_member_=true;ip_approval_=false',
+      'Decision::single','ip_profiles_.single()', 'ra::load(ra::Role::guest','ip_profiles_.observe(owner,selected,confirmed)',
+      'else if(choice==Decision::fresh)','begin_checkpoint_ip_pairing','ip_started_=true')
+assert 'Decision::fresh' in probe and 'socket_->authorize_checkpoint_transfer' in probe
+assert 'remote_probe_.saved_choices().empty()' in menu
+fixture=(r/'tests/saved_guest_profiles.cpp').read_text()
+for expected in ('Roster{})==Decision::changed','Roster{first})==Decision::single','Roster{first,second,third})==Decision::multiple',
+                 'Roster{})==Decision::fresh','std::nullopt)==Decision::waiting','Roster{second,first})==Decision::changed'):
+    assert expected in fixture,expected
+real_enet=(r/'tests/checkpoint_transfer_enet.cpp').read_text()
+order(real_enet,'pair_reader.persist_checkpoint_transfer_member(true)','Endpoint returning_ip',
+      'ra::members(ra::Role::guest,returning_offer->offer.target','ip_login.observe(1,*returning_offer,known_profiles)',
+      'IpDecision::single','IpDecision::multiple','picker.choose(1,*returning_offer,pair_invite->member',
+      'returning_key->durable()','primary.pending_checkpoint_ip_pairings(attachment_owner.mark()).empty()',
+      'returning_ip.authorize_checkpoint_transfer','returning_ip.received_checkpoint_transfer()->member().player()==pair_invite->member')
+print('IP_RETURNING_GUEST_SOURCE_OK exact known member reused, explicit multiple picker, proven empty only OE2, no fallback on vault error or changed roster')

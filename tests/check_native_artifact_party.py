@@ -61,7 +61,7 @@ for forbidden in ('SwitchVisibility(','SetVisible(','CreateHit(','UpdateOnFrame(
 # offline distance test. The stock virtual can_switch gate stays before it.
 proximity=read('adapters/openxray16/managed_alife_switch_native.hpp')
 ordered(proximity,'bool nearby(const CSE_ALifeDynamicObject& row,float limit,bool switching_offline=false)',
-        'world_kind(row,active->world_classes)','canonical(row,sim,s)','switching_offline','retail_artifact_keep',
+        'world_kind(row,availability_active->world_classes)','canonical(row,sim,s)','switching_offline','retail_artifact_keep',
         'SCRPTART','OXRMP_ManagedArtefactScriptWrapper','std::max(limit,150.f)','world_ready(row,sim,world)')
 assert 'bool retail_artifact_keep{}' in read('adapters/openxray16/managed_alife_proximity.hpp')
 assert 'proximity.retail_artifact_keep=managed_artifact_stock::retail_source_current()' in read('adapters/openxray16/managed_ai_attention_native.hpp')

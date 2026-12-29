@@ -31,17 +31,19 @@ assert 'Device.vCameraPosition.distance_to(Position()) / 200.f' in read(game/'Ga
 ordered(read(engine/'xrSheduler.cpp'),'dwMin = _max(u32(30), schedulerData.t_min)','dwMax = (1000 + schedulerData.t_max) / 2',
         'scale = item.Object->shedule_Scale();','dwMin + iFloor(float(dwMax - dwMin) * scale)','clamp(dwUpdate','item.Object->shedule_Update(','dwTime + dwUpdate')
 impl=read(r/'adapters/openxray16/managed_ai_attention_native.hpp').split('float schedule_scale(',1)[1].split('void clear()',1)[0]
-ordered(impl,'owner_view','if(!view||!std::isfinite(stock)||stock<=0.f)return stock','view->era!=generation','!view->fresh',
+ordered(impl,'availability_owner_view','if(!view||!std::isfinite(stock)||stock<=0.f)return stock','view->availability_generation!=generation','!view->fresh',
         '!npc.Local()','!npc.g_Alive()','!npc.getReady()','npc.getDestroy()','!npc.is_spawned()',
         'n<view->count','distance_to(view->positions[n])/200.f','value<best','best>=stock||best>=1.f||!allowed_world()',
         'HostAgentSource::bind(*g_actor)','view->scope==managed_alife_proximity::scope(source->sim)','net_Find(npc.ID())',
         'live!=&npc','source->sim.objects().object(npc.ID(),true)','!row->m_bALifeControl','!row->m_bOnline',
-        'source->host.ID_to_entity(npc.ID())!=row','creature(*row)','!source->birth','era().load','view->fresh','return best')
+        'source->host.ID_to_entity(npc.ID())!=row','creature(*row)','!source->birth','availability_era().load','view->fresh','return best')
 assert all(v not in impl for v in ('shedule_Update(', 'Think(', 'switch_online(', 'Send(', 'new ', 'spawn('))
 frame=read(r/'adapters/openxray16/managed_alife_proximity.hpp')
-ordered(frame,'inline thread_local std::shared_ptr<const Frame> owner_view','compare_exchange_weak','owner_view.reset()',
-        'publication().store({})','void publish','frame.era=era().load','_valid(frame.positions[i])','std::make_shared<const Frame>',
-        'publication().store(image);owner_view=std::move(image);')
+ordered(frame,'inline thread_local std::shared_ptr<const Frame> owner_view,availability_owner_view','compare_exchange_weak',
+        'clear_complete()','owner_view.reset()','publication().store({})','clear_availability()','availability_owner_view.reset()',
+        'availability_publication().store({})','frame_positions','_valid(frame.positions[i])','void publish_availability',
+        'frame.era=0','availability_generation=availability_era().load','std::make_shared<const Frame>',
+        'availability_publication().store(image);availability_owner_view=std::move(image);')
 # Independent reference cases at the original 200m distance scaling, stock
 # interval clamping and source validity gates; no simulated network claims.
 def interval(host,party,valid=True,sniper=False,low=50,high=700):
