@@ -1887,7 +1887,16 @@ int main(){
     original_wallet_recheck.bags.guest.custody->money=300;
     CHECK(sd::valid(original_wallet_recheck)&&!pay.choose(original_wallet_recheck,offer->token,"0",now)&&!pay.active());
     auto unknown_wallet_fee=npc_wallet;unknown_wallet_fee.graph.nodes[1].action="unknown_stock_fee";
-    CHECK(!sd::valid(unknown_wallet_fee)&&!pay.begin(unknown_wallet_fee,now));
+    // The full structural frame retains unsupported original actions; it
+    // must not erase them or invent a balance effect. Reachability refuses
+    // the entire route when the only eligible NPC response carries a fee.
+    CHECK(sd::valid(unknown_wallet_fee)&&!sd::Session::reachable_topic_root(unknown_wallet_fee));
+    CHECK(!pay.begin(unknown_wallet_fee,now)&&!pay.active());
+    CHECK(!pay.begin_topics({unknown_wallet_fee},now)&&!pay.active());
+    // Refuse the changed NPC action against an already offered exact view
+    // as well, even with the original wallet predicate still satisfied.
+    offer=pay.begin(npc_wallet,now);CHECK(offer);
+    CHECK(!pay.choose(unknown_wallet_fee,offer->token,"0",now)&&!pay.active());
     auto arbitrary_npc_wallet=npc_wallet;arbitrary_npc_wallet.graph.nodes[1].conditions.push_back("unknown_npc_private");
     CHECK(!sd::valid(arbitrary_npc_wallet));
     CHECK(!sw::find("dialogs_zaton.unknown"));

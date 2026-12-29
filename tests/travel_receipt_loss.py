@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import time
+from ordinary_wire_markers import ordinary_marker
 
 IP = "127.0.0.1"
 
@@ -16,7 +17,7 @@ def bound_socket():
 def carries(data, kind, verb):
     # All fields below are fixed by the test transaction. Do not confuse an
     # ENet-level ACK or an unrelated sync message with the application receipt.
-    prefix = bytes((79, 88, 18, kind))
+    prefix = ordinary_marker(kind)
     start = data.find(prefix)
     while start >= 0:
         body = data[start + 12:start + 49]
@@ -45,9 +46,9 @@ def run(binary, mode):
                     name = None
                     if s is front:
                         client = addr
-                        if carries(data, 26, 8):
+                        if carries(data, "sync_reply", 8):
                             name = "departing"
-                    elif carries(data, 25, 9):
+                    elif carries(data, "sync_command", 9):
                         name = "recorded"
                     if name and (mode == "all_" + name or (mode == "first_both" and not dropped[name])):
                         dropped[name] += 1

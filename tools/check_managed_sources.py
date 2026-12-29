@@ -88,6 +88,7 @@ CHECKS = (
     ("check_checkpoint_native_motion_source.py", ""),
     ("check_remote_typed_packet_prefixes.py", ""),
     ("check_wire_dispatch_prefixes.py", ""),
+    ("check_relay_wire_markers.py", ""),
     ("check_checkpoint_native_motion_ack_endurance.py", ""),
     ("check_checkpoint_confirmed_wish_crossing.py", ""),
     ("check_native_wish_burst.py", ""),

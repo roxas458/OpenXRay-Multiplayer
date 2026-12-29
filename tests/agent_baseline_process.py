@@ -2,9 +2,10 @@
 No packet is synthesized, modified, sent externally, or directed to another peer.
 """
 import pathlib,select,socket,subprocess,sys,tempfile,time
+from ordinary_wire_markers import ordinary_marker
 IP="127.0.0.1"
-BASE=b"OX\x12\x0f"+bytes((1,0,0,0,0,0,0,0))
-MOVE=b"OX\x12\x17"+bytes((1,0,0,0,0,0,0,0))
+BASE=ordinary_marker("agent_batch", 1)
+MOVE=ordinary_marker("agent_motion", 1)
 def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
 

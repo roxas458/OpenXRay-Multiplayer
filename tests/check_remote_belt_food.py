@@ -19,4 +19,11 @@ wire=read('core/include/oxrmp/native_guest_action.hpp');assert 'o.medusa_belt_ac
 src=a.engine/'src/xrGame';actor=(src/'Actor.cpp').read_text();ec=(src/'EntityCondition.cpp').read_text()
 ordered(actor,'UpdateArtefactsOnBeltAndOutfit()','void CActor::UpdateArtefactsOnBeltAndOutfit()','artefact->m_fRadiationRestoreSpeed * art_cond > 0.0f','else','conditions().ChangeRadiation((artefact->m_fRadiationRestoreSpeed * art_cond) * f_update_time)')
 ordered(ec,'void CEntityCondition::ChangeRadiation(const float value) { m_fDeltaRadiation += value; }','void CEntityCondition::UpdateRadiation()','if (m_fRadiation > 0)','m_fDeltaRadiation -= m_change_v.m_fV_Radiation * m_fDeltaTime')
+test=read('tests/native_guest_action.cpp')
+ordered(test,'auto belt_food_before=worn_food_before,belt_food_after=worn_food_after','belt_food_before.medusa_carried=belt_food_before.medusa_belt_active=true',
+    'belt_food_after.medusa_carried=belt_food_after.medusa_belt_active=true','ri::available(consume_request.verb,belt_food_before)',
+    'belt_food_wire[3]==23','belt_food_read->value.medusa_belt_active&&ri::follows',
+    'unsafe_belt_food.consume_mask=0','!ri::available(consume_request.verb,unsafe_belt_food)&&!ri::follows',
+    'unsafe_belt_food.medusa_carried=false','!na::valid(unsafe_belt_food)','forged_belt_food.value.medusa_belt_active=false',
+    'na::valid(forged_belt_food)&&!ri::follows','forged_belt_food.value.medusa_carried=false','na::valid(forged_belt_food)&&!ri::follows')
 print('REMOTE_BELT_FOOD_SOURCE_OK exact paid HP-only native food, retained belt owner/custody and independent radiation delta readback; exact treatment peers retained')

@@ -21,4 +21,12 @@ g=read(A+'remote_inventory_registry.inc')
 ordered(g,'remote_consumption_ready','state.belt','medusa_delta_pending','committed_jacket','worn_medicine_source','exact_worn_jacket','debit::project_worn_consumable','preview_metabolism_supply(step,*recipe,armor)','remote_inventory_outcome','remote_consumption_ready','consume_remote_metabolism_supply','reload::journal().owns(role)','before.belt','medusa_delta_pending','worn_medicine_source','debit::Mode::worn_consumable','bag.debit_plan','preview_metabolism_supply(step,*recipe,armor)','bag.commit_debit','apply_metabolism_supply(step,*recipe,*effect,armor)','exact_worn_jacket','*after==expected')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
 assert 'o.medusa_belt_active&&(o.capabilities&(use_medkit_cap|use_bandage_cap)||o.native_bandage_before)&&(!o.metabolism||!o.bandages_known)' in wire
+assert 'bool(o.capabilities&extended_direction_caps)!=bool(o.extended_mask)' in wire
+test=read('tests/native_guest_action.cpp')
+ordered(test,'auto worn_food_before=*remote_food_before','worn_food_before.capabilities=0','worn_food_before.extended_mask=0',
+    'auto worn_food_after=*remote_food_after','worn_food_after.capabilities=0','worn_food_after.extended_mask=0',
+    'na::valid(worn_food_before)&&na::valid(worn_food_after)','ri::available(consume_request.verb,worn_food_before)',
+    'na::wire::receipt(worn_food_wire.data(),worn_food_wire.size())',
+    'forged_worn_food.extended_mask=15','!na::valid(forged_worn_food)','invalid_worn_receipt.value.extended_mask=15',
+    '!na::valid(invalid_worn_receipt)','invalid_worn_receipt.value.jacket_active=false','na::valid(invalid_worn_receipt)&&!ri::follows')
 print('REMOTE_WORN_CONSUMPTION_SOURCE_OK actual exact original food/antirad, worn zero-restore armor, independently paid radiation clock and explicit separate belt modes retain queued artifact dose')

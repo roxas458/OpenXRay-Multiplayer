@@ -1060,15 +1060,56 @@ int main(){
     CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
     auto unavailable_food=*remote_food_before;unavailable_food.consume_mask=0;
     CHECK(!ri::follows(consume_request,remote_food_receipt,unavailable_food));
+    // Actual worn readiness has no ordinary supply drop/pickup mask.
+    // The mask and its direction capabilities must be cleared together.
     auto worn_food_before=*remote_food_before;worn_food_before.jacket_known=worn_food_before.jacket_carried=worn_food_before.jacket_active=true;
     worn_food_before.jacket_pickup_available=worn_food_before.echo_active=worn_food_before.echo_activation_available=worn_food_before.echo_pickup_available=false;
     worn_food_before.medusa_pickup_available=false;worn_food_before.box_mask=0;worn_food_before.capabilities=0;
+    worn_food_before.extended_mask=0;
     auto worn_food_after=*remote_food_after;worn_food_after.jacket_known=worn_food_after.jacket_carried=worn_food_after.jacket_active=true;
     worn_food_after.jacket_pickup_available=worn_food_after.echo_active=worn_food_after.echo_activation_available=worn_food_after.echo_pickup_available=false;
     worn_food_after.medusa_pickup_available=false;worn_food_after.box_mask=0;worn_food_after.capabilities=0;
+    worn_food_after.extended_mask=0;
+    // The host's current remote inventory snapshot carries the full reserve
+    // table and known equipment ownership even for the old legacy PM.
+    for(auto* value:{&worn_food_before,&worn_food_after}){
+        value->echo_known=value->medusa_known=true;
+        value->weapon.reserves=na::reserve_counts(value->weapon);value->weapon.reserves_known=true;
+    }
+    worn_food_after.consume_mask=0; // provider refresh, not an invented second action
+    CHECK(na::valid(worn_food_before)&&na::valid(worn_food_after));
     CHECK(ri::available(consume_request.verb,worn_food_before)&&ri::follows(consume_request,ri::receipt(ack,consume_request.ordinal,worn_food_after),worn_food_before));
-    auto unsafe_belt_food=worn_food_before;unsafe_belt_food.echo_known=unsafe_belt_food.medusa_known=unsafe_belt_food.medusa_carried=unsafe_belt_food.medusa_belt_active=true;
-    CHECK(!ri::available(consume_request.verb,unsafe_belt_food));
+    const auto worn_food_receipt=ri::receipt(ack,consume_request.ordinal,worn_food_after);
+    const auto worn_food_wire=na::wire::encode(worn_food_receipt);
+    const auto worn_food_read=na::wire::receipt(worn_food_wire.data(),worn_food_wire.size());
+    CHECK(worn_food_read&&ri::follows(consume_request,*worn_food_read,worn_food_before));
+    auto forged_worn_food=worn_food_before;forged_worn_food.extended_mask=15;
+    CHECK(!na::valid(forged_worn_food)&&!ri::available(consume_request.verb,forged_worn_food));
+    auto invalid_worn_receipt=worn_food_receipt;invalid_worn_receipt.value.extended_mask=15;
+    CHECK(!na::valid(invalid_worn_receipt)&&!ri::follows(consume_request,invalid_worn_receipt,worn_food_before));
+    invalid_worn_receipt=worn_food_receipt;invalid_worn_receipt.value.jacket_active=false;
+    CHECK(na::valid(invalid_worn_receipt)&&!ri::follows(consume_request,invalid_worn_receipt,worn_food_before));
+
+    // The distinct native belt-consumption provider was subsequently
+    // implemented. Only its advertised consume bit and exact retained
+    // physical ownership permit the receipt; a belt alone is no grant.
+    auto belt_food_before=worn_food_before,belt_food_after=worn_food_after;
+    belt_food_before.medusa_carried=belt_food_before.medusa_belt_active=true;
+    belt_food_after.medusa_carried=belt_food_after.medusa_belt_active=true;
+    auto belt_food_receipt=ri::receipt(ack,consume_request.ordinal,belt_food_after);
+    CHECK(na::valid(belt_food_before)&&ri::available(consume_request.verb,belt_food_before)&&ri::follows(consume_request,belt_food_receipt,belt_food_before));
+    const auto belt_food_wire=na::wire::encode(belt_food_receipt);
+    CHECK(!belt_food_wire.empty()&&belt_food_wire[3]==23);
+    const auto belt_food_read=na::wire::receipt(belt_food_wire.data(),belt_food_wire.size());
+    CHECK(belt_food_read&&belt_food_read->value.medusa_belt_active&&ri::follows(consume_request,*belt_food_read,belt_food_before));
+    auto unsafe_belt_food=belt_food_before;unsafe_belt_food.consume_mask=0;
+    CHECK(na::valid(unsafe_belt_food)&&!ri::available(consume_request.verb,unsafe_belt_food)&&!ri::follows(consume_request,belt_food_receipt,unsafe_belt_food));
+    unsafe_belt_food=belt_food_before;unsafe_belt_food.medusa_carried=false;
+    CHECK(!na::valid(unsafe_belt_food)&&!ri::available(consume_request.verb,unsafe_belt_food));
+    auto forged_belt_food=belt_food_receipt;forged_belt_food.value.medusa_belt_active=false;
+    CHECK(na::valid(forged_belt_food)&&!ri::follows(consume_request,forged_belt_food,belt_food_before));
+    forged_belt_food.value.medusa_carried=false;
+    CHECK(na::valid(forged_belt_food)&&!ri::follows(consume_request,forged_belt_food,belt_food_before));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

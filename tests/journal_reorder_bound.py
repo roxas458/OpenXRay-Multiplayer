@@ -6,8 +6,9 @@ accumulating the ordered sequence gap and recover after release.
 """
 import pathlib, select, subprocess, sys, tempfile, time
 from agent_baseline_process import IP, udp
+from ordinary_wire_markers import ordinary_marker
 
-PREFIX = b"OX\x12\x20" + bytes((1, 0, 0, 0, 0, 0, 0, 0))
+PREFIX = ordinary_marker("journal_row", 1)
 
 
 def rows_in(data):

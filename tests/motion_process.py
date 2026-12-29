@@ -4,7 +4,17 @@ provides only the fixture executable, never a network destination.
 """
 import heapq, pathlib, socket, subprocess, sys, tempfile, time
 from relay_datagrams import ready_datagrams
+from ordinary_wire_markers import ordinary_marker
 IP="127.0.0.1"
+BATCH_MARKER=ordinary_marker("agent_batch", 1)
+GROUND_MARKER=ordinary_marker("ground_snapshot", 1)
+MOTION_MARKER=ordinary_marker("agent_motion")
+def has_ground_items(data):
+    at=data.find(GROUND_MARKER)
+    # Frame-level count byte: target a report showing at least one item,
+    # not an empty initial owner snapshot.
+    return at>=0 and len(data)>at+36 and 1<=data[at+36]<=12
+
 def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
 def main():
@@ -20,7 +30,6 @@ def main():
     # Diagnostic markers only, not parsed ENet commands. A discarded UDP
     # datagram may coalesce lossy motion with a reliable agent_batch. Count
     # candidate co-drops without changing the existing impairment schedule.
-    batch_marker=b"OX\x12\x0f"+bytes((1,0,0,0,0,0,0,0))
     withheld_batch_marker=0;random_drop_batch_marker=0
     with tempfile.TemporaryDirectory(prefix="oxrmp-motion-") as work:
         try:
@@ -50,17 +59,13 @@ def main():
                     # snapshot addressed to guest #1. Normal ENet recovery must
                     # deliver one copy, followed by the authoritative withdrawal.
                     if mode=="ground" and down and i==0 and not withheld:
-                        header=b"OX\x12\x2e"+bytes((1,0,0,0,0,0,0,0))
-                        at=data.find(header)
-                        # Frame-level count byte: target a report showing at
-                        # least one item, not an empty initial owner snapshot.
-                        if at>=0 and len(data)>at+36 and 1<=data[at+36]<=12:
+                        if has_ground_items(data):
                             withheld+=1;continue
-                    if mode=="motion" and down and i==0 and b"OX\x12\x17" in data and (pathlib.Path(work)/"withhold-final-motion").exists() and not (pathlib.Path(work)/"restore-live-motion").exists():
-                        withheld+=1;withheld_batch_marker+=batch_marker in data;continue
+                    if mode=="motion" and down and i==0 and MOTION_MARKER in data and (pathlib.Path(work)/"withhold-final-motion").exists() and not (pathlib.Path(work)/"restore-live-motion").exists():
+                        withheld+=1;withheld_batch_marker+=BATCH_MARKER in data;continue
                     if n>15 and n%(23 if nominal else 11)==0:
                         dropped+=1
-                        if mode=="motion" and down and i==0:random_drop_batch_marker+=batch_marker in data
+                        if mode=="motion" and down and i==0:random_drop_batch_marker+=BATCH_MARKER in data
                         continue
                     delay=(.080 if n%7==2 else .025 if n%7==3 else .003)
                     if nominal:

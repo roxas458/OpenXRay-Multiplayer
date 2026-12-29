@@ -8,8 +8,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from ordinary_wire_markers import ordinary_marker
 
 IP = "127.0.0.1"
+COMMIT_MARKER = ordinary_marker("rescue_command", 1)
+def carries_commit(data):
+    # The RescueVerb byte is 52 bytes from the OX header (fixed schema).
+    at=data.find(COMMIT_MARKER)
+    return at>=0 and len(data)>at+52 and data[at+52]==5
+
 def udp():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((IP, 0))
@@ -56,10 +63,7 @@ def main():
                     key=i,down
                     n=counts.get(key,0)+1
                     counts[key]=n
-                    # OX + v18 + rescue_command + sender=host. The RescueVerb
-                    # byte is 52 bytes from the OX header (fixed-length schema).
-                    at=data.find(b"OX\x12\x29"+bytes((1,0,0,0,0,0,0,0)))
-                    if down and i==0 and at>=0 and len(data)>at+52 and data[at+52]==5 and not withheld:
+                    if down and i==0 and carries_commit(data) and not withheld:
                         withheld+=1
                         continue
                     if n>=8 and n%13==0:
