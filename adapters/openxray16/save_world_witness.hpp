@@ -166,7 +166,12 @@ inline std::optional<std::vector<Object>> observed_persistent(const RegistryPlan
     }catch(...){return {};}
 }
 struct Journal {std::uint32_t owners{},tasks{};std::uint64_t bytes{},digest{};};
-struct Sample {Scope party;std::vector<Object> objects;std::uint64_t object_digest{},clock{};Journal journal;};
+// Observed in the actual native CSE actor STATE_Write before the
+// script-backed S_ACTOR wrapper appends its own bytes. Offsets include the
+// original M_SPAWN header. Value only; no packet/object pointer is frozen.
+struct ActorStateBoundary {std::uint32_t native_end{},packet_size{};std::uint16_t holder=UINT16_MAX;};
+struct Sample {Scope party;std::vector<Object> objects;std::uint64_t object_digest{},clock{};Journal journal;
+    std::optional<ActorStateBoundary> actor_state;};
 using Frozen=std::shared_ptr<const Sample>;
 struct Proof {Frozen data;party_profile::Guid campaign{};bootstrap::BaselineId base;std::uint32_t journal_revision{};};
 namespace detail {
@@ -345,6 +350,11 @@ class Writer {
     std::vector<std::uint16_t> entered_;
     std::vector<Object> expected_;
     bool registry_verified_=false;
+    const void* actor_packet_{};
+    std::uintptr_t actor_instance_{};
+    std::optional<ActorStateBoundary> actor_state_;
+    bool actor_packet_seen_{},actor_packet_complete_{},actor_packet_fault_{};
+    void actor_fault()noexcept{actor_packet_fault_=true;actor_packet_=nullptr;actor_instance_=0;actor_state_.reset();}
 public:
     Writer(const void* owner,Scope scope)noexcept:owner_(owner),scope_(std::move(scope)),prev_(active),
         open_(owner&&scope_.valid()&&!prev_),watching_(open_){if(prev_)prev_->open_=false;active=this;}
@@ -383,6 +393,31 @@ public:
         if(entered_.size()>=decisions_.size()){open_=false;return;}
         entered_.push_back(id); // pre-reserved, no allocation in stock callback
     }
+    // Actual CALifeObjectRegistry::save lends its one native actor0 spawn
+    // packet to the nested base STATE_Write hook. Not every legacy/common
+    // reader requires this extra witness, but a route will never substitute
+    // a guessed byte offset for an absent, reentrant or unrelated writer.
+    void actor_packet_begin(const void* owner,std::uint16_t id,std::uintptr_t instance,const void* packet)noexcept{
+        if(!open_||id!=0||scope_.actor!=id)return;
+        if(actor_packet_seen_||!packet||!registry_row(owner,id,instance)||entered_.empty()||entered_.back()!=id){actor_fault();return;}
+        actor_packet_seen_=true;actor_packet_=packet;actor_instance_=instance;
+    }
+    void actor_state_end(const void* packet,std::uint16_t id,std::uintptr_t instance,
+                         std::uint32_t end,std::uint16_t holder)noexcept{
+        if(!open_||!actor_packet_)return;
+        if(packet!=actor_packet_){
+            if(instance==actor_instance_)actor_fault(); // same actor, reentrant different packet
+            return;
+        }
+        if(id!=0||instance!=actor_instance_||actor_state_||end<4){actor_fault();return;}
+        actor_state_=ActorStateBoundary{end,0,holder};
+    }
+    void actor_packet_end(const void* owner,std::uint16_t id,std::uintptr_t instance,const void* packet,std::uint32_t size)noexcept{
+        if(!open_||id!=0||scope_.actor!=id)return;
+        if(actor_packet_fault_||!actor_packet_seen_||actor_packet_complete_||owner!=owner_||
+           packet!=actor_packet_||instance!=actor_instance_||!actor_state_||actor_state_->native_end>size){actor_fault();return;}
+        actor_state_->packet_size=size;actor_packet_complete_=true;actor_packet_=nullptr;actor_instance_=0;
+    }
     void child_save(const void* owner,std::uint16_t parent,std::uintptr_t parent_instance,std::uint16_t child,
                     std::uintptr_t child_instance,bool save)noexcept{
         const auto row=registry_row(owner,parent,parent_instance);if(!row)return;
@@ -414,7 +449,9 @@ public:
         try{
             if(!data||n>512u*1024u*1024u||end_>n)return {};
             const auto* p=static_cast<const std::uint8_t*>(data);detail::View root{p,n};auto f=std::make_shared<Sample>();
-            f->party=scope_;f->clock=clock;bool roster=false,book=false;
+            f->party=scope_;f->clock=clock;
+            if(actor_packet_complete_&&!actor_packet_fault_)f->actor_state=actor_state_;
+            bool roster=false,book=false;
             for(unsigned i=0;root.n;++i){std::uint32_t t{};detail::View v{};
                 if(i>=64||!root.next(t,v))return {};
                 if(t==2){if(roster||!detail::objects(v,expected,*f))return {};roster=true;}
@@ -439,6 +476,16 @@ inline void stock_root_redundant(const void* owner,std::uint16_t id,std::uintptr
 }
 inline void stock_object_enter(const void* owner,std::uint16_t id,std::uintptr_t instance)noexcept{
     if(active)active->object_enter(owner,id,instance);
+}
+inline void stock_actor_packet_begin(const void* owner,std::uint16_t id,std::uintptr_t instance,const void* packet)noexcept{
+    if(active)active->actor_packet_begin(owner,id,instance,packet);
+}
+inline void stock_actor_state_end(const void* packet,std::uint16_t id,std::uintptr_t instance,
+                                  std::uint32_t end,std::uint16_t holder)noexcept{
+    if(active)active->actor_state_end(packet,id,instance,end,holder);
+}
+inline void stock_actor_packet_end(const void* owner,std::uint16_t id,std::uintptr_t instance,const void* packet,std::uint32_t size)noexcept{
+    if(active)active->actor_packet_end(owner,id,instance,packet,size);
 }
 inline void stock_child_save(const void* owner,std::uint16_t parent,std::uintptr_t parent_instance,std::uint16_t child,
                              std::uintptr_t child_instance,bool save)noexcept{

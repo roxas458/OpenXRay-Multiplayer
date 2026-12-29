@@ -932,6 +932,7 @@ public:
                    d.lacks!=(materials?std::vector<std::string>{}:std::vector<std::string>{"jup_b200_tech_materials_started"}))return false;
             }
             if(rule->split_flags()&&(!d.have.empty()||!d.lacks.empty()))return false;
+            if(rule->twisted()&&(!d.have.empty()||!d.lacks.empty()))return false;
             // Keep the entire original authored terminal list exact even
             // inside Gate (or both authored gives, for the split hand-in);
             // matching a topic ID cannot authorize other effects.

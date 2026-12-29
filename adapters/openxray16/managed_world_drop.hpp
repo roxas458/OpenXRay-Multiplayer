@@ -58,6 +58,21 @@ inline std::optional<personal::State> project_ruck_drop(const personal::State& b
     if(!--at->count)after.items.erase(at);
     return pending_inventory::managed_checkpoint_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
 }
+// The existing retail factory can reliably materialize these pristine
+// passive objects, not arbitrary worn/modified gear or activated detectors.
+inline bool public_passive_gear(const personal::Item& row)noexcept{
+    return remote_native_gift::public_gear_row(row)&&row.condition==1000&&
+        personal::condition_float(row)==std::optional<float>{1.f};
+}
+inline std::optional<personal::State> project_passive_gear_drop(const personal::State& before,personal::Kind kind){
+    if((kind!=personal::Kind::jacket&&kind!=personal::Kind::echo)||before.detector||before.native_worn||
+       !pending_inventory::managed_state(before)||count_kind(before,kind)!=1)return {};
+    auto after=before;
+    const auto at=std::find_if(after.items.begin(),after.items.end(),[&](const auto& row){return row.kind==kind;});
+    if(at==after.items.end()||!public_passive_gear(*at)||at->id==before.hand||at->id==before.outfit||at->id==before.detector||at->id==before.belt)return {};
+    after.items.erase(at);
+    return pending_inventory::managed_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
+}
 // Deliberately separate from the consuming debit allowlist. Only one actual
 // passive pristine jacket may be handed into normal public stock custody.
 inline std::optional<personal::State> project_jacket(const personal::State& before){

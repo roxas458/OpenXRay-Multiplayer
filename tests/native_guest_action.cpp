@@ -1211,7 +1211,15 @@ int main(){
     ground_before.extended={true,{1,2,1,1}};ground_before.extended_mask=15;
     CHECK(ri::restricted(ground_before));
     CHECK(ri::deferred(na::Verb::drop_medkit)&&ri::deferred(na::Verb::drop_bandage)&&ri::deferred(na::Verb::drop_bread)&&ri::deferred(na::Verb::pickup_bread));
-    CHECK(!ri::supported(na::Verb::drop_jacket)&&!ri::supported(na::Verb::drop_echo));
+    CHECK(ri::supported(na::Verb::drop_jacket)&&ri::supported(na::Verb::drop_echo));
+    CHECK(ri::deferred(na::Verb::drop_jacket)&&ri::deferred(na::Verb::drop_echo));
+    CHECK(ri::available(na::Verb::drop_jacket,drop_ready_new)&&ri::available(na::Verb::drop_echo,echo_drop_ready));
+    CHECK(ri::follows(jacket_drop_intent,ri::receipt(ack,99,drop_applied_new),drop_ready_new));
+    CHECK(ri::follows(echo_drop_intent,ri::receipt(ack,101,echo_dropped),echo_drop_ready));
+    auto wrong_gear_drop=drop_applied_new;++wrong_gear_drop.medkits;
+    CHECK(!ri::follows(jacket_drop_intent,ri::receipt(ack,99,wrong_gear_drop),drop_ready_new));
+    wrong_gear_drop=echo_dropped;wrong_gear_drop.native_echo_drop=false;
+    CHECK(!ri::follows(echo_drop_intent,ri::receipt(ack,101,wrong_gear_drop),echo_drop_ready));
     auto ground_after=ground_before;ground_after.status=na::Status::applied;--ground_after.medkits;
     CHECK(ri::follows({ack,na::Verb::drop_medkit,201},ri::receipt(ack,201,ground_after),ground_before));
     --ground_after.bandages;CHECK(!ri::follows({ack,na::Verb::drop_medkit,201},ri::receipt(ack,201,ground_after),ground_before));

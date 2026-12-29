@@ -569,6 +569,57 @@ int main(){
             CHECK(deferred.shared_handoff_ready(*owner)&&!deferred.claim_shared_handoff(*owner,cardan.scope,cardan.journal,delivered,cardan.bags.host.items,now));
         }
 
+        // Original Beard sale and returned twisted artifact: preserve the
+        // actual flag-bearing speaker and all authored original flags.
+        // Physical object/paid task/wallet verification remains native.
+        for(const auto* topic:{"zat_a2_linker_b14_quest_sell_artefact","zat_a2_linker_b14_quest_done"}){
+            const auto* rule=stock_shared_turnin::find(topic);CHECK(rule&&rule->twisted()&&rule->paid);
+            auto beard=generic;int artifact=0,secondary_index=0,secondary_data=0,third_index=0,third_data=0;
+            const bool member=rule->member_receipt();const std::string first=rule->gives[0],id=rule->topic;
+            sd::Strings have,lacks;
+            for(const auto* flag:rule->have)if(flag)have.emplace_back(flag);
+            for(const auto* flag:rule->lacks)if(flag)lacks.emplace_back(flag);
+            beard.graph={id,"",0,have,lacks,{rule->condition},{
+                {"0",id+"_0","Here is the artifact",{},{},{},member?first:"",{"1"},false,rule->action},
+                {"1",id+"_1","Thanks",{},{},{},member?"":first,{},false}
+            }};
+            if(!member)beard.graph.nodes[1].more_info={rule->gives[1],rule->gives[2]};
+            beard.eligible={"0","1"};beard.info_reads.clear();
+            for(const auto& flag:have)beard.info_reads[flag]=true;
+            for(const auto& flag:lacks)beard.info_reads[flag]=false;
+            for(const auto* flag:rule->gives)if(flag)beard.info_reads[flag]=false;
+            beard.bags.host.items={{30,&artifact,1.0f}};
+            beard.bags.guest.custody=personal::State{};beard.bags.guest.custody->money=beard.bags.guest.money;
+            beard.bags.guest.read_only_custody=true;
+            beard.reviewed={{"",{{"stock_shared_turnin:"+std::to_string(beard.scope.npc)+":30",true}}}};
+            tq::Definition receipt{member?tq::Kind::story:tq::Kind::story_sequence,id,rule->terminal(),first,{},{},
+                member?"Here is the artifact":"Thanks",{},{},{},
+                {"fixture","fixture",member?"pure_original_info":"pure_original_info_sequence",first,"0"}};
+            receipt.story_info=effect.story_info;receipt.passive_roots=std::vector<tq::PassiveRoot>{};
+            if(!member)receipt.story_additions={{rule->gives[1],{&secondary_index,&secondary_data,{}}},{rule->gives[2],{&third_index,&third_data,{}}}};
+            beard.effects={{rule->terminal(),receipt}};
+            CHECK(sd::shared_turnin_shape(beard.graph)&&sd::registry_source_topic(beard.graph)&&sd::valid(beard));
+            sd::Session turnin;const auto offered=turnin.begin(beard,now);CHECK(offered);
+            const auto take=turnin.choose(beard,offered->token,"0",now);
+            CHECK(take&&take->quest&&take->quest->phrase==rule->terminal()&&take->quest->give_info==first&&
+                take->quest->story_additions.size()==(member?0u:2u)&&take->npc_reply=="Thanks"&&!take->next);
+            auto wrong=beard;wrong.bags.host.items.clear();CHECK(!sd::valid(wrong));
+            wrong=beard;wrong.graph.nodes[0].action="unknown_action";CHECK(!sd::shared_turnin_shape(wrong.graph)&&!sd::valid(wrong));
+            wrong=beard;wrong.info_reads[first]=true;CHECK(!sd::valid(wrong));
+            wrong=beard;wrong.effects.clear();sd::Session unavailable;CHECK(!unavailable.begin(wrong,now));
+            tq::Gate deferred;
+            const tq::Snapshot before{beard.scope,receipt,beard.journal,beard.bags};
+            const auto offer=deferred.publish(before,now);CHECK(offer);
+            const auto owner=deferred.take(offer->token,before,now);CHECK(owner);
+            CHECK(deferred.begin_shared_handoff(*owner,before,beard.bags.host.items,now));
+            CHECK(!deferred.claim_shared_handoff(*owner,beard.scope,beard.journal,beard.bags,beard.bags.host.items,now));
+            auto delivered=beard.bags;delivered.host.items.clear();++delivered.host.modify_frame;
+            auto minted=delivered;minted.host.money+=3000;
+            CHECK(!deferred.claim_shared_handoff(*owner,beard.scope,beard.journal,minted,beard.bags.host.items,now));
+            CHECK(deferred.claim_shared_handoff(*owner,beard.scope,beard.journal,delivered,beard.bags.host.items,now));
+            CHECK(deferred.shared_handoff_ready(*owner)&&!deferred.claim_shared_handoff(*owner,beard.scope,beard.journal,delivered,beard.bags.host.items,now));
+        }
+
         // One pinned registry topic uses the host's actual level and surge state.
         // Another original condition is read even on an already-masked answer.
         auto conditioned=generic;

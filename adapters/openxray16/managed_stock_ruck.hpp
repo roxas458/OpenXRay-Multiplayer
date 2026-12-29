@@ -679,6 +679,13 @@ public:
         const auto& u=units_[pending_->index];
         return u.entity->ID!=key.id&&static_cast<const CSE_Abstract*>(u.entity.get())!=key.entity;
     }
+    bool distinct_public_gear(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
+        const world_drop::Key& key,const Exact& actual,const Own& owned)const{
+        if(!world_drop::public_passive_gear(row)||!world_drop::valid(key)||key.kind!=row.kind||!key.birth.same(born)||
+           !key.bag.same(identity_.mark())||!host_gear_escrow_matches(receipt,row,born,actual,owned))return false;
+        const auto& u=units_[pending_->index];
+        return u.entity->ID!=key.id&&static_cast<const CSE_Abstract*>(u.entity.get())!=key.entity;
+    }
     bool host_ammo_escrow_matches(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
         const Exact& actual,const Own& owned)const{
         if(!pending_||pending_->host_gear||!remote_native_gift::public_ammo_row(row)||!(pending_->host_ammo==std::optional<personal::Item>{row})||

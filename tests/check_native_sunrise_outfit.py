@@ -29,14 +29,14 @@ ordered(stock,"Config", "OutfitSection> section","jacket_recipe::section_for(sec
 assert "++passive_jacket>1||!managed_supply::jacket_recipe::owned_item" in read(a+"pending_inventory_activation.hpp")
 ground=read(a+"ground_loot_native.inc")
 ordered(ground,"ordinary_jacket_source","section_for(value)","jacket_native::config(value)","get_artefact_count()!=config->artefacts",
-        "cop_equipment::ordinary(personal::Kind::jacket","begin_pickup","ordinary_jacket_source(*obj,*kit,at,outfit)",
+        "cop_equipment::ordinary(personal::Kind::jacket","begin_pickup","ordinary_jacket_source(*obj,*kit,at,this_outfit)",
         "ordinary_jacket_source(*selected,*item,checked,outfit)","source.outfit=outfit","selected->DestroyObject()",
         "poll_pickup","jacket_class({},k.outfit)","cop_equipment::removed")
 registry=read(a+"remote_inventory_registry.inc")
 ordered(registry,"jacket_native::config(personal::OutfitSection::sunrise)","value.jacket_pickup_available",
         "sunrise_pickup_source","remote_inventory_pickup_begin","OutfitSection::sunrise","bag.can_pickup",
-        "begin_pickup(*r.participant->actor_,mark,kind,{},outfit)","key->outfit!=outfit","remote_inventory_pickup_step",
-        "grant_removed_supply","if(key.outfit||(key.kind==personal::Kind::jacket&&key.host_ruck&&!key.host_ruck->parent))","bag.capture","same_independent_equipment_peers","journal().credited",
+        "begin_pickup(*r.participant->actor_,mark,kind,{},outfit,either_outfit)","key->outfit!=outfit","remote_inventory_pickup_step",
+        "grant_removed_supply","if(key.kind==personal::Kind::jacket)","bag.capture","same_independent_equipment_peers","journal().credited",
         "note_sunrise_pickup","remote_inventory_capture","native_jacket_pickup=true")
 handoff=read(a+"managed_supply_checkpoint.hpp")
 ordered(handoff,"sunrise_pickup_source","note_sunrise_pickup","world_pickup::project(before,key)",

@@ -1977,8 +1977,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     if(!compatible(*d,*view)||!sd::terminal_close_effect(n,*d))continue;
                 }
                 else if(const auto* shared=stock_shared_turnin::find(frame.graph.id);
-                        shared&&shared->blackbox()&&shared->accepts_terminal(n.id)&&
-                        n.action==shared->action&&sd::shared_turnin_shape(frame.graph)&&source_derived&&!roles->at(n.id)){
+                        shared&&shared->accepts_terminal(n.id)&&
+                        n.action==shared->action&&sd::shared_turnin_shape(frame.graph)&&source_derived&&
+                        ((shared->blackbox()&&!roles->at(n.id))||
+                         (shared->member_receipt()&&roles->at(n.id)&&sd::pure_closing_replies(frame.graph,n)))){
                     // The actual original blackbox action is not a
                     // personal supply debit nor an arbitrary callback.
                     // It may be offered only via the deferred canonical

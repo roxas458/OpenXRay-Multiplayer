@@ -11,7 +11,7 @@ def ordered(s,*tokens):
 ordered(fn,"actor.cam_FirstEye()->Direction()","eye.direction.mul(1.f/len)","Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth",
         "!std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f","direct.O&&smart_cast<CInventoryItem*>(direct.O)","direct_item=direct.O",
         "if(direct_item&&obj!=direct_item)continue;", "auto* kit=smart_cast<CInventoryItem*>(obj)",
-        "ordinary_weapon_source(*obj,*kit,at):ordinary_ammo_source(*obj,*kit,at)","ordinary_jacket_source(*obj,*kit,at,outfit)",
+        "ordinary_weapon_source(*obj,*kit,at):ordinary_ammo_source(*obj,*kit,at)","ordinary_jacket_source(*obj,*kit,at,this_outfit)",
         "ordinary_echo_source(*obj,*kit,at)","ordinary_medusa_source(*obj,*kit,at)",
         "public_server(*obj)","e->m_story_id!=INVALID_STORY_ID","exact_cop_food","geom::visible",
         "if(selected||list.net_Find(obj->ID())!=obj)return {};","selected=obj;entity=e;position=at;chosen_weapon=this_weapon;",

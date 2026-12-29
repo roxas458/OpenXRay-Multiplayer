@@ -109,6 +109,7 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         value.native_bandage_before=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
         value.jacket_pickup_available=value.native_jacket_pickup=false;
+        value.jacket_drop_available=value.echo_drop_available=value.native_jacket_drop=value.native_echo_drop=false;
         value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
         value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=value.native_medusa_belt=value.native_medusa_unbelt=false;
         value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;

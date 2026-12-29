@@ -422,7 +422,7 @@ public:
                     journal_view::tr(ru,"Repair (radio operator): ",u8"Ремонт (связист): ");
                 const std::string label=quote?std::string(repair_label)+std::to_string(quote->price)+journal_view::tr(ru," RU",u8" руб."):
                     native_guest_action::consume_verb(verb)||verb==V::use_medkit||verb==V::use_bandage?journal_view::tr(ru,"Use one",u8"Использовать"):
-                    remote_native_inventory::drop_supply(verb)?journal_view::tr(ru,"Drop one",u8"Выбросить 1 шт."):
+                    (remote_native_inventory::drop_supply(verb)||remote_native_inventory::drop_equipment(verb))?journal_view::tr(ru,"Drop one",u8"Выбросить 1 шт."):
                     verb==V::reload_pm?journal_view::tr(ru,"Reload",u8"Перезарядить"):
                     verb==V::holster_pm?journal_view::tr(ru,"Holster",u8"Убрать"):
                     verb==V::deactivate_jacket||verb==V::deactivate_echo||verb==V::unbelt_medusa?journal_view::tr(ru,"Unequip",u8"Снять"):

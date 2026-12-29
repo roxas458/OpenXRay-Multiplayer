@@ -55,3 +55,32 @@ ordered(patched,'game->get_entity_from_eid(id_entity)','if (!e_entity)','if (0xf
         'game->OnTouch(id_parent, id_entity, bForced)','e_entity->ID_Parent = id_parent','SendBroadcast')
 assert patched.count('locked_public_take')==1
 print('REMOTE_EQUIPPED_PUBLIC_DROP_ESCROW_OK exact physically distinct public CSE remains locked through native debit and all-party readback; six ordinary worn drops only')
+
+# Retail passive gear uses original class-specific birth and true native
+# physical scene; source retirement precedes Handoff and take unlock.
+ordered(b,'cop_gear_drop_ready','public_passive_gear','host_credit_recipe','protected_section','OXRMP_OriginalMedkitTakeCallback',
+    'begin_cop_gear_drop','cop_gear_drop_ready(row,true)','stock_spawn_owner','CALifeSimulator__spawn_item2(spawn_owner',
+    'item->ID_Parent!=UINT16_MAX','registry.object(item->ID,true)!=item','cop_equipment::ordinary(row.kind,*item)',
+    'dynamic_cast<const CSE_ALifeItemCustomOutfit*>','dynamic_cast<const CSE_ALifeItemDetector*>','ready_promoted','wd::journal().begin',
+    'poll_cop_gear_drop','journal.pending','registry.object(key.id,true)','ordinary_jacket_source(*obj,*item,at,row.native_outfit)',
+    'ordinary_echo_source(*obj,*item,at)','within_cm','SourceKind::retail_jacket','SourceKind::retail_echo','confirm_loose_gear','return S::applied')
+ordered(ruck,'distinct_public_gear','public_passive_gear(row)','host_gear_escrow_matches','u.entity->ID!=key.id','static_cast<const CSE_Abstract*>(u.entity.get())!=key.entity')
+ordered(g,'remote_inventory_drop_begin','project_passive_gear_drop','cop_gear_drop_ready(*item)','begin_host_gear_withdrawal','host_gear_escrow_matches',
+    'begin_cop_gear_drop','restore_withdrawal','distinct_public_gear','inventory_drop.emplace','remote_inventory_drop_step','distinct_public_gear',
+    'poll_cop_gear_drop','begin_escrow_retirement','commit_host_gear_escrow','bag.capture','private_bag_edition','note_host_gear_credit',
+    'remote_inventory_capture','finish_escrow_retirement','native_jacket_drop','native_echo_drop')
+ordered(ledger,'public_passive_gear','public_gear_row','condition_float(row)','project_passive_gear_drop','before.detector','before.native_worn',
+    'public_passive_gear(*at)','at->id==before.hand','at->id==before.outfit','after.items.erase')
+ordered(g,'remote_inventory_pickup_begin','either_outfit','candidate(personal::OutfitSection::sunrise)','candidate({})',
+    'begin_pickup(*r.participant->actor_,mark,kind,{},outfit,either_outfit)','!either_outfit&&key->outfit!=outfit',
+    'remote_inventory_pickup_step','note_novice_pickup')
+ordered(b,'begin_pickup','direct_item','if(direct_item&&obj!=direct_item)','this_outfit','ordinary_jacket_source(*obj,*kit,at,this_outfit)',
+    'if(selected||list.net_Find(obj->ID())!=obj)','chosen_outfit=this_outfit','outfit=chosen_outfit','ordinary_jacket_source(*selected,*item,checked,outfit)')
+ordered(wire,'drop_equipment','na::jacket_drop_verb(op)||na::echo_drop_verb(op)','jacket_drop_receipt_follows','projected.jacket_carried=false',
+    'echo_drop_receipt_follows','projected.echo_carried=false','same_bag(projected,reply.value)')
+ordered(net,'value.jacket_drop_available=value.echo_drop_available=false','ri::same_bag','value.jacket_drop_available=inv.stamp->value.jacket_drop_available',
+    'value.echo_drop_available=inv.stamp->value.echo_drop_available')
+assert 'value.jacket_drop_available=value.echo_drop_available=value.native_jacket_drop=value.native_echo_drop=false;' in guestnet
+menu=read('core/include/oxrmp/remote_bag_action.hpp');ordered(menu,'case Kind::jacket','!image.outfit&&!image.detector','condition_float(*row)','add(Verb::drop_jacket)',
+    'case Kind::echo','!image.outfit&&!image.detector','add(Verb::drop_echo)')
+print('REMOTE_COP_PASSIVE_GEAR_DROP_SOURCE_OK actual original factory outfit/detector birth, exact source retirement and native scene, signed actions/novice reacquisition; no worn or altered gear')

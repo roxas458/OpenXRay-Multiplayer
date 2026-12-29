@@ -405,7 +405,7 @@ inline bool kovalsky_shape(const Graph& g){
 inline bool shared_turnin_shape(const Graph& g){
     const auto* r=stock_shared_turnin::find(g.id);if(!r)return false;
     const auto list=[](const auto& a){std::vector<std::string> out;for(const auto* raw:a)if(raw)out.emplace_back(raw);return out;};
-    const auto gives=list(r->gives);const auto* root=g.get("0");const auto* reply=g.get(r->terminal());
+    const auto gives=list(r->gives);const auto* root=g.get("0");const auto* reply=g.get(r->member_receipt()?"1":r->terminal());
     const auto plain=[&](const Node& n){return n.have.empty()&&n.lacks.empty()&&n.conditions.empty()&&!n.finalizer&&n.disable.empty()&&n.text==g.id+"_"+n.id;};
     if(r->blackbox()){
         // The original XML's isolated empty dummy 1121 is omitted by the
@@ -430,6 +430,8 @@ inline bool shared_turnin_shape(const Graph& g){
        !plain(*reply)||!reply->next.empty()||!reply->action.empty()||!reply->more_actions.empty()||gives.empty())return false;
     if(r->split_flags())return !r->bundle()&&gives.size()==2&&root->info==gives[0]&&root->more_info.empty()&&
         reply->info==gives[1]&&reply->more_info.empty();
+    if(r->member_receipt())return !r->bundle()&&gives.size()==1&&root->info==gives.front()&&
+        root->more_info.empty()&&!info_effect(*reply);
     if(info_effect(*root)||reply->info!=gives.front()||
        reply->more_info!=std::vector<std::string>(gives.begin()+1,gives.end()))return false;
     if(r->bundle()){
@@ -1634,8 +1636,10 @@ inline bool valid(const Frame& f){
             }else if(!parity->at(id))return false;
         }else if(!n->action.empty()){
             const auto* handin=stock_shared_turnin::find(f.graph.id);
-            if(!handin||!handin->blackbox()||!handin->accepts_terminal(id)||parity->at(id)||
-               !f.scope.managed||f.registry_source.empty()||!shared_turnin_shape(f.graph)||
+            const bool original_handoff=handin&&handin->accepts_terminal(id)&&
+                ((handin->blackbox()&&!parity->at(id))||
+                 (handin->member_receipt()&&parity->at(id)&&pure_closing_replies(f.graph,*n)));
+            if(!original_handoff||!f.scope.managed||f.registry_source.empty()||!shared_turnin_shape(f.graph)||
                n->action!=handin->action||!tq::registry_pure_effect(d))return false;
         }
     }
@@ -1738,7 +1742,7 @@ class Session final{
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable(f,n,memo);
         if(shared_turnin_shape(f.graph)){
-            const auto* rule=stock_shared_turnin::find(f.graph.id);const auto* reply=f.graph.get(rule->terminal());
+            const auto* rule=stock_shared_turnin::find(f.graph.id);const auto* reply=f.graph.get(rule->member_receipt()?"1":rule->terminal());
             if(rule->blackbox()){
                 const auto* chosen=n.id=="0"?npc_after(f,n):nullptr;
                 return chosen&&rule->accepts_terminal(chosen->id)&&f.effects.count(chosen->id)==1&&

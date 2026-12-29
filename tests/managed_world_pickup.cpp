@@ -579,6 +579,19 @@ int main(){
             CHECK(!managed_supply::world_drop::project_ruck_drop(source,protected_kind));
         auto passive=source;passive.outfit=0;passive.native_worn.reset();passive.belt=0;
         CHECK(managed_supply::world_drop::project_ruck_drop(passive,personal::Kind::medkit));
+        namespace wd=managed_supply::world_drop;
+        auto pristine=passive;
+        for(auto& row:pristine.items)if(row.kind==personal::Kind::jacket)CHECK(personal::exact_jacket_condition(row,1.f));
+        const auto spare=wd::project_passive_gear_drop(pristine,personal::Kind::jacket);CHECK(spare);
+        auto unchanged=*spare;unchanged.items=pristine.items;CHECK(unchanged==pristine);
+        CHECK(!wd::project_passive_gear_drop(source,personal::Kind::jacket)); // worn never forced off
+        CHECK(!wd::project_passive_gear_drop(echo,personal::Kind::echo)); // active detector
+        CHECK(!wd::project_passive_gear_drop(pristine,personal::Kind::medusa));
+        auto used=pristine;for(auto& row:used.items)if(row.kind==personal::Kind::jacket)CHECK(personal::exact_jacket_condition(row,.8f));
+        CHECK(!wd::project_passive_gear_drop(used,personal::Kind::jacket)); // no repair-by-dropping
+        auto passive_echo=echo;passive_echo.detector=0;
+        const auto echo_ground=wd::project_passive_gear_drop(passive_echo,personal::Kind::echo);CHECK(echo_ground);
+        unchanged=*echo_ground;unchanged.items=passive_echo.items;CHECK(unchanged==passive_echo);
         const auto worn_ammo=p::project_ruck_pickup(source,personal::Kind::ammo,{},{},box);CHECK(worn_ammo);
         const auto* acquired_box=p::acquired_ammo(source,*worn_ammo);CHECK(acquired_box&&acquired_box->count==box.count&&acquired_box->native_ammo==box.native_ammo);
         CHECK(!p::project_ruck_pickup(*worn_ammo,personal::Kind::ammo,{},{},box));

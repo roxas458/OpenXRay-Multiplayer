@@ -34,10 +34,15 @@ inline std::vector<Verb> choices(const rb::Image& image,const na::Outcome& actua
         for(unsigned n=0;n<na::extended_kinds.size();++n)if(row->kind==na::extended_kinds[n]&&unique&&actual.extended.known&&row->count==actual.extended.counts[n]){
             add(na::consume_action(n));add(na::extended_action(n,true));break;}
         break;
-    case Kind::jacket:if(unique&&actual.jacket_known&&actual.jacket_carried&&(row->id==image.outfit)==actual.jacket_active)
-        add(actual.jacket_active?Verb::deactivate_jacket:Verb::activate_jacket);break;
-    case Kind::echo:if(unique&&actual.echo_known&&actual.echo_carried&&(row->id==image.detector)==actual.echo_active)
-        add(actual.echo_active?Verb::deactivate_echo:Verb::activate_echo);break;
+    case Kind::jacket:if(unique&&actual.jacket_known&&actual.jacket_carried&&(row->id==image.outfit)==actual.jacket_active){
+        add(actual.jacket_active?Verb::deactivate_jacket:Verb::activate_jacket);
+        if(!image.outfit&&!image.detector&&row->count==1&&row->condition==1000&&
+            personal::condition_float(*row)==std::optional<float>{1.f})add(Verb::drop_jacket);
+    }break;
+    case Kind::echo:if(unique&&actual.echo_known&&actual.echo_carried&&(row->id==image.detector)==actual.echo_active){
+        add(actual.echo_active?Verb::deactivate_echo:Verb::activate_echo);
+        if(!image.outfit&&!image.detector&&row->count==1&&row->condition==1000&&!row->condition_bits)add(Verb::drop_echo);
+    }break;
     case Kind::medusa:if(unique&&actual.medusa_known&&actual.medusa_carried&&(row->id==image.belt)==actual.medusa_belt_active)
         add(actual.medusa_belt_active?Verb::unbelt_medusa:Verb::belt_medusa);break;
     case Kind::pm:case Kind::weapon:{

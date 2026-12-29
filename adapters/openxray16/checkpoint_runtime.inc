@@ -7,6 +7,7 @@
 #include "GametaskManager.h"
 #include "xrServerEntities/clsid_game.h"
 #include "stock_story_actor_identity.hpp"
+#include "original_surge_task_adapter_native.hpp"
 #include "checkpoint_options.hpp"
 #include "checkpoint_transport.hpp"
 #include "oxrmp/checkpoint_state.hpp"
@@ -116,7 +117,18 @@ std::optional<native_arrival_writer::Live> arrival_live(){
         for(TASK_OBJECTIVE_ID i=0;i<n;++i){const auto& ob=task->Objective(i);phase.objectives.push_back({&ob,static_cast<std::uint32_t>(ob.GetTaskState()),ob.m_ReceiveTime,ob.m_FinishTime});}
         tasks.push_back(std::move(phase));
     }
-    aw::Owner owner{{world,s.epoch,s.exit->level,story->ID,{1}},*campaign,native::ground_generation(),&Level(),&host,g_actor,story,&registry,&manager,canonical,std::move(tasks)};
+    const auto actor_state_kind=story->m_tClassID==stock_story_actor_identity::retail_clsid?aw::ActorStateKind::retail_script:aw::ActorStateKind::direct;
+    if(actor_state_kind==aw::ActorStateKind::retail_script){
+        // Original script-backed actor's native STATE holder is followed by
+        // a real bool and original save-marker count, not another native field.
+        // Verify exact mounted resources; the actual one-pass base boundary
+        // additionally proves that no substituted/truncated wrapper was used.
+        constexpr original_surge_task::cop::Pin actor_pin{5513,{{0x01,0x77,0x7d,0xd7,0x7a,0xe8,0x53,0xc6,0x37,0x4c,0x75,0xa0,0xe2,0xbf,0xb1,0x58,0x96,0x36,0xd6,0xca}},UINT64_C(0x2b900d464941cf20)};
+        constexpr original_surge_task::cop::Pin marker_pin{23059,{{0x84,0x0c,0x15,0xba,0x7d,0x40,0xdc,0xaf,0xbf,0x67,0x5b,0x59,0xc4,0xa1,0x0f,0xc0,0x36,0x07,0x70,0xdb}},UINT64_C(0x161d673d2305c7bd)};
+        if(!original_surge_task::cop_resource("$game_scripts$","se_actor.script",actor_pin)||
+           !original_surge_task::cop_resource("$game_scripts$","_g.script",marker_pin))return {};
+    }
+    aw::Owner owner{{world,s.epoch,s.exit->level,story->ID,{1}},*campaign,native::ground_generation(),&Level(),&host,g_actor,story,&registry,&manager,canonical,std::move(tasks),actor_state_kind};
     const auto section=checkpoint_file::fingerprint(story->s_name.c_str(),story->s_name.size());
     const aw::Place place{story->ID,section,story->m_tGraphID,story->m_tNodeID,{story->o_Position.x,story->o_Position.y,story->o_Position.z},
         {story->o_Angle.x,story->o_Angle.y,story->o_Angle.z}};

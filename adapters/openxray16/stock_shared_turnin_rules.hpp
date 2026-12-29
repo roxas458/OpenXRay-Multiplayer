@@ -2,7 +2,7 @@
 #include <array>
 #include <string_view>
 namespace oxrmp::stock_shared_turnin {
-// Authored shared quest PDA hand-ins before original terminal info lists.
+// Authored shared quest hand-ins before their original ordered info lists.
 // The Azot main-story package is a single ordered three-document exchange. No
 // personal supply, arbitrary Lua selector or caller-provided item ID.
 struct Rule{
@@ -12,7 +12,11 @@ struct Rule{
     std::array<const char*,2> extra_actions{},extra_items{};
     constexpr bool bundle()const noexcept{return extra_items[0]!=nullptr;}
     constexpr unsigned item_count()const noexcept{return bundle()?3u:1u;}
-    constexpr const char* terminal()const noexcept{return bundle()?"3":"1";}
+    constexpr bool twisted()const noexcept{return std::string_view(item)=="af_quest_b14_twisted";}
+    constexpr bool member_receipt()const noexcept{return std::string_view(topic)=="zat_a2_linker_b14_quest_sell_artefact";}
+    // The original sale gives its paid-task flag on the member's line,
+    // then has one pure reply. Do not invent a flag on the NPC answer.
+    constexpr const char* terminal()const noexcept{return member_receipt()?"0":bundle()?"3":"1";}
     constexpr bool blackbox()const noexcept{return std::string_view(topic)=="jup_b217_stalker_tech_blackbox";}
     // Cardan's authored first-spoken info only closes that same topic. The
     // real terminal world signal follows it after verified document custody.
@@ -21,7 +25,7 @@ struct Rule{
     constexpr bool accepts_terminal(std::string_view id)const noexcept{return id==terminal()||(blackbox()&&id=="2");}
 
 };
-inline constexpr std::array<Rule,5> rules{{
+inline constexpr std::array<Rule,7> rules{{
     {"zat_b22_barmen_about_vampire_actor4","dialogs_zaton.zat_b22_actor_has_proof","dialogs_zaton.zat_b22_transfer_proof","zat_b22_medic_pda","zaton","zat_a2_stalker_barmen","stalker","zat_b38_disappearance_stalkers",
      {"zat_b38_disappearance_stalkers_tell_barmen_about_medic_give","zat_b22_actor_has_proof"},{"zat_b22_medic_story_talked","zat_b22_barmen_gave_reward"},{"zat_b22_barmen_gave_reward",nullptr},1592,1594,1596,1598,true},
     {"jup_b6_scientist_biochemist_anomalous_plant","dialogs_jupiter.actor_has_plant","dialogs_jupiter.actor_relocate_plant","jup_b206_plant","jupiter","jup_b6_scientist_biochemist","ecolog","jup_b206_anomalous_grove",
@@ -32,7 +36,11 @@ inline constexpr std::array<Rule,5> rules{{
     {"jup_b217_stalker_tech_blackbox","dialogs_jupiter.if_actor_has_jup_b9_blackbox","dialogs_jupiter.give_jup_b9_blackbox","jup_b9_blackbox","jupiter","jup_b217_stalker_tech","stalker","jup_b9_heli_1_crash",
      {"jup_b9_heli_1_searched",nullptr},{"jup_b9_blackbox_decrypting",nullptr},{"jup_b9_blackbox_decrypting",nullptr},996,998,975,978,false},
     {"zat_b3_stalker_tech_produce_62_end","dialogs_zaton.if_actor_has_zat_a23_gauss_rifle_docs","dialogs_zaton.give_zat_a23_gauss_rifle_docs","zat_a23_gauss_rifle_docs","zaton","zat_a2_stalker_mechanic","stalker","pri_a17_task_find_gauss_rifle",
-     {},{"zat_b3_actor_give_documents"},{"zat_b3_actor_give_documents","zat_a23_produce_62_bring_documentation"},1300,1302,1292,1294,false}
+     {},{"zat_b3_actor_give_documents"},{"zat_b3_actor_give_documents","zat_a23_produce_62_bring_documentation"},1300,1302,1292,1294,false},
+    {"zat_a2_linker_b14_quest_sell_artefact","dialogs_zaton.actor_has_artefact","dialogs_zaton.zat_b14_transfer_artefact","af_quest_b14_twisted","zaton","zat_a2_stalker_barmen","stalker","zat_b14_learn_about_strange_occurrence",
+     {"zat_a2_linker_b14_quest_strange_item_told"},{"zat_b14_quest_sell_artefact"},{"zat_b14_give_item_linker"},226,228,220,224,true},
+    {"zat_a2_linker_b14_quest_done","dialogs_zaton.actor_has_artefact","dialogs_zaton.zat_b14_transfer_artefact","af_quest_b14_twisted","zaton","zat_a2_stalker_barmen","stalker","zat_b14_learn_about_strange_occurrence",
+     {"zat_b14_take_item","zat_b14_recon_place"},{"zat_a2_linker_b14_quest_strange_item_done"},{"zat_b14_give_item_linker","zat_a2_linker_b14_quest_strange_item_done","zat_a2_linker_b14_quest_strange_item_lost_artefact"},226,228,220,224,true}
 }};
 inline const Rule* find(std::string_view topic){for(const auto& r:rules)if(topic==r.topic)return &r;return nullptr;}
 }

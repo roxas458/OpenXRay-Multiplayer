@@ -87,7 +87,7 @@ for token in ('jup_b217_stalker_tech_main_info','jup_a9_conservation_info','jup_
     assert token in rules,token
 for token in ('extra_actions','more_actions','shared_turnin_shape(g)','rule->bundle()&&n.id=="2"'):
     assert token in graph,token
-for token in ('std::vector<Unit> units','stock_quest_pickup::exact_active_root(r.task)','trace::observe_registered_pair','weight+=x->item->Weight()','for(const auto& unit:t.units)','complete?Result::delivered:Result::pending'):
+for token in ('std::vector<Unit> units','stock_quest_pickup::exact_active_root(r.task)','trace::observe_registered_pair','weight+=x->payload->Weight()','for(const auto& unit:t.units)','complete?Result::delivered:Result::pending'):
     assert token in native,token
 metadata=(a/'typed_stock_metadata.hpp').read_text()
 assert 'expected_actions.insert(expected_actions.end(),more_actions.begin(),more_actions.end())' in metadata
@@ -124,7 +124,7 @@ for token in ('rule->blackbox()','f.eligible.count("1")!=f.eligible.count("2")',
 for token in ('root.OXRMP_GiveInfos().size()!=1','physical.AddAction(root.Actions().front().c_str())',
               'physical.Action(npc,actor,t.rule->topic,terminal.c_str())','jup_b9_logic.ltx','jup_b217_stalker_tech.ltx'):
     assert token in native,token
-assert 'shared&&shared->blackbox()&&shared->accepts_terminal(n.id)' in runtime
+assert 'shared&&shared->accepts_terminal(n.id)' in runtime and 'shared->blackbox()&&!roles->at(n.id)' in runtime
 assert 'rule->blackbox()?proof.definition.phrase.c_str():"0"' in runtime
 assert 'rule->accepts_terminal(d.phrase)' in gate and 'jup_b200_tech_materials_started' in gate
 if args.configs:
@@ -223,3 +223,79 @@ if args.scripts:
         assert re.search(rb'dialogs\.relocate_item_section_from_actor\(first_speaker, second_speaker, "zat_a23_gauss_rifle_docs"\)',raw[44103:44282])
         assert all(b'zat_b3_actor_give_documents' not in z.read(f) for f in z.namelist() if f.endswith('.script'))
 print('CARDAN_GAUSS_DOCUMENTS_SOURCE_OK original physical quest PDA, one ordered two-flag receipt, original timer remains authoritative')
+
+# Both original Beard artifact hand-in routes, one member-side flag and
+# one ordered three-flag NPC response. Exact physical artifact and one of
+# the TWO mutually exclusive active native task roots, not an ordinary sale.
+sale='zat_a2_linker_b14_quest_sell_artefact'
+done='zat_a2_linker_b14_quest_done'
+flag='zat_b14_give_item_linker'
+for token in (sale,done,flag,'af_quest_b14_twisted','member_receipt()','twisted()',
+              'dialogs_zaton.actor_has_artefact','dialogs_zaton.zat_b14_transfer_artefact'):
+    assert token in rules,token
+for token in ('rule.twisted()','xray::make_clsid("SCRPTART")','dynamic_cast<CArtefact*>(&obj)',
+              'dynamic_cast<CSE_ALifeItemArtefact*>(&entity)','managed_artifact_stock::entity_matches(*art,*server)',
+              'ground_native::cop_medusa::ordinary(obj.ID(),&obj)','!art->CanBeActivated()',
+              'bool(task)==bool(alternate)','zat_b14_learn_about_strange_occurrence_by_stalkers',
+              'stock_campaign_custody::detail::quest_artefacts','r.twisted()?"bind_artefact.bind":"bind_physic_object.init"',
+              'if(t.rule->split_flags()||t.rule->member_receipt())','physical.Action(actor,npc,t.rule->topic,"0")'):
+    assert token in native,token
+for token in ('r->member_receipt()?"1":r->terminal()', 'root->info==gives.front()',
+              'root->more_info.empty()&&!info_effect(*reply)',
+              'handin->member_receipt()&&parity->at(id)&&pure_closing_replies(f.graph,*n)'):
+    assert token in graph,token
+assert 'rule->twisted()&&(!d.have.empty()||!d.lacks.empty())' in gate
+assert 'shared->member_receipt()&&roles->at(n.id)&&sd::pure_closing_replies(frame.graph,n)' in runtime
+assert 'const auto selected=stock_dynamic_reward::select(*paid,*view)' in runtime
+assert 'personal_currency::native::managed_observed_wallet_available' in runtime
+# Direct pinned C++ API and exact stock factory/binder identity.
+assert 'IC CPhysicsShellHolder& object() const' in (game/'inventory_item.h').read_text()
+assert 'class CArtefact : public CHudItemObject' in (game/'Artefact.h').read_text()
+assert 'IC bool CanBeActivated()' in (game/'Artefact.h').read_text()
+assert 'class CSE_ALifeItemArtefact : public CSE_ALifeItem' in (args.engine/'src/xrServerEntities/xrServer_Objects_ALife_Items.h').read_text()
+assert 'ADD(CElectricBall, CSE_ALifeItemArtefact, make_clsid("SCRPTART"), "artefact_s");' in (args.engine/'src/xrServerEntities/object_factory_register.cpp').read_text()
+if args.configs:
+    import hashlib
+    with zipfile.ZipFile(args.configs) as z:
+        dialog=z.read('configs/gameplay/dialogs_zaton.xml').decode('cp1251')
+        profile=z.read('configs/gameplay/character_desc_zaton.xml').decode('cp1251')
+        beard=ET.fromstring(re.search(r'<specific_character id="zat_a2_stalker_barmen"[^>]*>.*?</specific_character>',profile,re.S)[0])
+        assert beard.findtext('community')=='stalker'
+        assert {sale,done}<=set(x.text for x in beard.findall('actor_dialog'))
+        for topic,member,have,lacks,gives in (
+            (sale,True,['zat_a2_linker_b14_quest_strange_item_told'],['zat_b14_quest_sell_artefact'],[flag]),
+            (done,False,['zat_b14_take_item','zat_b14_recon_place'],['zat_a2_linker_b14_quest_strange_item_done'],
+                [flag,'zat_a2_linker_b14_quest_strange_item_done','zat_a2_linker_b14_quest_strange_item_lost_artefact'])):
+            node=ET.fromstring(re.search(r'<dialog id="'+topic+r'">.*?</dialog>',dialog,re.S)[0])
+            assert [x.text for x in node.findall('precondition')]==['dialogs_zaton.actor_has_artefact']
+            assert [x.text for x in node.findall('has_info')]==have and [x.text for x in node.findall('dont_has_info')]==lacks
+            ph={x.get('id'):x for x in node.findall('phrase_list/phrase')}
+            assert set(ph)=={'0','1'} and [x.text for x in ph['0'].findall('next')]==['1'] and not ph['1'].findall('next')
+            assert [x.text for x in ph['0'].findall('action')]==['dialogs_zaton.zat_b14_transfer_artefact'] and not ph['1'].findall('action')
+            assert [x.text for x in ph['0' if member else '1'].findall('give_info')]==gives
+            assert not ph['1' if member else '0'].findall('give_info')
+            assert all(p.findtext('text')==topic+'_'+i and not p.findall('precondition') for i,p in ph.items())
+        artifact=z.read('configs/misc/artefacts.ltx')
+        resource=(a/'stock_campaign_custody_native.hpp').read_text()
+        pin=re.search(r'Pin quest_artefacts\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)',resource)
+        assert pin and int(pin[1])==len(artifact) and bytes(int(x,16) for x in pin[2].split(','))==hashlib.sha1(artifact).digest()
+        text=artifact.decode('cp1251')
+        special=re.search(r'^\[af_quest_b14_twisted\]:af_base[^\n]*\n(.*?)(?=^\[|\Z)',text,re.M|re.S)
+        base=re.search(r'^\[af_base\]:identity_immunities[^\n]*\n(.*?)(?=^\[|\Z)',text,re.M|re.S)
+        assert special and base
+        assert all(re.search(r'\b'+k+r'\s*=\s*'+v+r'\b',special[1]) for k,v in (('quest_item','true'),('can_trade','false'),('class','SCRPTART')))
+        assert re.search(r'\bscript_binding\s*=\s*bind_artefact\.bind\b',base[1])
+        task_text=z.read('configs/misc/tm_zaton.ltx').decode('cp1251')
+        for task in ('zat_b14_learn_about_strange_occurrence','zat_b14_learn_about_strange_occurrence_by_stalkers'):
+            section=re.search(r'^\['+task+r'\][^\n]*\n(.*?)(?=^\[|\Z)',task_text,re.M|re.S)
+            assert section and 'condlist_0 = {+'+flag+'} complete' in section[1]
+            assert 'reward_money = 3000' in section[1] and 'reward_item' not in section[1]
+if args.scripts:
+    with zipfile.ZipFile(args.scripts) as z:
+        source=z.read('scripts/dialogs_zaton.script')
+        for name,lo,hi in (('actor_has_artefact',8745,8871),('zat_b14_transfer_artefact',8441,8743)):
+            leaf=re.search(rb'^function '+name.encode()+rb'\(first_speaker, second_speaker\)(.*?)^end\r\n',source,re.S|re.M)
+            assert leaf and leaf.span()==(lo,hi)
+        assert b'return first_speaker:object("af_quest_b14_twisted") ~= nil' in source[8745:8871]
+        assert b'dialogs.relocate_item_section_from_actor(first_speaker, second_speaker, "af_quest_b14_twisted")' in source[8441:8743]
+print('BEARD_TWISTED_CUSTODY_SOURCE_OK two original hand-ins, exact scripted artifact and unique active stock paid root')

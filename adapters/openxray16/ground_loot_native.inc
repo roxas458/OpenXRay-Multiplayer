@@ -755,14 +755,109 @@ managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_dro
         return S::applied;
     }catch(...){return S::recovery;}
 }
+// Original stock gear uses the installed Lua se_item subclasses and
+// native model/config, not a released plain private CSE. Restrict its
+// fresh-spawn state to pristine inactive items; no quantized wear repair.
+bool cop_gear_drop_ready(const personal::Item& row,bool full)noexcept{
+    try{
+        if(!managed_supply::world_drop::public_passive_gear(row)||!pSettings||!g_actor||!host_ruck_anchor())return false;
+        const auto recipe=host_credit_recipe(row.kind,{},row);
+        return recipe&&(recipe->outfit||recipe->echo)&&!pSettings->line_exist(recipe->section,"story_id")&&
+            !pSettings->line_exist(recipe->section,"spawn_ini")&&!item_script_policy::protected_section(pSettings,recipe->section)&&
+            (!full||g_actor->OXRMP_OriginalMedkitTakeCallback(recipe->cls));
+    }catch(...){return false;}
+}
+CopDropBegin begin_cop_gear_drop(CActor& actor,lifetime::Mark bag,lifetime::Mark source,const personal::Item& row,u32 node,u32 graph)noexcept{
+    namespace wd=managed_supply::world_drop;using S=wd::Status;
+    bool invoked=false;
+    try{
+        if(!cop_gear_drop_ready(row,true)||!bag.alive()||!source.alive()||bag.same(source)||
+           &actor==g_actor||!actor.g_Alive()||!g_actor->g_Alive()||!native::is_host()||!sync_context()||!reconcile_stock()||
+           !psNET_direct_connect||!OnServer()||wd::journal().blocked()||pickup::journal().blocked()||
+           managed_supply::npc_handoff::journal().blocked()||!g_ai_space||!g_ai_space->get_alife()||
+           !g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table())return {};
+        const auto recipe=host_credit_recipe(row.kind,{},row);if(!recipe)return {};
+        const auto& sim=ai().alife();const auto& map=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
+        const auto point=actor.Position();const auto* canonical=sim.graph().actor();auto* spawn_owner=canonical?stock_spawn_owner(*canonical):nullptr;
+        if(!spawn_owner||!std::isfinite(sim.online_distance())||
+           canonical->o_Position.distance_to_sqr(g_actor->Position())>1.f||point.distance_to(canonical->o_Position)+1.f>=sim.online_distance()||
+           !Level().ObjectSpace.GetBoundingVolume().contains(point)||!map.valid_vertex_position(point)||
+           !map.valid_vertex_id(node)||node>=cross.header().level_vertex_count()||map.vertex_id(point)!=node||!map.inside(node,point)||
+           cross.vertex(node).game_vertex_id()!=graph||!game.valid_vertex_id(graph)||game.vertex(graph)->level_id()!=map.level_id()||sim.graph().level().level_id()!=map.level_id())return {};
+        for(const auto f:{point.x,point.y,point.z})if(!std::isfinite(f)||std::abs(f)>100000.f)return {};
+        invoked=true;
+        auto* raw=CALifeSimulator__spawn_item2(spawn_owner,recipe->section,point,node,GameGraph::_GRAPH_ID(graph),UINT16_MAX);
+        auto* item=dynamic_cast<CSE_ALifeItem*>(raw);auto& registry=sim.objects();
+        if(!item||!item->ID||item->ID==UINT16_MAX||item->ID_Parent!=UINT16_MAX||item->attached()||!item->children.empty()||
+           item->m_tClassID!=recipe->cls||!item->m_bALifeControl||!item->m_bDirectControl||item->m_alife_simulator!=&sim||
+           item->m_tSpawnID!=ALife::_SPAWN_ID(-1)||item->m_story_id!=INVALID_STORY_ID||item->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+           item->m_fCondition!=1.f||!item->s_name.c_str()||std::strcmp(item->s_name.c_str(),recipe->section)||
+           registry.object(item->ID,true)!=item||item->m_tGraphID!=graph||sim.graph().level().object(item->ID,true)!=item||
+           item->redundant()||!item->can_save()||!item->can_switch_online()||!item->used_ai_locations()||
+           !item->m_upgrades.empty()||item->m_ini_string.size()||(item->m_ini_file&&!item->m_ini_file->sections().empty())||
+           !cop_equipment::ordinary(row.kind,*item))return {S::recovery,{}};
+        if(recipe->outfit){
+            const auto* outfit=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(item);
+            if(!outfit||typeid(*outfit)==typeid(CSE_ALifeItemCustomOutfit)||
+               outfit->m_ef_equipment_type!=recipe->outfit->equipment||outfit->m_fMass!=recipe->outfit->weight||
+               outfit->m_dwCost!=recipe->outfit->cost||!outfit->get_visual()||normalize_model(outfit->get_visual())!=recipe->outfit->model)return {S::recovery,{}};
+        }else if(recipe->echo){
+            const auto* echo=dynamic_cast<const CSE_ALifeItemDetector*>(item);
+            if(!echo||typeid(*echo)==typeid(CSE_ALifeItemDetector)||echo->m_ef_detector_type!=1||
+               echo->m_fMass!=recipe->echo->weight||echo->m_dwCost!=recipe->echo->cost||!echo->get_visual()||
+               normalize_model(echo->get_visual())!=recipe->echo->model)return {S::recovery,{}};
+        }else return {S::recovery,{}};
+        const auto id=item->ID;const auto& points=sim.graph().objects();
+        if(graph>=points.size()||item->m_bOnline||item->owner||Level().Server->ID_to_entity(id)||Level().Objects.net_Find(id)||
+           points[graph].objects().objects().find(id)==points[graph].objects().objects().end()||
+           points[graph].objects().objects().at(id)!=item||!ready_promoted(id,row.kind))return {S::recovery,{}};
+        const wd::Key key{&registry,static_cast<const CSE_Abstract*>(item),id,source,bag,
+            {static_cast<std::int32_t>(std::lround(point.x*100.f)),static_cast<std::int32_t>(std::lround(point.y*100.f)),static_cast<std::int32_t>(std::lround(point.z*100.f))},row.kind};
+        if(!wd::journal().begin(key,wd::Clock::now())||!wd::journal().adopted(key))return {S::recovery,{}};
+        return {S::pending,key};
+    }catch(...){return {invoked?S::recovery:S::denied,{}};}
+}
+managed_supply::world_drop::Status poll_cop_gear_drop(const managed_supply::world_drop::Key& key,const personal::Item& row)noexcept{
+    namespace wd=managed_supply::world_drop;using S=wd::Status;
+    try{
+        auto& journal=wd::journal();const auto pending=journal.pending(key,wd::Clock::now());if(pending!=S::pending)return pending;
+        const auto recipe=host_credit_recipe(row.kind,{},row);
+        if(key.kind!=row.kind||!wd::public_passive_gear(row)||!recipe||!native::is_host()||!sync_context()||
+           !g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!Level().Server||!g_actor)return S::recovery;
+        auto& sim=ai().alife();auto& registry=sim.objects();if(&registry!=key.registry)return S::recovery;
+        auto* entity=dynamic_cast<CSE_ALifeItem*>(registry.object(key.id,true));
+        if(!entity||static_cast<const CSE_Abstract*>(entity)!=key.entity||entity->ID_Parent!=UINT16_MAX||entity->attached()||
+           entity->m_alife_simulator!=&sim||entity->m_tClassID!=recipe->cls||entity->m_fCondition!=1.f||entity->m_story_id!=INVALID_STORY_ID||
+           !entity->s_name.c_str()||std::strcmp(entity->s_name.c_str(),recipe->section)||!entity->children.empty()||
+           !entity->m_bALifeControl||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||sim.graph().level().object(key.id,true)!=entity)return S::recovery;
+        const auto* server_row=Level().Server->ID_to_entity(key.id);auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(key.id));
+        if(!entity->m_bOnline)return !server_row&&!obj?S::pending:S::recovery;
+        if(server_row!=entity)return S::recovery;
+        if(!obj||!obj->getReady()||!obj->is_spawned())return S::pending;
+        auto* item=smart_cast<CInventoryItem*>(obj);std::array<std::int32_t,3> at{};
+        if(!item||public_server(*obj)!=entity||
+           (recipe->outfit?ordinary_jacket_source(*obj,*item,at,row.native_outfit):ordinary_echo_source(*obj,*item,at))!=entity||
+           !ground_loot::within_cm(key.origin,at,300))return S::recovery;
+        // Real original retail world-props scene, not a food token. Reuse
+        // exact source and current installed physical palette; bounded wait
+        // for its native renderer while the public object remains locked.
+        const auto kind=recipe->outfit?native_world_props::SourceKind::retail_jacket:native_world_props::SourceKind::retail_echo;
+        if(!native_world_props::confirm_loose_gear(*g_actor,*obj,*entity,native::connection_epoch(),native::ground_generation(),kind))return S::pending;
+        return S::applied;
+    }catch(...){return S::recovery;}
+}
 #else
+bool cop_gear_drop_ready(const personal::Item&,bool)noexcept{return false;}
+CopDropBegin begin_cop_gear_drop(CActor&,lifetime::Mark,lifetime::Mark,const personal::Item&,u32,u32)noexcept{return {};}
+managed_supply::world_drop::Status poll_cop_gear_drop(const managed_supply::world_drop::Key&,const personal::Item&)noexcept{return managed_supply::world_drop::Status::recovery;}
 CopDropBegin begin_cop_drop(CActor&,lifetime::Mark,lifetime::Mark,personal::Kind,u32,u32)noexcept{return {};}
 managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_drop::Key&)noexcept{return managed_supply::world_drop::Status::recovery;}
 #endif
-std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const std::function<bool(const personal::Item&)>& weapon_preflight,std::optional<personal::OutfitSection> outfit) noexcept{
+std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const std::function<bool(const personal::Item&)>& weapon_preflight,std::optional<personal::OutfitSection> outfit,bool either_outfit) noexcept{
     try{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa,weapon=kind==personal::Kind::weapon,ammo=kind==personal::Kind::ammo;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
-        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa&&!weapon&&!ammo)||(weapon||ammo)!=bool(weapon_preflight)||(outfit&&(!jacket||*outfit!=personal::OutfitSection::sunrise)))return {};
+        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa&&!weapon&&!ammo)||(weapon||ammo)!=bool(weapon_preflight)||
+           (either_outfit&&(!jacket||outfit))||(outfit&&(!jacket||*outfit!=personal::OutfitSection::sunrise)))return {};
 #if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(jacket||echo||medusa||weapon||ammo)return {};
 #endif
@@ -792,12 +887,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             if(!std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f)return {};
             if(direct.O&&smart_cast<CInventoryItem*>(direct.O))direct_item=direct.O;
         }
-        CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};std::optional<personal::Item> chosen_weapon;
+        CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};std::optional<personal::Item> chosen_weapon;std::optional<personal::OutfitSection> chosen_outfit=outfit;
         for(u32 n=0;n<count;++n){
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
             if(direct_item&&obj!=direct_item)continue;
             auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit)continue;
-            std::array<std::int32_t,3> at{};CSE_ALifeItem* e=nullptr;std::optional<personal::Item> this_weapon;
+            std::array<std::int32_t,3> at{};CSE_ALifeItem* e=nullptr;std::optional<personal::Item> this_weapon;auto this_outfit=outfit;
             if(weapon||ammo){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
                 const auto source=weapon?ordinary_weapon_source(*obj,*kit,at):ordinary_ammo_source(*obj,*kit,at);if(!source||state().stock_edges.pending(obj->ID()))continue;
@@ -807,7 +902,11 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
 #endif
             }else if(jacket){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-                e=ordinary_jacket_source(*obj,*kit,at,outfit);if(!e||state().stock_edges.pending(obj->ID()))continue;
+                if(either_outfit){
+                    const auto sect=obj->cNameSect();
+                    if(sect.c_str()&&!std::strcmp(sect.c_str(),managed_supply::jacket_recipe::sunrise_section))this_outfit=personal::OutfitSection::sunrise;
+                }
+                e=ordinary_jacket_source(*obj,*kit,at,this_outfit);if(!e||state().stock_edges.pending(obj->ID()))continue;
 #else
                 continue;
 #endif
@@ -847,9 +946,10 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             // Without a direct item hit the original reach cone may select
             // exactly one eligible source. Never resolve a tie by scan order.
             if(selected||list.net_Find(obj->ID())!=obj)return {};
-            selected=obj;entity=e;position=at;chosen_weapon=this_weapon;
+            selected=obj;entity=e;position=at;chosen_weapon=this_weapon;chosen_outfit=this_outfit;
         }
         if(!selected||!entity)return {};
+        outfit=chosen_outfit; // exact selected native outfit, never the first eligible section scan
         std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
         std::shared_ptr<const pickup::AnomalySource> anomaly;
         if(weapon||ammo){

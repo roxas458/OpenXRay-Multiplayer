@@ -263,7 +263,7 @@ inline std::optional<Row> observe(CGameObject& obj,const Slot& slot,const corpse
 // state used by collect; do not manufacture a six-supply ground token or
 // a synthetic skeletal palette. This creates no gameplay object or packet.
 inline bool confirm_loose_gear(CActor& actor,CGameObject& obj,const CSE_Abstract& expected,std::uint64_t epoch,std::uint32_t world,SourceKind kind){
-    if(!epoch||!world||(kind!=SourceKind::jacket&&kind!=SourceKind::echo))return false;
+    if(!epoch||!world||(kind!=SourceKind::jacket&&kind!=SourceKind::echo&&kind!=SourceKind::retail_jacket&&kind!=SourceKind::retail_echo))return false;
     const auto source=campaign_native::HostAgentSource::bind(actor);if(!source||source->host.ID_to_entity(obj.ID())!=&expected)return false;
     const auto birth=prove(*source,obj,kind);const auto cm=root(obj);if(!birth||!cm)return false;
     auto& owner=state();if(owner.epoch!=epoch||owner.world!=world)owner=State{epoch,0,world,{}};

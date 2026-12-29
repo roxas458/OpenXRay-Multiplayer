@@ -45,7 +45,8 @@ assert 'retail_jacket' in capture and 'retail_echo' in capture
 assert 'OXRMP_MatchesScriptPair' in capture and 'OXRMP_SCRIPT_PAIR_WITNESS_PRESENT' in capture
 assert 'dynamic_cast<const CSE_ALifeItemCustomOutfit*>(cse)' in capture and 'dynamic_cast<const CSE_ALifeItemDetector*>(cse)' in capture
 confirm=capture[capture.index('inline bool confirm_loose_gear'):capture.index('inline bool confirm_loose_jacket')]
-assert 'SourceKind::retail_' not in confirm
+assert 'SourceKind::retail_jacket' in confirm and 'SourceKind::retail_echo' in confirm
+assert 'prove(*source,obj,kind)' in confirm and 'row->kind!=Kind::physical' in confirm
 
 assert 'native_world_props::weapon_object(obj)' in (root/'adapters/openxray16/ground_loot_native.inc').read_text()
 

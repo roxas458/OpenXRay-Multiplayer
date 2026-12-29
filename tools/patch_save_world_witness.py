@@ -1,8 +1,8 @@
 """Exact CoP save writer only: no wire, native loading or state mutation."""
 def save_world_edits(engine, checkpoints, extras):
     root=engine/'src/xrGame'
-    def change(parts,filename,anchor,replacement):
-        path=root/filename; data=parts[path] if path in parts else path.read_bytes()
+    def change(parts,filename,anchor,replacement,directory=root):
+        path=directory/filename; data=parts[path] if path in parts else path.read_bytes()
         nl=b'\r\n' if b'\r\n' in data else b'\n'
         src=anchor.encode().replace(b'\n',nl)
         if data.count(src)!=1: raise ValueError('world-witness stock context: '+filename+' '+anchor[:60])
@@ -73,6 +73,22 @@ def save_world_edits(engine, checkpoints, extras):
     const auto oxrmp_parent_id=object->ID;
     const auto oxrmp_parent_instance=reinterpret_cast<std::uintptr_t>(object);
     oxrmp::save_world_witness::stock_object_enter(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance);''')
+    # The vanilla Lua S_ACTOR adds a marker tail after the real native
+    # CSE actor holder field. Capture the precise actual base call/packet
+    # boundary; never guess its location from the final wrapper packet.
+    change(extras,c,'    object->Spawn_Write(tNetPacket, TRUE);','''    oxrmp::save_world_witness::stock_actor_packet_begin(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance,&tNetPacket);
+    object->Spawn_Write(tNetPacket, TRUE);
+    oxrmp::save_world_witness::stock_actor_packet_end(&memory_stream,oxrmp_parent_id,oxrmp_parent_instance,&tNetPacket,tNetPacket.B.count);''')
+    entity_dir=engine/'src/xrServerEntities'
+    entity='xrServer_Objects_ALife_Monsters.cpp'
+    change(extras,entity,'#include "alife_time_manager.h"','#include "alife_time_manager.h"\n#include "save_world_witness.hpp"',entity_dir)
+    change(extras,entity,'''    inherited3::STATE_Write(tNetPacket);
+    tNetPacket.w_u16(m_holderID);''','''    inherited3::STATE_Write(tNetPacket);
+    tNetPacket.w_u16(m_holderID);
+#ifdef XRGAME_EXPORTS
+    oxrmp::save_world_witness::stock_actor_state_end(&tNetPacket,ID,
+        reinterpret_cast<std::uintptr_t>(static_cast<const CSE_ALifeDynamicObject*>(this)),tNetPacket.w_tell(),m_holderID);
+#endif''',entity_dir)
     change(extras,c,'''        CSE_ALifeDynamicObject* child = this->object(*I, true);
         if (!child)
             continue;

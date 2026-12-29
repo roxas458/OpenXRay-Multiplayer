@@ -30,6 +30,10 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* re
 struct CopDropBegin{managed_supply::world_drop::Status status=managed_supply::world_drop::Status::denied;std::optional<managed_supply::world_drop::Key> key;};
 CopDropBegin begin_cop_drop(CActor&,lifetime::Mark bag,lifetime::Mark source,personal::Kind,std::uint32_t node,std::uint32_t graph)noexcept;
 managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_drop::Key&)noexcept;
+// Distinct retail factory birth for one exact passive pristine gear row.
+bool cop_gear_drop_ready(const personal::Item&,bool full=false)noexcept;
+CopDropBegin begin_cop_gear_drop(CActor&,lifetime::Mark bag,lifetime::Mark source,const personal::Item&,std::uint32_t node,std::uint32_t graph)noexcept;
+managed_supply::world_drop::Status poll_cop_gear_drop(const managed_supply::world_drop::Key&,const personal::Item&)noexcept;
 // Actual jacket promotion has its own existing native physical pose identity,
 // never a token forged in the six-supply OV5 ground catalogue.
 bool confirm_promoted_jacket(std::uint16_t local,const void* registry,const void* exact_cse,
@@ -47,7 +51,7 @@ bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 std::optional<managed_supply::world_pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem&)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit,const std::optional<personal::Item>& weapon,const std::optional<personal::Item>& ammo)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit,
-    const std::function<bool(const personal::Item&)>& weapon_preflight={},std::optional<personal::OutfitSection> outfit={}) noexcept;
+    const std::function<bool(const personal::Item&)>& weapon_preflight={},std::optional<personal::OutfitSection> outfit={},bool either_outfit=false) noexcept;
 struct BoxOffer{
     const void* scene{};const void* server{};const void* registry{};
     managed_supply::world_pickup::Box box;

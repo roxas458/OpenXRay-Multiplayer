@@ -10,6 +10,7 @@ constexpr auto provider_ttl=std::chrono::milliseconds(250);
 constexpr auto subscription_period=std::chrono::milliseconds(750);
 constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::pickup_bandage_cap|na::drop_extended_cap|na::pickup_extended_cap|na::use_medkit_cap|na::use_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
 constexpr bool drop_supply(na::Verb op)noexcept{return op==na::Verb::drop_medkit||op==na::Verb::drop_bandage||(na::extended_verb(op)&&na::extended_drop(op));}
+constexpr bool drop_equipment(na::Verb op)noexcept{return na::jacket_drop_verb(op)||na::echo_drop_verb(op);}
 constexpr bool pickup_supply(na::Verb op)noexcept{return op==na::Verb::pickup_medkit||op==na::Verb::pickup_bandage||(na::extended_verb(op)&&!na::extended_drop(op));}
 constexpr personal::Kind supply_kind(na::Verb op)noexcept{
     return op==na::Verb::drop_medkit||op==na::Verb::pickup_medkit?personal::Kind::medkit:op==na::Verb::drop_bandage||op==na::Verb::pickup_bandage?personal::Kind::bandage:
@@ -22,7 +23,7 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 }
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask||o.box_weapon_available||o.box_ammo_available;}
 constexpr bool supported(na::Verb op)noexcept{
-    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||na::shared_quest_pickup_verb(op)||na::repair_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
+    return drop_supply(op)||pickup_supply(op)||drop_equipment(op)||na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||na::shared_quest_pickup_verb(op)||na::repair_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
         op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::weapon_mode_verb(op)||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 inline bool source_ready(const na::Outcome& o){return box_ready(o)||o.shared_quest_pickup_available||bool(o.repair_quote);}
@@ -31,7 +32,7 @@ constexpr bool source_action(na::Verb op)noexcept{return box_action(op)||na::sha
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
 constexpr bool deferred(na::Verb op)noexcept{
-    return na::shared_quest_pickup_verb(op)||drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
+    return na::shared_quest_pickup_verb(op)||drop_supply(op)||pickup_supply(op)||drop_equipment(op)||na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
         na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
@@ -39,14 +40,11 @@ constexpr bool deferred(na::Verb op)noexcept{
 // never stripped into a plausible success.
 inline bool restricted(const na::Outcome& o){
     return na::valid(o)&&!(o.capabilities&~supported_caps)&&(!o.native_discharge||o.status==na::Status::applied)&&
-        (!o.native_extended_code||na::extended_verb(na::extended_from_code(o.native_extended_code)))&&
-        !o.jacket_drop_available&&!o.native_jacket_drop&&
-        !o.echo_drop_available&&!o.native_echo_drop;
+        (!o.native_extended_code||na::extended_verb(na::extended_from_code(o.native_extended_code)));
 }
 inline std::optional<na::Outcome> project(na::Outcome o){
     if(!na::valid(o))return {};
     o.capabilities&=supported_caps;
-    o.jacket_drop_available=o.echo_drop_available=false;
     return restricted(o)?std::optional<na::Outcome>{o}:std::nullopt;
 }
 inline bool available(na::Verb verb,const na::Outcome& o){
@@ -134,6 +132,12 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         projected.jacket_carried=reply.value.jacket_carried;
     }else if(na::jacket_verb(req.verb)){
         if(!na::jacket_receipt_follows(req,reply,before))return false;projected.jacket_carried=reply.value.jacket_carried;
+    }else if(na::jacket_drop_verb(req.verb)){
+        if(!na::jacket_drop_receipt_follows(req,reply,before))return false;
+        projected.jacket_carried=false;
+    }else if(na::echo_drop_verb(req.verb)){
+        if(!na::echo_drop_receipt_follows(req,reply,before))return false;
+        projected.echo_carried=false;
     }else if(na::jacket_active_verb(req.verb)){
         if(!na::jacket_active_receipt_follows(req,reply,before))return false;projected.jacket_active=reply.value.jacket_active;
     }else if(na::corpse_echo_verb(req.verb)){

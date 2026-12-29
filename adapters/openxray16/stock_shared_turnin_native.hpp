@@ -7,6 +7,11 @@
 #include "private_route_hooks.hpp"
 #include "managed_scripted_emission.hpp"
 #include "PDA.h"
+#include "Artefact.h"
+#include "inventory_item.h"
+#include "managed_artifact_stock_native.hpp"
+#include "stock_campaign_custody_native.hpp"
+#include "cop_medusa_script.hpp"
 #include "PhraseDialog.h"
 #include "PhraseScript.h"
 #include <iterator> // std::size on the exact native leaf array
@@ -18,6 +23,7 @@ inline constexpr original_surge_task::cop::Pin quest_items{29903,{{0xdb,0x17,0x4
 inline constexpr original_surge_task::cop::Pin items{19529,{{0xce,0x27,0x13,0xf0,0xbe,0xa1,0x44,0xc0,0xa0,0xc8,0xc9,0x8d,0xd1,0x0c,0x9f,0xf8,0x40,0xa2,0xfd,0x9a}},UINT64_C(0x9528362da0fd8854)};
 inline constexpr original_surge_task::cop::Pin news{9814,{{0xb0,0xc6,0xac,0x22,0xa5,0xc3,0x41,0x96,0x49,0x7e,0xc2,0x9b,0x7b,0x69,0x38,0x65,0x8e,0x03,0xda,0x38}},UINT64_C(0xb7b9a9f145471a35)};
 inline constexpr auto cls=xray::make_clsid("S_PDA   ");
+inline constexpr auto twisted_cls=xray::make_clsid("SCRPTART");
 struct Unit{
     const Rule* rule{};const char* section{};const void *scene{},*server{},*registry{},*story{},*npc{},*item{},*actor_se{},*npc_se{},*item_se{};
     const SPhraseDialogData* graph{};std::uint64_t load{},epoch{},serial{};u16 npc_id{},item_id{};u32 npc_spawn{},item_spawn{};float condition{};
@@ -107,6 +113,15 @@ inline bool sources(const Rule& r){
            !same_prototype({"dialogs_zaton","if_actor_has_zat_a23_gauss_rifle_docs",2,44465,44614,r.condition_first,r.condition_last})||
            !same_prototype({"dialogs_zaton","give_zat_a23_gauss_rifle_docs",2,44103,44282,r.action_first,r.action_last}))return false;
     }
+    if(r.twisted()){
+        // No general artifact trading. Only this one quest artifact and
+        // both exact authored Beard transfer routes, using the existing
+        // original first-speaker read and true stock relocation.
+        if(!cop_resource("$game_config$","misc\\artefacts.ltx",stock_campaign_custody::detail::quest_artefacts)||
+           !managed_artifact_stock::retail_source_current()||
+           !same_prototype({"dialogs_zaton","actor_has_artefact",2,8745,8871,r.condition_first,r.condition_last})||
+           !same_prototype({"dialogs_zaton","zat_b14_transfer_artefact",2,8441,8743,r.action_first,r.action_last}))return false;
+    }
     const Slice leafs[]{
         {module,zaton?"zat_b22_actor_has_proof":r.bundle()?"jupiter_a9_actor_has_all_mail_items":r.blackbox()?"if_actor_has_jup_b9_blackbox":"actor_has_plant",
          zaton?2u:1u,zaton?55704u:r.bundle()?587u:r.blackbox()?34393u:10163u,zaton?55858u:r.bundle()?831u:r.blackbox()?34519u:10275u,r.condition_first,r.condition_last},
@@ -120,7 +135,7 @@ inline bool sources(const Rule& r){
     };
     // Cardan has its own two leafs above; all the unchanged common stock
     // relocation and notification dependencies still have to match.
-    for(std::size_t n=r.split_flags()?2u:0u;n<std::size(leafs);++n)if(!same_prototype(leafs[n]))return false;
+    for(std::size_t n=(r.split_flags()||r.twisted())?2u:0u;n<std::size(leafs);++n)if(!same_prototype(leafs[n]))return false;
     if(r.bundle()&&(!same_prototype({"dialogs_jupiter","actor_relocate_power_info",1,7396,7563,170,172})||
        !same_prototype({"dialogs_jupiter","actor_relocate_way_info",1,7838,8001,183,185})))return false;
     return !zaton||same_prototype({"dialogs","actor_has_item",0,16898,17009,561,563});
@@ -146,18 +161,36 @@ inline bool current(const Unit& t){
         t.load&&t.load==managed_scripted_emission::native_load_serial()&&t.serial&&t.serial==private_route_native::scene_serial(&Level())&&
         text(Level().name().c_str(),t.rule->level);
 }
-struct Live{CActor* actor{};CAI_Stalker* npc{};CPda* item{};CSE_ALifeCreatureActor* actor_se{};CSE_ALifeHumanStalker* npc_se{};CSE_ALifeItemPDA* item_se{};};
+struct Live{CActor* actor{};CAI_Stalker* npc{};CGameObject* item{};CInventoryItem* payload{};
+    CSE_ALifeCreatureActor* actor_se{};CSE_ALifeHumanStalker* npc_se{};CSE_ALifeItem* item_se{};};
+inline bool exact_payload(const Rule& rule,CGameObject& obj,CInventoryItem& payload,CSE_ALifeItem& entity,bool inspect_binding=false){
+    if(&payload.object()!=&obj)return false;
+    if(rule.twisted()||inspect_binding){
+        if(!stock_quest_pickup::passive_ini(obj.spawn_ini())||!stock_quest_pickup::passive_ini(entity.m_ini_file))return false;
+    }
+    if(rule.twisted()){
+        auto* art=dynamic_cast<CArtefact*>(&obj);auto* server=dynamic_cast<CSE_ALifeItemArtefact*>(&entity);
+        return art&&server&&obj.GetClassId()==twisted_cls&&!art->CanBeActivated()&&
+            obj.story_id()==INVALID_STORY_ID&&server->m_story_id==INVALID_STORY_ID&&
+            managed_artifact_stock::entity_matches(*art,*server)&&ground_native::cop_medusa::ordinary(obj.ID(),&obj);
+    }
+    auto* pda=dynamic_cast<CPda*>(&obj);auto* server=dynamic_cast<CSE_ALifeItemPDA*>(&entity);
+    return pda&&server&&typeid(*pda)==typeid(CPda)&&obj.GetClassId()==cls&&pda->IsOff()&&
+        !pda->CanPlayScriptFunction()&&server->m_original_owner==pda->GetOriginalOwnerID()&&
+        (!inspect_binding||stock_quest_pickup::original_passive_pda(*pda,*server));
+}
 inline std::optional<Live> borrow(const Unit& t){
     if(!current(t)||!g_actor->g_Alive()||g_actor->getDestroy())return {};
-    auto* actor_se=ground_native::host_ruck_anchor();auto* npc=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(t.npc_id));auto* item=smart_cast<CPda*>(Level().Objects.net_Find(t.item_id));
-    auto* npc_se=dynamic_cast<CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(t.npc_id));auto* item_se=dynamic_cast<CSE_ALifeItemPDA*>(Level().Server->ID_to_entity(t.item_id));
+    auto* actor_se=ground_native::host_ruck_anchor();auto* npc=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(t.npc_id));auto* item=smart_cast<CGameObject*>(Level().Objects.net_Find(t.item_id));
+    auto* payload=dynamic_cast<CInventoryItem*>(item);auto* npc_se=dynamic_cast<CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(t.npc_id));auto* item_se=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(t.item_id));
+    const auto expected_class=t.rule->twisted()?twisted_cls:cls;
     if(!actor_se||actor_se!=t.actor_se||!npc||static_cast<CGameObject*>(npc)!=t.npc||npc->spawn_time()!=t.npc_spawn||!npc->g_Alive()||!npc->Local()||!npc->getReady()||!npc->is_spawned()||npc->getDestroy()||npc->object_removed()||
-       !item||static_cast<CGameObject*>(item)!=t.item||typeid(*item)!=typeid(CPda)||item->spawn_time()!=t.item_spawn||item->getDestroy()||item->object_removed()||!item->getReady()||!item->is_spawned()||!item->Local()||
-       !item->IsQuestItem()||item->CanTrade()||item->is_helper_item()||item->GetDropManual()||item->GetClassId()!=cls||item->GetCondition()!=t.condition||!text(item->cNameSect().c_str(),t.section)||!item->IsOff()||item->CanPlayScriptFunction()||
+       !item||!payload||item!=t.item||item->spawn_time()!=t.item_spawn||item->getDestroy()||item->object_removed()||!item->getReady()||!item->is_spawned()||!item->Local()||
+       !payload->IsQuestItem()||payload->CanTrade()||payload->is_helper_item()||payload->GetDropManual()||item->GetClassId()!=expected_class||payload->GetCondition()!=t.condition||!text(item->cNameSect().c_str(),t.section)||
        !npc_se||npc_se!=t.npc_se||npc_se->ID!=t.npc_id||npc_se->owner!=actor_se->owner||!npc_se->g_Alive()||!npc_se->m_bOnline||!npc_se->m_bALifeControl||!text(npc_se->s_name.c_str(),t.rule->profile)||
-       !item_se||item_se!=t.item_se||item_se->ID!=t.item_id||item_se->owner!=actor_se->owner||item_se->m_tClassID!=cls||!item_se->m_bOnline||!item_se->m_bALifeControl||
+       !item_se||item_se!=t.item_se||item_se->ID!=t.item_id||item_se->owner!=actor_se->owner||item_se->m_tClassID!=expected_class||!item_se->m_bOnline||!item_se->m_bALifeControl||
        !text(item_se->s_name.c_str(),t.section)||item_se->m_story_id!=item->story_id()||
-       item_se->m_original_owner!=item->GetOriginalOwnerID()||!item_se->children.empty()||npc_se->m_alife_simulator!=&ai().alife()||item_se->m_alife_simulator!=&ai().alife()||
+       !exact_payload(*t.rule,*item,*payload,*item_se)||!item_se->children.empty()||npc_se->m_alife_simulator!=&ai().alife()||item_se->m_alife_simulator!=&ai().alife()||
        ai().alife().objects().object(t.npc_id,true)!=npc_se||ai().alife().objects().object(t.item_id,true)!=item_se||
        ai().alife().graph().level().object(t.npc_id,true)!=npc_se||!text(npc->cNameSect().c_str(),t.rule->profile))return {};
     const auto& owner=static_cast<const CInventoryOwner&>(*npc);const auto profile=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=owner.CharacterInfo().Community().id();
@@ -168,10 +201,10 @@ inline std::optional<Live> borrow(const Unit& t){
            !text(pSettings->r_string(t.section,"story_id"),t.section)||
            trace::observe_registered_pair(GEnv.ScriptEngine->lua(),t.section,t.item_id,true)!=trace::Pair::matched)return {};
     }
-    return Live{g_actor,npc,item,actor_se,npc_se,item_se};
+    return Live{g_actor,npc,item,payload,actor_se,npc_se,item_se};
 }
 inline bool parent(const Live& x,bool delivered){
-    auto& from=x.actor->inventory();auto& to=x.npc->inventory();auto* item=static_cast<CInventoryItem*>(x.item);
+    auto& from=x.actor->inventory();auto& to=x.npc->inventory();auto* item=x.payload;
     const auto parent=delivered?x.npc->ID():x.actor->ID();auto& owns=delivered?to:from;auto& other=delivered?from:to;
     if(x.item->H_Parent()!=(delivered?static_cast<CGameObject*>(x.npc):static_cast<CGameObject*>(x.actor))||item->m_pInventory!=&owns||
        x.item_se->ID_Parent!=parent||!x.item_se->attached()||std::count(owns.m_all.begin(),owns.m_all.end(),item)!=1||
@@ -188,15 +221,16 @@ inline bool parent(const Live& x,bool delivered){
     return copies==1&&parents==1;
 }
 inline std::optional<Unit> inspect_one(const Rule& r,const char* section,CActor& actor,CAI_Stalker& npc,CSE_ALifeCreatureActor& actor_se){
-    auto* item=dynamic_cast<CPda*>(actor.inventory().GetItemFromInventory(section));if(!item)return {};
-    auto* item_se=dynamic_cast<CSE_ALifeItemPDA*>(Level().Server->ID_to_entity(item->ID()));auto* npc_se=dynamic_cast<CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(npc.ID()));
+    auto* payload=actor.inventory().GetItemFromInventory(section);if(!payload)return {};
+    CGameObject* item=&payload->object();auto* item_se=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(item->ID()));auto* npc_se=dynamic_cast<CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(npc.ID()));
     if(!item_se||!npc_se||!pSettings||!pSettings->section_exist(section)||!pSettings->line_exist(section,"quest_item")||!pSettings->r_bool(section,"quest_item")||
-       !pSettings->line_exist(section,"can_trade")||pSettings->r_bool(section,"can_trade")||!pSettings->line_exist(section,"script_binding")||!text(pSettings->r_string(section,"script_binding"),"bind_physic_object.init")||
-       !stock_quest_pickup::passive_ini(item->spawn_ini())||!stock_quest_pickup::passive_ini(item_se->m_ini_file)||!stock_quest_pickup::original_passive_pda(*item,*item_se))return {};
-    Unit unit{&r,section,g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<CGameObject*>(&actor),static_cast<CGameObject*>(&npc),static_cast<CGameObject*>(item),&actor_se,npc_se,item_se,
-        CPhraseDialog::OXRMP_ExistingShared(r.topic),managed_scripted_emission::native_load_serial(),native::connection_epoch(),private_route_native::scene_serial(&Level()),npc.ID(),item->ID(),npc.spawn_time(),item->spawn_time(),item->GetCondition()};
+       !pSettings->line_exist(section,"can_trade")||pSettings->r_bool(section,"can_trade")||!pSettings->line_exist(section,"script_binding")||
+       !text(pSettings->r_string(section,"script_binding"),r.twisted()?"bind_artefact.bind":"bind_physic_object.init")||
+       !exact_payload(r,*item,*payload,*item_se,true))return {};
+    Unit unit{&r,section,g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<CGameObject*>(&actor),static_cast<CGameObject*>(&npc),item,&actor_se,npc_se,item_se,
+        CPhraseDialog::OXRMP_ExistingShared(r.topic),managed_scripted_emission::native_load_serial(),native::connection_epoch(),private_route_native::scene_serial(&Level()),npc.ID(),item->ID(),npc.spawn_time(),item->spawn_time(),payload->GetCondition()};
     const auto x=borrow(unit);
-    if(!unit.graph||!x||!parent(*x,false)||!std::isfinite(item->Weight())||!npc.inventory().CanTakeItem(item)||!item->OXRMP_ExistingLuaGameObject())return {};
+    if(!unit.graph||!x||!parent(*x,false)||!std::isfinite(payload->Weight())||!npc.inventory().CanTakeItem(payload)||!item->OXRMP_ExistingLuaGameObject())return {};
     return unit;
 }
 struct Ticket{
@@ -210,7 +244,13 @@ inline std::optional<Ticket> inspect(const Rule& r,CActor& actor,CGameObject& ta
        !npc->OXRMP_NoBoundCallback(GameObject::eOnItemTake)||!npc->OXRMP_NoBoundCallback(GameObject::eItemToRuck)||
        !npc->OXRMP_NoBoundCallback(GameObject::eItemToSlot)||!npc->OXRMP_NoBoundCallback(GameObject::eItemToBelt)||
        !actor.OXRMP_ExistingLuaGameObject()||!npc->OXRMP_ExistingLuaGameObject())return {};
-    const auto* task=stock_quest_pickup::exact_active_root(r.task);if(!task)return {};
+    const auto* task=stock_quest_pickup::exact_active_root(r.task);
+    if(r.twisted()){
+        const auto* alternate=stock_quest_pickup::exact_active_root("zat_b14_learn_about_strange_occurrence_by_stalkers");
+        if(bool(task)==bool(alternate))return {}; // exactly one real paid original root, never two rewards
+        if(!task)task=alternate;
+    }
+    if(!task)return {};
     Ticket out{&r,CPhraseDialog::OXRMP_ExistingShared(r.topic),{},false};
     if(!out.graph)return {};
     float weight=npc->inventory().TotalWeight();
@@ -222,7 +262,7 @@ inline std::optional<Ticket> inspect(const Rule& r,CActor& actor,CGameObject& ta
         const auto picked=inspect_one(r,section,actor,*npc,*actor_se);
         if(!picked||!ids.insert(picked->item_id).second||picked->graph!=out.graph)return {};
         const auto x=borrow(*picked);if(!x)return {};
-        weight+=x->item->Weight();if(!std::isfinite(weight)||weight>limit)return {};
+        weight+=x->payload->Weight();if(!std::isfinite(weight)||weight>limit)return {};
         out.units.push_back(*picked);
     }
     return out.units.size()==r.item_count()?std::optional<Ticket>(std::move(out)):std::nullopt;
@@ -250,12 +290,13 @@ inline bool begin(Ticket& t,const CDialogScriptHelper& root,const std::string& t
         CDialogScriptHelper physical;physical.AddAction(root.Actions().front().c_str());
         t.entered=true;physical.Action(npc,actor,t.rule->topic,terminal.c_str());return true;
     }
-    if(t.rule->split_flags()){
-        // Stock writes the first member flag (its own one-use topic latch)
-        // before the asynchronous engine transfer. It is not safe to
-        // leave that flag behind if ownership fails. Verify the exact real
-        // helper and run only its original action; once NPC possession is
-        // proved, the Gate commits both real authored flags in their order.
+    if(t.rule->split_flags()||t.rule->member_receipt()){
+        // Stock writes the first member flag before its asynchronous
+        // engine transfer. For Cardan it is the one-use topic latch; for
+        // Beard it actually triggers the original paid task. Neither may
+        // be left behind if ownership fails. Run only the original action;
+        // after real NPC possession the Gate commits the original give(s)
+        // in order and the actual stock task manager settles the reward.
         if(root.Actions().size()!=1||!text(root.Actions().front().c_str(),t.rule->action)||
            root.OXRMP_GiveInfos().size()!=1||!text(root.OXRMP_GiveInfos().front().c_str(),t.rule->gives[0])||
            !root.OXRMP_DisableInfos().empty())return false;
