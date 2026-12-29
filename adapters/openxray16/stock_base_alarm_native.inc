@@ -29,7 +29,7 @@ inline bool base_alarm_ini(lua_State* vm,int at,const stock_base_alarm::Rule& ru
     if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
     const auto* ini=static_cast<const CScriptIniFile*>(instance->get_instance(registered_class<CScriptIniFile>::id).first);
     string_path effective{};if(!ini||!ini->fname()||!FS.update_path(effective,"$game_config$",rule.config,false)||
-       path_key(ini->fname())!=path_key(effective)||!ini->section_exist("smart_control")||ini->line_count("smart_control")!=4)return false;
+       path_key(ini->fname())!=path_key(effective)||!ini->section_exist("smart_control")||ini->CInifile::line_count("smart_control")!=4)return false;
     std::string canonical;std::string_view previous;
     for(int i=0;i<4;++i){
         const char* key=nullptr;const char* value=nullptr;
@@ -133,7 +133,7 @@ inline bool base_alarm_party(CSpaceRestrictor& zone,const CScriptGameObject* scr
         // personal profile item, empty slot or unsupported gear is no proof.
         const auto* weapon=dynamic_cast<const managed_supply::LocalPM*>(item);
         if(!weapon||!managed_weapon_visual::private_pm(guest,pose,*item)||!g_object_factory)return;
-        const auto script_id=g_object_factory->script_clsid(weapon->stock_weapon().GetClassId());if(script_id<0)return;
+        const auto script_id=g_object_factory->script_clsid(weapon->stock_weapon().CLS_ID);if(script_id<0)return;
         lua_rawgeti(vm,proof->classes,script_id);
         const bool armed=lua_isboolean(vm,-1)&&lua_toboolean(vm,-1);lua_pop(vm,1);
         any=any||armed;

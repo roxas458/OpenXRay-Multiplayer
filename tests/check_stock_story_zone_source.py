@@ -558,3 +558,16 @@ if args.private_input:
   assert 'int CScriptGameObject::clsid() const { return (object().clsid()); }' in (engine/'xrGame/script_game_object_use.cpp').read_text()
  print('PRIVATE_COP_BASE_DANGER_ORACLE_OK all four stock smart controls, unchanged stock alarm/update and 21 weapon classes')
 print('PINNED_ORIGINAL_BASE_DANGER_SOURCE_OK guest exact active custody/zone, stock host safe ID and original alarm timer')
+
+# Original wrapper line_count is non-const but forwards to the identical
+# const native base CInifile after checking section existence; the public
+# FactoryObjectBase field is the exact value returned by nonconst GetClassId.
+base_alarm=r('adapters/openxray16/stock_base_alarm_native.inc')
+assert 'ini->CInifile::line_count("smart_control")' in base_alarm and 'weapon->stock_weapon().CLS_ID' in base_alarm
+assert 'weapon->stock_weapon().GetClassId()' not in base_alarm
+ini_h=(args.engine/'src/xrCore/xr_ini.h').read_text(encoding='utf-8-sig')
+ini_cpp=(args.engine/'src/xrServerEntities/script_ini_file.cpp').read_text(encoding='utf-8-sig')
+factory=(args.engine/'src/xrEngine/EngineAPI.h').read_text(encoding='utf-8-sig')
+assert 'u32 line_count(pcstr S) const;' in ini_h and 'return inherited::line_count(S);' in ini_cpp
+assert 'CLASS_ID CLS_ID;' in factory and 'GetClassId() override { return CLS_ID; }' in factory
+print('PINNED_BASE_ALARM_CONST_API_OK actual const native INI and exact public stock class identity; no const cast')
