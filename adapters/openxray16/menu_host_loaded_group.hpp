@@ -91,6 +91,9 @@ public:
             sealed_=destination;return true;
         }catch(...){return false;}
     }
+    const pending_inventory::Members* source_members(const Scope& fresh)const noexcept{
+        return thread_==std::this_thread::get_id()&&!attempted_&&same(source_,fresh)?&members_:nullptr;
+    }
     // Only the actual completed checked writer can provide this unchanged
     // row for carrying already-existing process-local first provenance.
     const personal::CheckpointMember* verified_member(const Scope& fresh,personal::CheckpointKey destination,

@@ -73,6 +73,18 @@ int main()try{
     CHECK(na::valid_bursts(actual_bursts,na::burst_source_limit));
     const auto near_burst=na::near_bursts(actual_bursts,own.body.position,na::burst_limit,100);
     CHECK(near_burst&&*near_burst==actual_bursts&&na::near_bursts(actual_bursts,own.body.position,na::burst_limit,700)->size()==1);
+    // Two co-located groups on opposite sides of one level. A busy group
+    // must not evict four still-playing bursts near a different guest.
+    na::BurstParticles crowded;
+    const oxrmp::corpse_pose::Position west{100,200,300},east{50100,200,300};
+    for(std::uint64_t id=1;id<=100;++id){auto row=later;row.particle.id=id;
+        row.particle.origin_cm=id<=4?west:east;crowded.push_back(row);}
+    const auto guest_west=na::near_bursts(crowded,west,4,0),guest_east=na::near_bursts(crowded,east,2,0);
+    CHECK(guest_west&&guest_west->size()==4&&guest_west->front().particle.id==1&&guest_west->back().particle.id==4);
+    CHECK(guest_east&&guest_east->size()==2&&guest_east->front().particle.id==5&&guest_east->back().particle.id==6);
+    CHECK(na::near_bursts(crowded,west,0,0)->empty());
+    auto bad_window=crowded;bad_window.back().particle.id=1;CHECK(!na::near_bursts(bad_window,west,4,0));
+    CHECK(na::near_bursts(crowded,west,4,600)->empty());
     auto burst=fx;burst.op=na::Op::burst_snapshot;burst.sequence=6;burst.sample->sky.revision=12;burst.sample->bursts=near_burst;
     const auto burst_bytes=na::wire::encode(burst);CHECK(burst_bytes.size()==fx_bytes.size()+2+2*na::wire::burst_size);
     const auto burst_read=na::wire::decode(burst_bytes.data(),burst_bytes.size());CHECK(burst_read&&burst_read->sample==burst.sample);

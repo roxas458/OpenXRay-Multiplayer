@@ -181,6 +181,22 @@ inline Lookup inspect_digest(const fs::path& transfer,const Digest& digest)noexc
         return {digest,false,read(transfer,digest)};
     }catch(...){return {};}
 }
+// Cold Continue has already consumed and released stock's compressed bytes.
+// Only that reader's digest may name a prior receipt. A genuine legacy absence
+// leaves the existing native closed-group/pristine checks in charge; a malformed
+// or interrupted receipt must never be treated as an absent one.
+inline bool continue_receipt_matches(const fs::path& transfer,const Digest& stock,const Profile& profile,
+        const personal::Guid& campaign,const party_profile::World& world,const personal::CheckpointKey& key,
+        const pending_inventory::Members* closed)noexcept{
+    if(!checkpoint_digest::valid(stock))return false;
+    const auto probe=inspect_digest(transfer,stock);if(probe.image!=stock)return false;
+    if(!probe.receipt)return probe.absent;
+    const auto& m=probe.receipt->package;
+    return closed&&m.campaign==campaign&&m.world==world&&m.target.game==profile.game&&
+        m.target.protocol==profile.protocol&&m.target.manifest==profile.manifest&&m.target.adapter==profile.adapter&&
+        m.base.level==key.level&&m.base.receipt==key.receipt&&m.base.byte_count==key.byte_count&&
+        matches_group(*probe.receipt,*closed);
+}
 // Input is the host-selected existing stock file already read under its
 // ordinary local save-root checks. No filesystem path arrives in a packet.
 inline Lookup inspect_selected(const fs::path& transfer,const dropin_local::Manifest& live,const Bytes& stock)noexcept{

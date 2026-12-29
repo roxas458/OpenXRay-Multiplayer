@@ -36,3 +36,11 @@ order(native,'remote_manual_tick(t);','menu_first_export(t);','menu_continue_exp
 assert 'bool reject_native_continue_fallback()' in (a/'party_rollback_hooks.hpp').read_text()
 order(patch,'oxrmp_pinned_required','oxrmp_arrival_required','reject_native_continue_fallback()','no new-game fallback')
 print('MENU_COLD_CONTINUE_SOURCE_OK explicit cold Continue, actual marked stock reader and load-return, complete dormant group, no-clobber fresh writer and no implicit new world')
+
+# Cold Continue binds the in-memory stock read to the archived full roster
+# at the writer entrance (not just to a 64-bit checkpoint key).
+order(native,'if(explicit_continue&&native_input','checkpoint_digest::sha256(bytes,n)','MenuContinue{slot','if(native_input&&dropin_local::opt_in()')
+order(native,'if(r.continue_writer){','menu_loaded_group_scope()','unused_for_closed_group()','continue_receipt_matches','return r.continue_writer->entered=true')
+order(native,'void menu_continue_export','const auto stock_image=pending.stock_image','menu_continue.reset();','Runtime::ContinueWriter{','stock_image','host_save_started()')
+archive=(a/'remote_common_archive.hpp').read_text()
+order(archive,'inline bool continue_receipt_matches','inspect_digest','probe.image!=stock','if(!probe.receipt)return probe.absent','m.campaign==campaign','m.world==world','m.target.adapter==profile.adapter','m.base.level==key.level','m.base.receipt==key.receipt','m.base.byte_count==key.byte_count','matches_group')

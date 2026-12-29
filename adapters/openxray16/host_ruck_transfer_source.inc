@@ -28,12 +28,40 @@ CSE_ALifeCreatureActor* host_ruck_anchor(){
        !actor->m_bALifeControl||!actor->m_bOnline||!actor->g_Alive())return nullptr;
     return actor;
 }
+// Prove the physical containers are an exact partition of m_all, not merely
+// that every m_all entry occurs in its expected list. A stale child in the
+// opposite direction must not be dereferenced by an offer or credited.
+bool exact_stock_ruck_places(const CInventory& inv){
+    if(inv.m_all.size()>1025||inv.m_ruck.size()>inv.m_all.size()||
+       inv.m_belt.size()>inv.m_all.size()-inv.m_ruck.size())return false;
+    std::map<const CInventoryItem*,std::pair<u16,u16>> places;
+    const auto add=[&](const CInventoryItem* item,u16 place,u16 slot){
+        return item&&places.emplace(item,std::make_pair(place,slot)).second;
+    };
+    for(auto* item:inv.m_ruck)if(!add(item,eItemPlaceRuck,0))return false;
+    for(auto* item:inv.m_belt)if(!add(item,eItemPlaceBelt,0))return false;
+    // Slot 0 is NO_ACTIVE_SLOT and ItemFromSlot asserts on it.
+    for(u32 n=inv.FirstSlot();n<=inv.LastSlot();++n){
+        const auto slot=static_cast<u16>(n);
+        if(auto* item=inv.ItemFromSlot(slot);item&&!add(item,eItemPlaceSlot,slot))return false;
+    }
+    if(places.size()!=inv.m_all.size())return false;
+    for(const auto* item:inv.m_all){
+        const auto it=places.find(item);
+        if(it==places.end()||item->CurrPlace()!=it->second.first||
+           (it->second.first==eItemPlaceSlot&&item->CurrSlot()!=it->second.second))return false;
+        places.erase(it);
+    }
+    return places.empty();
+}
 std::optional<pickup::HostRuck> host_ruck_roster(CSE_ALifeCreatureActor& actor,u16 selected,const void* selected_object,bool server_removed){
     const bool full=!selected&&!selected_object&&server_removed;
     if((!full&&(!selected||selected==UINT16_MAX||!selected_object))||host_ruck_anchor()!=&actor)return {};
     auto& inv=g_actor->inventory();auto& list=Level().Objects;const auto& sim=ai().alife();
-    if(inv.m_all.size()>1025||actor.children.size()>1025||inv.GetOwner()!=static_cast<CInventoryOwner*>(g_actor))return {};
+    if(inv.m_all.size()>1025||actor.children.size()>1025||!exact_stock_ruck_places(inv)||inv.GetOwner()!=static_cast<CInventoryOwner*>(g_actor))return {};
     pickup::HostRuck roster{g_actor,&actor,g_actor->spawn_time(),g_actor->get_money(),actor.m_dwMoney,{}};
+    const std::set<u16> parent_ids(actor.children.begin(),actor.children.end());
+    if(parent_ids.size()!=actor.children.size())return {};
     roster.remaining.reserve(inv.m_all.size());std::set<u16> ids;unsigned local_selected=0;
     for(auto* item:inv.m_all){
         if(!item)return {};auto& obj=item->object();const auto id=obj.ID();
@@ -43,19 +71,15 @@ std::optional<pickup::HostRuck> host_ruck_roster(CSE_ALifeCreatureActor& actor,u
            !obj.getReady()||obj.getDestroy()||!obj.is_spawned()||item->m_pInventory!=&inv)return {};
         auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
         if(!entity||entity!=sim.objects().object(id,true)||entity->ID!=id||entity->ID_Parent!=0||entity->owner!=actor.owner||
-           !entity->m_bALifeControl||!entity->m_bOnline||std::count(actor.children.begin(),actor.children.end(),id)!=1)return {};
+           !entity->m_bALifeControl||!entity->m_bOnline||!parent_ids.count(id))return {};
         const auto place=item->CurrPlace();const auto slot=item->CurrSlot();
-        if(place==eItemPlaceRuck){if(std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)!=1||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
-        else if(place==eItemPlaceBelt){if(std::count(inv.m_belt.begin(),inv.m_belt.end(),item)!=1||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item))return {};}
-        else if(place==eItemPlaceSlot){if(slot>inv.LastSlot()||inv.ItemFromSlot(slot)!=item||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
-        else return {};
         const auto condition=personal::condition_word(item->GetCondition()),native_condition=personal::condition_word(entity->m_fCondition);
         if(!condition||!native_condition)return {};
         roster.remaining.push_back({static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot});
     }
     if(!server_removed&&local_selected!=1)return {};
     const auto expect=server_removed?0:1;
-    if(std::count(actor.children.begin(),actor.children.end(),selected)!=expect||actor.children.size()!=ids.size()+expect)return {};
+    if(parent_ids.count(selected)!=static_cast<std::size_t>(expect)||parent_ids.size()!=ids.size()+expect)return {};
     for(const auto id:actor.children)if(id!=selected&&!ids.count(id))return {};
     // Independently check all native parent references. A hidden or duplicated
     // item absent from one of the source inventories invalidates the offer.

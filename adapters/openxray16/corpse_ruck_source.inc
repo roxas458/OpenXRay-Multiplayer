@@ -28,8 +28,10 @@ std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHum
     const bool full=!selected&&!selected_object&&server_removed;
     if((!full&&(!selected||selected==UINT16_MAX||!selected_object))||corpse_ruck_anchor(npc)!=&actor)return {};
     auto& inv=npc.inventory();auto& list=Level().Objects;const auto& sim=ai().alife();
-    if(inv.m_all.size()>1025||actor.children.size()>1025||inv.GetOwner()!=static_cast<CInventoryOwner*>(&npc))return {};
+    if(inv.m_all.size()>1025||actor.children.size()>1025||!exact_stock_ruck_places(inv)||inv.GetOwner()!=static_cast<CInventoryOwner*>(&npc))return {};
     pickup::HostRuck roster{static_cast<const CGameObject*>(&npc),static_cast<const CSE_Abstract*>(&actor),npc.spawn_time(),npc.get_money(),actor.m_dwMoney,{},actor.ID,actor.m_tGraphID};
+    const std::set<u16> parent_ids(actor.children.begin(),actor.children.end());
+    if(parent_ids.size()!=actor.children.size())return {};
     roster.remaining.reserve(inv.m_all.size());std::set<u16> ids;unsigned local_selected=0;
     for(auto* item:inv.m_all){
         if(!item)return {};auto& obj=item->object();const auto id=obj.ID();
@@ -39,19 +41,15 @@ std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHum
            !obj.getReady()||obj.getDestroy()||!obj.is_spawned()||item->m_pInventory!=&inv)return {};
         auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
         if(!entity||entity!=sim.objects().object(id,true)||entity->ID!=id||entity->ID_Parent!=actor.ID||entity->owner!=actor.owner||
-           !entity->m_bALifeControl||!entity->m_bOnline||std::count(actor.children.begin(),actor.children.end(),id)!=1)return {};
+           !entity->m_bALifeControl||!entity->m_bOnline||!parent_ids.count(id))return {};
         const auto place=item->CurrPlace();const auto slot=item->CurrSlot();
-        if(place==eItemPlaceRuck){if(std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)!=1||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
-        else if(place==eItemPlaceBelt){if(std::count(inv.m_belt.begin(),inv.m_belt.end(),item)!=1||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item))return {};}
-        else if(place==eItemPlaceSlot){if(slot>inv.LastSlot()||inv.ItemFromSlot(slot)!=item||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
-        else return {};
         const auto condition=personal::condition_word(item->GetCondition()),native_condition=personal::condition_word(entity->m_fCondition);
         if(!condition||!native_condition)return {};
         roster.remaining.push_back({static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot});
     }
     if(!server_removed&&local_selected!=1)return {};
     const auto expect=server_removed?0:1;
-    if(std::count(actor.children.begin(),actor.children.end(),selected)!=expect||actor.children.size()!=ids.size()+expect)return {};
+    if(parent_ids.count(selected)!=static_cast<std::size_t>(expect)||parent_ids.size()!=ids.size()+expect)return {};
     for(const auto id:actor.children)if(id!=selected&&!ids.count(id))return {};
     // Independently check all native parent references. A hidden or duplicated
     // item absent from one of the source inventories invalidates the offer.
@@ -224,32 +222,35 @@ CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
 std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker& entity){
     if(!corpse_ruck_write_available(npc))return {};
     const auto roster=corpse_ruck_roster(npc,entity,0,nullptr,true);if(!roster)return {};
-    std::vector<pickup::BoxChild> children;
+    // The complete owner roster above is already bounded and verified independently
+    // of guest capacity. A dead NPC with many supplies can still yield one unit.
+    if(npc.inventory().m_ruck.size()>roster->remaining.size())return {};
+    std::vector<pickup::BoxChild> children;children.reserve(npc.inventory().m_ruck.size());
     for(auto* item:npc.inventory().m_ruck){
         if(!item) return {};
         auto& obj=item->object();const auto* section=obj.cNameSect().c_str();if(!section)continue;
         if(!std::strcmp(section,managed_supply::echo_recipe::section)){
             auto* native=corpse_ruck_echo(npc,*item,entity);
             if(native)children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),personal::Kind::echo});
-            if(children.size()>personal::capacity)return {};
+            if(children.size()>roster->remaining.size())return {};
             continue;
         }
         if(!std::strcmp(section,managed_supply::jacket_recipe::sunrise_section)){
             auto* native=corpse_ruck_sunrise(npc,*item,entity);
             if(native)children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),personal::Kind::jacket});
-            if(children.size()>personal::capacity)return {};
+            if(children.size()>roster->remaining.size())return {};
             continue;
         }
         if(!std::strcmp(section,managed_supply::medusa_recipe::section)){
             auto* native=corpse_ruck_medusa(npc,*item,entity);
             if(native)children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),personal::Kind::medusa});
-            if(children.size()>personal::capacity)return {};
+            if(children.size()>roster->remaining.size())return {};
             continue;
         }
         for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
             auto* native=corpse_ruck_supply(npc,*item,entity,row.kind);if(!native)break;
             children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),row.kind});
-            if(children.size()>personal::capacity)return {};
+            if(children.size()>roster->remaining.size())return {};
             break;
         }
     }

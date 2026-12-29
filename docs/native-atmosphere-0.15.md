@@ -38,7 +38,10 @@ clients.
   bounded nearest set is ephemeral observation, not an exact collision shape,
   detector visibility, damage or interaction permission. Incomplete/unknown
   evidence is distinct from a complete empty selection; duplicate geometry
-  identities are refused. Unsubscribed hosts do not scan zones for OV6.
+  identities are refused. A proven host-local, non-story transient excluded by
+  the stock SP server from A-Life and absent from its registry is skipped. A
+  missing, mismatched or contradictory row still invalidates the census.
+  Unsubscribed hosts do not scan zones for OV6.
 * A new optional OV6 operation 8/9 carries up to eight nearest actual
   stock **currently playing looped idle particle groups**, separately from
   zone phase. The host witnesses the original completed `CParticlesObject::Play`
@@ -75,7 +78,11 @@ clients.
   the zone phase. Each copied actual play birth carries the applied parent,
   finite auto-remove lifetime (at most five seconds) and measured event age.
   Only the bounded recent same-world source from the current canonical
-  zone is eligible. Renderer-side finite-group dependency preflight must
+  zone is eligible. Up to four native slots in each of 512 zones are inspected
+  before selection by each recipient’s actual position: activity on the far
+  side of the map cannot evict this player’s nearby effects. The peer still
+  receives at most four records, within its existing packet budget.
+  Renderer-side finite-group dependency preflight must
   agree on that exact native stock lifetime. A fresh event is presented
   once, with bounded local native renderer catch-up for at most 500ms of
   observed age; initial/older/replayed serials are ignored. When more than

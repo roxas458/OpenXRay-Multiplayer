@@ -34,14 +34,34 @@ host=(r/'adapters/openxray16/native_zone_observation.hpp').read_text()
 ordered(host,'sim.objects().object(cse->ID,true)!=cse','graph->valid_vertex_id(cse->m_tGraphID)',
         'if(bursts&&obj->Local()&&obj->is_spawned()&&cse->m_tClassID==obj->GetClassId())',
         'zone->OXRMP_ObservedBurst','native_rig::orientation(parent)','ns::idle_asset','contains(parent.c)',
-        'duration),std::uint16_t(age)','bursts->push_back(burst)','bursts->size()>ns::burst_source_limit')
+        'duration),std::uint16_t(age)','bursts->push_back(burst)','std::sort(bursts->begin(),bursts->end()')
 codec=(r/'core/include/oxrmp/native_atmosphere.hpp').read_text()
-ordered(codec,'burst_limit=4,burst_source_limit=64','burst_ttl_ms=1000,burst_start_ms=500',
+ordered(codec,'burst_limit=4,burst_slots_per_zone=4,burst_source_limit=source_limit*burst_slots_per_zone','burst_ttl_ms=1000,burst_start_ms=500',
         'b.duration_ms<=5000&&b.age_ms<b.duration_ms','burst_current(','elapsed+row.age_ms<row.duration_ms',
         'near_bursts(','burst_current(row,elapsed)','class BurstEdges final','rows.back().particle.id','id<=seen_',
         'subscribe_burst=10,burst_snapshot=11','op==Op::subscribe_burst?5u','op==Op::burst_snapshot?5u',
         'f.sample->bursts','burst_current(row,f.source_age_ms)','burst_size=40','count>burst_limit||r.n!=count*burst_size',
         'result.source_elapsed_ms=age_ms')
+# A busy part of the level cannot evict other players' in-range visual events
+# before filtering by each actor's actual body. The expensive sorted working
+# buffer remains bounded by the *wire* budget, not the size of the map.
+assert 'bursts->erase(' not in host
+ordered(codec,'near_bursts(','valid_bursts(source,burst_source_limit)','std::array<Rank,burst_limit>',
+        'distance_cm2(at,row.particle.origin_cm)','std::lower_bound','std::move_backward','const auto* row=','return out;')
+# Stock temporary, explicitly non-ALife objects are not part of this census.
+# Confirm the stock creation boundary and that a missing/mismatched CSE or
+# registered object is still a failure, never mistaken for a temporary one.
+sv=(stock/'game_sv_single.cpp').read_text(encoding='utf-8-sig')
+ordered(sv,'void game_sv_Single::OnCreate','get_entity_from_eid(id_who)','if (!e_who->m_bALifeControl)','return;',
+        'alife_object->m_bOnline = true','alife().create(alife_object)')
+ordered((pin/'src/xrServerEntities/xrServer_Object_Base.cpp').read_text(encoding='utf-8-sig'),
+        'm_tClassID = TEXT2CLSID(pSettings->r_string(caSection, "class"))')
+ordered((stock/'Level_network_spawn.cpp').read_text(encoding='utf-8-sig'),'CLevel::g_sv_Spawn','Objects.Create(E->s_name.c_str())','O->net_Spawn(E)')
+ordered((pin/'src/xrEngine/IGame_ObjectPool.cpp').read_text(encoding='utf-8-sig'),'IGame_ObjectPool::create','pSettings->r_clsid(name, "class")','NEW_INSTANCE(CLS)')
+ordered((stock/'xrGame.cpp').read_text(encoding='utf-8-sig'),'object->GetClassId() = clsid')
+ordered(host,'!sim.initialized()','if(!cse||','cse->ID!=obj->ID()','cse->m_tClassID!=obj->GetClassId()',
+        'if(!cse->m_bALifeControl)','sim.objects().object(cse->ID,true)||','cse->m_story_id!=INVALID_STORY_ID',
+        'continue;','sim.objects().object(cse->ID,true)!=cse','graph->valid_vertex_id','result.push_back(row)')
 render_out=idle_library_edits(pin,renderer_edits(pin))
 renderer=render_out[pin/'src/Layers/xrRender_R2/r2.cpp'].decode('utf-8-sig')
 lib=render_out[pin/'src/Layers/xrRender/PSLibrary.cpp'].decode('utf-8-sig')

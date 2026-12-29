@@ -971,11 +971,10 @@ std::optional<pickup::BoxChild> box_child(CInventoryBox& box,CSE_ALifeInventoryB
     return pickup::BoxChild{&obj,static_cast<const CSE_Abstract*>(e),id,obj.spawn_time(),kind,std::move(retained)};
 }
 bool box_roster_after(const pickup::Key& k,CInventoryBox& box,CSE_ALifeInventoryBox& container){
-    if(!k.box||!pickup::valid(*k.box)||container.children.size()!=k.box->remaining_count)return false;
+    if(!k.box||!pickup::valid(*k.box)||container.children.size()!=k.box->remaining.size())return false;
     auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return false;
     std::set<u16> expected;
-    for(std::size_t n=0;n<k.box->remaining_count;++n){
-        const auto& old=k.box->remaining[n];
+    for(const auto& old:k.box->remaining){
         auto* obj=smart_cast<CGameObject*>(list.net_Find(old.id));
         if(!obj||obj!=old.object||!obj->is_spawned()||obj->spawn_time()!=old.spawned||!expected.insert(old.id).second)return false;
         const auto actual=box_child(box,container,*obj);
@@ -1064,7 +1063,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
             if(selected||corpse)return {};selected=box;container=e;
         }
         if(corpse)return corpse;
-        if(!selected||!container||selected->m_items.empty()||selected->m_items.size()>personal::capacity||selected->m_items.size()!=container->children.size())return {};
+        if(!selected||!container||selected->m_items.empty()||selected->m_items.size()>pickup::stock_box_capacity||selected->m_items.size()!=container->children.size())return {};
         // Complete unordered roster in all original native domains. Unknown
         // ordinary children remain as exact retained-only witnesses; no
         // peer receives a menu action corresponding to those rows.
@@ -1114,11 +1113,10 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
         pickup::Key source{offer->scene,offer->server,offer->registry,item,static_cast<const CSE_Abstract*>(entity),item->ID(),entity->m_tGraphID,bag,0,kind};
         source.box=offer->box;
         const auto& children=offer->children;
-        for(const auto& child:children)if(child.id!=source.id){
-            if(source.box->remaining_count>=source.box->remaining.size())return {};
-            source.box->remaining[source.box->remaining_count++]=child;
-        }
-        if(std::size_t(source.box->remaining_count)+1u!=children.size()||!pickup::valid(*source.box))return {};
+        if(children.empty()||children.size()>pickup::stock_box_capacity)return {};
+        source.box->remaining.reserve(children.size()-1);
+        for(const auto& child:children)if(child.id!=source.id)source.box->remaining.push_back(child);
+        if(source.box->remaining.size()+1u!=children.size()||!pickup::valid(*source.box))return {};
         const auto key=pickup::journal().begin_box(source,pickup::Clock::now());if(!key)return {};
         // Actual stock removal, detach, net_Destroy and then one private credit.
         item->DestroyObject();

@@ -121,9 +121,32 @@ int main(){
     CHECK(managed_supply::world_drop::reviewed_handoff(personal::Kind::antirad)&&managed_supply::world_drop::reviewed_handoff(personal::Kind::bread));
     // Remaining original child identity and lifetime are part of the proof.
     int child_go{},child_cse{},added{};
-    auto retained_box=box;retained_box.box->spawned=123;retained_box.box->remaining_count=1;
+    auto retained_box=box;retained_box.box->spawned=123;retained_box.box->remaining.resize(1);
     retained_box.box->remaining[0]={&child_go,&child_cse,89,456,personal::Kind::bandage,p::BoxChildState{"bandage",1,5,0x3f800000u,0x3f800000u,{},{}}};
     CHECK(p::valid(*retained_box.box)&&p::retained(*retained_box.box,89));
+    // A public source with 256 total rows may yield ONE authorized supply,
+    // even though the independent private pack only has 64 ledger rows.
+    std::array<int,2*p::stock_box_capacity> dense_objects{};
+    auto dense=box;
+    for(std::size_t n=0;n+1<p::stock_box_capacity;++n){
+        auto child=retained_box.box->remaining.front();
+        child.id=static_cast<std::uint16_t>(1000+n);child.object=&dense_objects[2*n];child.entity=&dense_objects[2*n+1];
+        dense.box->remaining.push_back(child);
+    }
+    CHECK(dense.box->remaining.size()>personal::capacity&&p::valid(*dense.box));
+    auto dense_fault=dense;dense_fault.box->remaining.back().object=dense_fault.box->remaining.front().entity;
+    CHECK(!p::valid(*dense_fault.box)&&!j.begin_box(dense_fault,now));
+    dense_fault=dense;auto overflow=dense.box->remaining.back();++overflow.id;
+    overflow.object=&dense_objects[dense_objects.size()-2];overflow.entity=&dense_objects.back();
+    dense_fault.box->remaining.push_back(overflow);CHECK(!j.begin_box(dense_fault,now));
+    auto dense_key=j.begin_box(dense,now);CHECK(dense_key);
+    const auto last=dense.box->remaining.back().id;CHECK(p::retained(*dense.box,last));
+    j.removing(&registry,last);CHECK(j.state(*dense_key,now)==p::Status::recovery);j.reset_world();
+    dense_key=j.begin_box(dense,now);CHECK(dense_key);
+    j.removing(&registry,source.id);CHECK(j.server_returned(*dense_key,true,now));
+    CHECK(j.box_detach(*dense_key,true,now));j.destroying(&scene,source.id,&object);
+    CHECK(j.complete_removal(*dense_key,true,now)&&j.claim(*dense_key,bag.mark(),now)&&j.credited(*dense_key,now));
+    CHECK(!j.claim(*dense_key,bag.mark(),now));
     auto forged_box=retained_box;forged_box.box->remaining[0].id=73;CHECK(!j.begin_box(forged_box,now));
     forged_box=retained_box;forged_box.box->remaining[0].kind=personal::Kind::pm;CHECK(!j.begin_box(forged_box,now));
     auto retained_key=j.begin_box(retained_box,now);CHECK(retained_key);
@@ -140,7 +163,7 @@ int main(){
     CHECK(j.complete_removal(*retained_key,true,now)&&j.claim(*retained_key,bag.mark(),now)&&j.credited(*retained_key,now));
     // Unsupported native child is retained-only, never an action kind.
     int weapon_go{},weapon_cse{};
-    auto mixed=retained_box;mixed.box->remaining_count=2;
+    auto mixed=retained_box;mixed.box->remaining.resize(2);
     mixed.box->remaining[1]={&weapon_go,&weapon_cse,90,457,personal::Kind{},
         p::BoxChildState{"wpn_unsupported",2,5,0x3f000000u,0x3f000000u,{"upgrade1"},{"upgrade1"}}};
     CHECK(p::valid(*mixed.box)&&p::retained(*mixed.box,90));

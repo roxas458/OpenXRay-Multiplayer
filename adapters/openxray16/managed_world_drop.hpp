@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <string>
 #include <set>
+#include <functional>
 
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
@@ -177,30 +178,37 @@ struct BoxChild {
     std::optional<BoxChildState> state; // mandatory for actual box children; corpse uses its independent HostRuck
     bool operator==(const BoxChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&kind==b.kind&&state==b.state;}
 };
+// This is an observed world container, not the recipient's private inventory.
+// Bound per-frame work independently; never truncate a real stock roster.
+inline constexpr std::size_t stock_box_capacity=256;
 struct Box {
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{},spawned{};
-    std::uint8_t remaining_count{};std::array<BoxChild,personal::capacity> remaining{};
+    std::vector<BoxChild> remaining{};
 };
 inline bool same(const Box& a,const Box& b)noexcept{return a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&
-    a.spawned==b.spawned&&a.remaining_count==b.remaining_count&&a.remaining==b.remaining;}
+    a.spawned==b.spawned&&a.remaining==b.remaining;}
 inline bool valid(const Box& b)noexcept{
-    if(!b.object||!b.entity||!b.id||b.id==UINT16_MAX||b.object==b.entity||b.remaining_count>=b.remaining.size())return false;
+    if(!b.object||!b.entity||!b.id||b.id==UINT16_MAX||b.object==b.entity||b.remaining.size()>=stock_box_capacity)return false;
     std::uint16_t previous{};
-    for(std::size_t n=0;n<b.remaining_count;++n){const auto& c=b.remaining[n];
+    // Do not allocate inside this noexcept validator. Check uniqueness across both identity domains.
+    std::array<const void*,2*stock_box_capacity> identities;std::size_t used=0;
+    for(const auto& c:b.remaining){
         if(!c.object||!c.entity||c.object==c.entity||c.object==b.object||c.object==b.entity||c.entity==b.object||c.entity==b.entity||c.id<=previous||c.id==UINT16_MAX||c.id==b.id||
            (c.kind!=personal::Kind{}&&!world_drop::box_supported(c.kind))||!c.state||c.state->section.empty()||
            c.state->section.size()>127||!c.state->class_id||c.state->condition>personal::max_condition_bits||
            c.state->server_condition>personal::max_condition_bits||c.state->local_upgrades.size()>32||c.state->server_upgrades.size()>32)return false;
         for(const auto& name:c.state->local_upgrades)if(name.empty()||name.size()>127)return false;
         for(const auto& name:c.state->server_upgrades)if(name.empty()||name.size()>127)return false;
-        for(std::size_t i=0;i<n;++i)if(b.remaining[i].object==c.object||b.remaining[i].object==c.entity||b.remaining[i].entity==c.object||b.remaining[i].entity==c.entity)return false;
+        identities[used++]=c.object;identities[used++]=c.entity;
         previous=c.id;
     }
-    for(std::size_t n=b.remaining_count;n<b.remaining.size();++n)if(!(b.remaining[n]==BoxChild{}))return false;
-    return true;
+    const auto end=identities.begin()+used;
+    std::sort(identities.begin(),end,std::less<const void*>{});
+    return std::adjacent_find(identities.begin(),end)==end;
 }
 inline bool retained(const Box& b,std::uint16_t id)noexcept{
-    for(std::size_t n=0;n<b.remaining_count&&n<b.remaining.size();++n)if(b.remaining[n].id==id)return true;return false;
+    const auto it=std::lower_bound(b.remaining.begin(),b.remaining.end(),id,[](const auto& child,auto value){return child.id<value;});
+    return it!=b.remaining.end()&&it->id==id;
 }
 // A stock inventory-owner removal retains the complete original carried
 // roster except for the single selected unit. The raw addresses are only
@@ -457,7 +465,7 @@ public:
     // to reinterpret ordinary pickup as a box extraction.
     std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(!world_drop::box_supported(k.kind)||k.weapon||k.ammo||k.host_ruck||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
-            for(std::size_t n=0;n<k.box->remaining_count;++n)if(k.box->remaining[n].object==k.object||k.box->remaining[n].object==k.entity||k.box->remaining[n].entity==k.object||k.box->remaining[n].entity==k.entity)return {};
+            for(const auto& child:k.box->remaining)if(child.object==k.object||child.object==k.entity||child.entity==k.object||child.entity==k.entity)return {};
             return start(k,t);}catch(...){return {};}
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{

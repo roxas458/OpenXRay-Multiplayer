@@ -2,6 +2,8 @@
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/environment.hpp"
 #include "oxrmp/corpse_pose.hpp"
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
@@ -76,7 +78,7 @@ inline std::optional<IdleParticles> near_idle(const IdleParticles& source,const 
 }
 // A real finite stock group Play edge. Source age is measured at the
 // native event capture, not inferred from zone phase. No raw object ID.
-constexpr std::size_t burst_limit=4,burst_source_limit=64;
+constexpr std::size_t burst_limit=4,burst_slots_per_zone=4,burst_source_limit=source_limit*burst_slots_per_zone;
 constexpr std::uint64_t burst_ttl_ms=1000,burst_start_ms=500;
 struct BurstParticle{
     IdleParticle particle;std::uint16_t duration_ms{},age_ms{};
@@ -94,11 +96,23 @@ inline bool burst_current(const BurstParticle& row,std::uint64_t elapsed){
 }
 inline std::optional<BurstParticles> near_bursts(const BurstParticles& source,const corpse_pose::Position& at,std::size_t cap,std::uint64_t elapsed){
     if(cap>burst_limit||!valid_bursts(source,burst_source_limit)||!corpse_pose::valid_position(at))return {};
-    std::vector<std::pair<double,const BurstParticle*>> ranked;
-    for(const auto& row:source){const auto d=corpse_pose::distance_cm2(at,row.particle.origin_cm);
-        if(d<=16000.*16000.&&burst_current(row,elapsed))ranked.emplace_back(d,&row);}
-    std::sort(ranked.begin(),ranked.end(),[](auto a,auto b){return std::tuple(a.first,a.second->age_ms,a.second->particle.id)<std::tuple(b.first,b.second->age_ms,b.second->particle.id);});
-    BurstParticles out;for(std::size_t i=0;i<(std::min)(cap,ranked.size());++i)out.push_back(*ranked[i].second);
+    BurstParticles out;if(!cap)return out;
+    using Rank=std::pair<double,const BurstParticle*>;
+    // Keep at most the negotiated wire slots for THIS guest. The full,
+    // bounded host census is shared, but proximity is never global.
+    std::array<Rank,burst_limit> best{};std::size_t used=0;
+    const auto key=[](const Rank& r){return std::tuple(r.first,r.second->age_ms,r.second->particle.id);};
+    for(const auto& row:source){
+        const auto d=corpse_pose::distance_cm2(at,row.particle.origin_cm);
+        if(d>16000.*16000.||!burst_current(row,elapsed))continue;
+        const Rank candidate{d,&row};
+        auto pos=std::lower_bound(best.begin(),best.begin()+used,candidate,[&](const Rank& a,const Rank& b){return key(a)<key(b);});
+        if(pos==best.begin()+cap)continue;
+        if(used<cap)++used;
+        std::move_backward(pos,best.begin()+used-1,best.begin()+used);
+        *pos=candidate;
+    }
+    out.reserve(used);for(std::size_t i=0;i<used;++i){const auto* row=best[i].second;out.push_back(*row);}
     std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.particle.id<b.particle.id;});return out;
 }
 // Per exact recipient lifetime. Seed from the initial observed window;

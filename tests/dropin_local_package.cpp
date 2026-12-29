@@ -222,12 +222,23 @@ int main(){
     CHECK(found&&archive::same_image(*found,receipt));
     const auto verified=archive::inspect_selected(archive_transfer,*archive_manifest,image->bytes);
     CHECK(!verified.absent&&verified.receipt&&archive::same_image(*verified.receipt,receipt));
+    const personal::CheckpointKey loaded_key{base.level,base.receipt,base.byte_count};
+    const auto cold_receipt=[&](const checkpoint_digest::Digest& digest,const pending_inventory::Members* closed){
+        return archive::continue_receipt_matches(archive_transfer,digest,profile,*archive_campaign,world,loaded_key,closed);
+    };
+    CHECK(cold_receipt(receipt.image,&archived_group)&&cold_receipt(receipt.image,&reordered_group));
+    CHECK(!cold_receipt(receipt.image,&rewritten_group)&&!cold_receipt(receipt.image,nullptr));
+    auto damaged_group=archived_group;damaged_group.front().state.items.front().rounds=1;
+    CHECK(!cold_receipt(receipt.image,&damaged_group));
+    auto shifted_key=loaded_key;++shifted_key.level;
+    CHECK(!archive::continue_receipt_matches(archive_transfer,receipt.image,profile,*archive_campaign,world,shifted_key,&archived_group));
     auto edited=image->bytes;edited.back()^=1;CHECK(!archive::lookup_selected(archive_transfer,*archive_manifest,edited));
     auto other_manifest=*archive_manifest;other_manifest.campaign=*id;CHECK(!archive::lookup_selected(archive_transfer,other_manifest,image->bytes));
     const auto foreign=archive::inspect_selected(archive_transfer,other_manifest,image->bytes);
     CHECK(!foreign.absent&&!foreign.receipt); // present receipt from another campaign is not legacy
     const auto absent_edit=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
     CHECK(absent_edit.absent&&!absent_edit.receipt);
+    CHECK(cold_receipt(absent_edit.image,nullptr)); // this gate alone grants nothing for legacy/no receipt
     // A foreign regular file at the stage name is not adoptable. Exhaustion
     // of all ordinary private stages is equally fail-closed, without mutation.
     const auto edited_leaf=archive::name(absent_edit.image);
@@ -242,6 +253,7 @@ int main(){
         CHECK(!archive::write_receipt(*archive_dir,edited_leaf,encoded,locked)&&!fs::exists(*archive_dir/edited_leaf));
     }
     CHECK(!archive::inspect_digest(archive_transfer,absent_edit.image).absent);
+    CHECK(!cold_receipt(absent_edit.image,&archived_group)); // interrupted positive evidence is not legacy
     CHECK(archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes));
     auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);
     CHECK(archive::same_image(receipt,{same_bytes_another_edition,receipt.image,receipt.group}));
@@ -283,6 +295,7 @@ int main(){
     CHECK(!host_epoch::Owner::acquire(old_scope)); // no lower inferred floor after a malformed committed file
     CHECK(io::write(*archive_dir,archive::name(absent_edit.image),Bytes{1,2,3}));
     const auto broken=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
+    CHECK(!cold_receipt(absent_edit.image,&archived_group));
     CHECK(!broken.absent&&!broken.receipt); // present malformed receipt cannot use hot cache legacy path
     std::cout<<"local host package: exact current offer, consistent metadata, one-way quarantined bytes, no stock guest slot or overwrites\n";
 }

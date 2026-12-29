@@ -22,7 +22,7 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
        !g_ai_space||!g_ai_space->get_alife()||!Level().name().c_str())return {};
     auto& host=*Level().Server;auto* local=host.GetServerClient();auto& sim=ai().alife();
     auto& objects=Level().Objects;const auto count=objects.o_count();const auto* graph=ai().get_game_graph();
-    if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||!graph||count>8192)return {};
+    if(!sim.initialized()||!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||!graph||count>8192)return {};
     ns::Zones result;
     if(idle)idle->clear();if(bursts)bursts->clear();
     for(u32 j=0;j<count;++j){
@@ -30,12 +30,19 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
         if(!zone||!obj->getReady()||obj->getDestroy())continue;
         if(obj->H_Parent()||obj->ID()==UINT16_MAX||objects.net_Find(obj->ID())!=obj||!zone->GetCForm())return {};
         const auto* cse=dynamic_cast<const CSE_ALifeCustomZone*>(host.ID_to_entity(obj->ID()));
-        // Temporary/local-only zones are outside this ALife census. A live
-        // ALife zone whose exact source cannot be proved makes it unknown.
-        if(!cse)return {};
-        if(cse->ID!=obj->ID()||cse->ID_Parent!=UINT16_MAX||cse->ID_Phantom!=UINT16_MAX||cse->owner!=local||!cse->m_bOnline||!cse->m_bALifeControl||
-           sim.objects().object(cse->ID,true)!=cse||!cse->s_name.c_str()||!obj->cNameSect().c_str()||
-           std::strcmp(cse->s_name.c_str(),obj->cNameSect().c_str())||!graph->valid_vertex_id(cse->m_tGraphID))return {};
+        // A genuine host-local, non-story object that the stock SP server
+        // explicitly did not put under ALife control is outside this census.
+        // Do not mistake a missing CSE, recycled ID or broken registration
+        // for such a transient: those leave the entire sample unknown.
+        if(!cse||cse->ID!=obj->ID()||cse->ID_Parent!=UINT16_MAX||cse->ID_Phantom!=UINT16_MAX||
+           cse->owner!=local||cse->m_tClassID!=obj->GetClassId()||!cse->s_name.c_str()||!obj->cNameSect().c_str()||
+           std::strcmp(cse->s_name.c_str(),obj->cNameSect().c_str()))return {};
+        if(!cse->m_bALifeControl){
+            if(!obj->Local()||!obj->is_spawned()||sim.objects().object(cse->ID,true)||
+               cse->m_story_id!=INVALID_STORY_ID||obj->story_id()!=INVALID_STORY_ID)return {};
+            continue;
+        }
+        if(!cse->m_bOnline||sim.objects().object(cse->ID,true)!=cse||!graph->valid_vertex_id(cse->m_tGraphID))return {};
         const auto& levels=graph->header().levels();const auto l=levels.find(graph->vertex(cse->m_tGraphID)->level_id());
         if(l==levels.end()||!l->second.name().c_str()||std::strcmp(l->second.name().c_str(),Level().name().c_str()))return {};
         Fvector center;zone->Center(center);const auto radius=zone->Radius();
@@ -53,7 +60,7 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
         if(zone->IsEnabled()!=(row.phase!=ns::Phase::disabled)||!ns::valid(row)||result.size()>=ns::source_limit)return {};
         result.push_back(row);
         if(bursts&&obj->Local()&&obj->is_spawned()&&cse->m_tClassID==obj->GetClassId()){
-            for(unsigned slot=0;slot<4;++slot){
+            for(unsigned slot=0;slot<ns::burst_slots_per_zone;++slot){
                 shared_str asset;Fmatrix parent;u64 birth{};u32 duration{},age{};
                 if(!zone->OXRMP_ObservedBurst(slot,asset,parent,birth,duration,age)||duration>5000||age>=duration)continue;
                 const auto rotation=corpse_pose::native_rig::orientation(parent);
@@ -82,9 +89,9 @@ inline std::optional<native_atmosphere::Zones> observe_host_zones(native_atmosph
     if(idle)std::sort(idle->begin(),idle->end(),[](const auto& a,const auto& b){return a.id<b.id;});
     if(bursts){
         std::sort(bursts->begin(),bursts->end(),[](const auto& a,const auto& b){return a.particle.id<b.particle.id;});
-        // Only the most recent bounded actual event window. Never charge
-        // a missed older burst as a fresh event in a later source sample.
-        if(bursts->size()>ns::burst_source_limit)bursts->erase(bursts->begin(),bursts->end()-ns::burst_source_limit);
+        // At most four native slots per admitted zone. Retain the complete
+        // window: cutting by birth here hides a distant player's nearby
+        // effects when many newer effects are playing elsewhere on the map.
     }
     std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.key()<b.key();});
     return ns::valid_zones(result,ns::source_limit)?std::optional<ns::Zones>(std::move(result)):std::nullopt;

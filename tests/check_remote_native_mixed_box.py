@@ -21,7 +21,7 @@ ordered(child,'obj.H_Parent()!=&box','obj.GetScriptBinderObject()','item->m_pInv
 # No arbitrary virtual CSE save or script callback for retained unknown rows.
 assert 'e->can_save()' not in child and 'e->match_configuration()' not in child
 ordered(n[n.index('bool box_roster_after(const pickup::Key& k,'):], 'box_child(box,container,*obj)','!(*actual==old)','local_roster!=expected','local_children!=expected','alife_children==expected')
-ordered(n[n.index('std::optional<BoxOffer> box_offer(CActor& actor,bool'):], 'box_child(*selected,*container,*obj)','children.push_back(*child)','std::none_of(children.begin(),children.end()','world_drop::box_supported(child.kind)','return BoxOffer','begin_box_pickup(CActor&','offer->same(*prior)','row.kind==kind','box_item(*box,*container,*item,*recipe)','source.box=offer->box','source.box->remaining[source.box->remaining_count++]=child','pickup::journal().begin_box','item->DestroyObject()')
+ordered(n[n.index('std::optional<BoxOffer> box_offer(CActor& actor,bool'):], 'box_child(*selected,*container,*obj)','children.push_back(*child)','std::none_of(children.begin(),children.end()','world_drop::box_supported(child.kind)','return BoxOffer','begin_box_pickup(CActor&','offer->same(*prior)','row.kind==kind','box_item(*box,*container,*item,*recipe)','source.box=offer->box','source.box->remaining.push_back(child)','pickup::journal().begin_box','item->DestroyObject()')
 stock=(a.engine/'src/xrGame/InventoryBox.cpp').read_text(encoding='utf-8-sig')
 ordered(stock,'m_items.push_back(id)','itm->H_SetParent(this)','itm->setVisible(FALSE)','itm->setEnabled(FALSE)','m_items.erase(it)','itm->H_SetParent(NULL, dont_create_shell)','if (m_in_use)')
 callback=(a.engine/'src/xrGame/GameObject.cpp').read_text(encoding='utf-8-sig')
