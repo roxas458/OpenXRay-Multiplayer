@@ -35,7 +35,7 @@ require(ep,'enable_checkpoint_native_dialogue_host','checkpoint_dialogue_owner(r
         'exact.inflight.reset()','checkpoint_dialogue_speech(lease,*retained,exact.response->outcome,at)',
         'checkpoint_dialogue_same_receipt','actual.owner_lifetime().same(expected.owner_lifetime())',
         'p_->checkpoint_motion_guest->owner.same(owner)','packet.intent=nd::Request','d.pending=std::move(packet)')
-require(impl,'nd::accepted(outcome.status)','lease.peer()','event.ack=*recipient','event.ack=*ack','rd::max_events',
+require(impl,'nd::accepted(outcome.status)','lease.peer()','event.ack=*recipient','rd::rebase_speech','rd::max_events',
         'reply_serial=d.sent','d.current=std::move(d.response->outcome)','d.response.reset()',
         'publish_checkpoint_native_host_dialogue_speech','dialogue_contact(contact,now)','nd::Event event{*ack,seq,1')
 require(wire,'CheckpointDialoguePeer dialogue','CheckpointDialogueGuest dialogue','remote_native_dialogue::wire::prefix',

@@ -143,7 +143,11 @@ void checkpoint_dialogue_speech(const observer_control::Lease& lease,const nativ
         if(!nd::valid(event))return;++checkpoint_dialogue_event_sequence;
         try{checkpoint_dialogue_host_events.push_back(event);if(checkpoint_dialogue_host_events.size()>rd::max_events)checkpoint_dialogue_host_events.pop_front();}catch(...){}
         for(auto& other:checkpoint_peers)try{
-            auto& row=other.second;auto recipient=checkpoint_dialogue_host_ack(row,now);
+            auto& row=other.second;
+            // Keep the accepted original speech for the same live role even
+            // when its controller ACK temporarily aged out. Only a later
+            // fresh same-owner ACK may deliver it; never extend its lifetime.
+            auto recipient=checkpoint_dialogue_host_ack(row,now,false);
             if(!recipient||!row.dialogue.subscribed||!row.dialogue.reply_serial||!row.control.lane||
                row.control.lane->lease.offer().campaign!=lease.offer().campaign||row.control.lane->lease.offer().base.level!=lease.offer().base.level||
                recipient->scope.world!=ack.scope.world)continue;
@@ -164,7 +168,7 @@ void publish_checkpoint_native_host_dialogue_speech(const native_guest_dialogue:
             checkpoint_watch_speech=WatchHostSpeech{contact.agent,checkpoint_watch_host_visit,line,now};
         const auto seq=checkpoint_dialogue_event_sequence+1;bool queued=false;
         for(auto& item:checkpoint_peers)try{
-            auto& row=item.second;auto ack=checkpoint_dialogue_host_ack(row,now);
+            auto& row=item.second;auto ack=checkpoint_dialogue_host_ack(row,now,false);
             if(!ack||!row.dialogue.subscribed||!row.dialogue.reply_serial||ack->scope.world!=ground_generation)continue;
             nd::Event event{*ack,seq,1,contact,line,{},false};if(!nd::valid(event))continue;
             row.dialogue.events.push_back({std::move(event),now});queued=true;if(row.dialogue.events.size()>rd::max_events)row.dialogue.events.pop_front();
@@ -204,7 +208,8 @@ bool flush_checkpoint_dialogue(ENetPeer* peer,CheckpointPeer& row,const remote_m
         while(!d.events.empty()&&(now<d.events.front().at||now-d.events.front().at>=rd::event_ttl))d.events.pop_front();
         if(!d.events.empty()){
             if(d.sent==UINT64_MAX)return false;
-            auto event=d.events.front().value;event.ack=*ack;
+            auto event=rd::rebase_speech(d.events.front().value,*ack,d.events.front().at,now);
+            if(!event){d.events.pop_front();return true;} // never rebase across owner/role/world
             rd::Frame packet{rd::Op::event,row.selected->offer.token,ack->scope.token,row.native.request_serial,d.sent+1,0};packet.event=std::move(event);
             bool sent=false;if(!checkpoint_dialogue_send(peer,grant,std::move(packet),sent))return false;
             if(sent){++d.sent;d.events.pop_front();}

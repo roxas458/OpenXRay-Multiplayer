@@ -15,6 +15,16 @@ constexpr auto deferred_owner_ttl=std::chrono::seconds(12); // action ceiling; a
 constexpr auto offer_ttl=std::chrono::seconds(20);
 constexpr auto event_ttl=std::chrono::seconds(10);
 constexpr std::size_t max_events=8;
+// A retained accepted utterance has one immutable creation stamp and
+// global event identity. The caller supplies the actual fresh destination
+// ACK. This projection can replace only the exact same live role's proof;
+// it cannot synthesize an utterance, refresh age or change visit/speaker.
+inline std::optional<nd::Event> rebase_speech(const nd::Event& retained,const native_guest_role::Frame& current,
+        std::chrono::steady_clock::time_point created,std::chrono::steady_clock::time_point now){
+    if(now<created||now-created>=event_ttl||!nd::valid(retained)||
+       !nd::receipt_ack_follows(retained.ack,current))return {};
+    auto projected=retained;projected.ack=current;return projected;
+}
 struct Frame{
     Op op;bootstrap::Token checkpoint,native;std::uint64_t request{},serial{},basis{};
     std::optional<nd::Request> intent;std::optional<nd::Reply> receipt;std::optional<nd::Event> event;Digest tag{};

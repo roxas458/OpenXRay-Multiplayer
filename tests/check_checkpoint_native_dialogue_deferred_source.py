@@ -42,3 +42,23 @@ require(read('tests/checkpoint_transfer_enet.cpp'),'nd::Outcome{nd::Status::pend
         'wrong_request','primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)',
         '!primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)','calls==4&&delivered_speech.size()==1')
 print('CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_SOURCE_OK original local pending choice, bounded action phase, wait-only retained same role and terminal receipt exactly once')
+
+# While the real exact owner is still live but its movement ACK ages,
+# accepted terminal speech remains queued independently of native action.
+speech=section(impl,'void checkpoint_dialogue_speech(','void publish_checkpoint_native_host_dialogue_speech(')
+require(speech,'checkpoint_dialogue_host_ack(row,now,false)','row.dialogue.subscribed','row.dialogue.reply_serial',
+        'row.control.lane->lease.offer().campaign!=lease.offer().campaign','recipient->scope.world!=ack.scope.world',
+        'event.ack=*recipient;row.dialogue.events.push_back({event,now})')
+flush=impl.split('bool flush_checkpoint_dialogue(',1)[1]
+require(flush,'const auto ack=checkpoint_dialogue_host_ack(row,now)','now-d.events.front().at>=rd::event_ttl',
+        'rd::rebase_speech(d.events.front().value,*ack,d.events.front().at,now)','if(!event){d.events.pop_front();return true;}',
+        'if(sent){++d.sent;d.events.pop_front();}')
+fixture=read('tests/checkpoint_transfer_enet.cpp')
+require(fixture,'dialogue_aligned()&&reader.submit_checkpoint_native_dialogue',
+        'primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,*deferred)',
+        'return lines.size()==1&&lines.front().selected=="Fixture payment"&&lines.front().committed;',
+        'primary.take_checkpoint_native_dialogue_host_events().empty()&&calls==4')
+
+require(core,'rebase_speech(const nd::Event& retained','now-created>=event_ttl','nd::receipt_ack_follows(retained.ack,current)','auto projected=retained;projected.ack=current;return projected')
+require(read('tests/native_guest_dialogue.cpp'),'for(const int rtt : {180,200})','rebased->sequence==event.sequence','nd::same_ack(event.ack,ack)',
+        '!rd::rebase_speech(event,wrong_owner','!rd::rebase_speech(event,wrong_role','!rd::rebase_speech(event,newer,spoken,spoken+rd::event_ttl)')

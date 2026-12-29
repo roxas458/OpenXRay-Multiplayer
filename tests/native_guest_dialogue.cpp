@@ -189,6 +189,25 @@ int main(){
     CHECK(!rd::wire::decode(legacy_remote.data(),legacy_remote.size()));
     auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
     mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));
+    // Ordered speech after a host-only ACK gap/slow retransmission is the
+    // original event, not another native dialogue or refreshed timestamp.
+    // The local guest stays active; a newly installed exact host ACK can
+    // rebase that retained event while wrong role/epoch/owner never can.
+    using Ms=std::chrono::milliseconds;
+    const auto spoken=std::chrono::steady_clock::time_point{}+Ms(1000);
+    for(const int rtt : {180,200}){
+        const auto delayed=spoken+Ms(750+rtt);
+        const auto rebased=rd::rebase_speech(event,newer,spoken,delayed);
+        CHECK(rebased&&nd::same_ack(rebased->ack,newer)&&rebased->sequence==event.sequence&&
+            rebased->speaker==event.speaker&&rebased->contact==event.contact&&rebased->selected==event.selected&&
+            rebased->npc_reply==event.npc_reply&&rebased->committed==event.committed&&nd::same_ack(event.ack,ack));
+        CHECK(!rd::rebase_speech(event,wrong_owner,spoken,delayed));
+        CHECK(!rd::rebase_speech(event,wrong_role,spoken,delayed));
+        CHECK(!rd::rebase_speech(event,unacked,spoken,delayed));
+        auto foreign=newer;foreign.scope.world+=2;CHECK(!rd::rebase_speech(event,foreign,spoken,delayed));
+        CHECK(!rd::rebase_speech(event,newer,spoken,spoken+rd::event_ttl));
+        CHECK(!rd::rebase_speech(event,newer,spoken,spoken-Ms(1)));
+    }
     rd::Frame speech{rd::Op::event,checkpoint,ack.scope.token,44,6,0};speech.event=event;speech.tag.fill(0x5a);
     const auto speech_bytes=rd::wire::encode(speech);const auto speech_read=rd::wire::decode(speech_bytes.data(),speech_bytes.size());
     CHECK(speech_read&&speech_read->event&&speech_read->event->speaker==3);

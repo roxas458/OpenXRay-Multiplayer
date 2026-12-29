@@ -1172,9 +1172,11 @@ int main(){
                 {"131",std::string(c::lair)+"_131","Proceed",{},{},{},c::gas_task,{},false,"","",{c::lair_done}}}};
         auto actual=multi_flag;actual.dialogue=c::lair;actual.phrase="11";actual.give_info=c::lair_done;actual.label="No gas";
         actual.source_identity={"fixture","fixture","pure_original_info_sequence",actual.give_info,"0"};
+        actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
         actual.story_additions={{c::gas_task,{&third_index,&third_data,{}}}};
         auto present=actual;present.phrase="131";present.give_info=c::gas_task;present.label="Proceed";present.source_identity[3]=present.give_info;
         present.story_info=tq::StoryInfo{&third_index,&third_data,{}};present.story_additions={{c::lair_done,{&narrative_index,&narrative_data,{}}}};
+        CHECK(tq::valid(actual)&&tq::valid(present));
         for(bool has:{false,true}){
             lair.effects={{"131",present}};
             if(!has)lair.effects.emplace("11",actual);
@@ -1206,7 +1208,9 @@ int main(){
             line(ps::mission,"111111",{},"pri_a17_give_task_get_gauss_rifle",{},{},{},{ps::mission_done})}};
         auto actual=multi_flag;actual.dialogue=ps::mission;actual.phrase="111111";actual.give_info="pri_a17_give_task_get_gauss_rifle";actual.label="111111";
         actual.source_identity={"fixture","fixture","pure_original_info_sequence",actual.give_info,"0"};
+        actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
         actual.story_additions={{ps::mission_done,{&third_index,&third_data,{}}}};
+        CHECK(tq::valid(actual));
         task.effects={{"111111",actual}};task.info_reads={{ps::mission_done,false}};task.eligible.clear();
         for(const auto& row:task.graph.nodes)task.eligible.insert(row.id);
         CHECK(sd::valid(task)&&!sd::roles(task.graph)->at("0")&&sd::roles(task.graph)->at("1"));
@@ -1235,9 +1239,11 @@ int main(){
         };
         const auto effect=[&](const char* id,const char* grant){
             auto d=flag;d.dialogue=ps::gauss;d.phrase=id;d.label=id;d.give_info=grant;d.source_identity={"fixture","fixture","pure_original_info",grant,"0"};
+            d.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
             const auto* node=gauss.graph.get(id);d.have=node->have;d.lacks=node->lacks;return d;
         };
-        gauss.effects={{"1",effect("1",ps::told)},{"411",effect("411",ps::got_gauss)}};recheck(gauss);
+        gauss.effects={{"1",effect("1",ps::told)},{"411",effect("411",ps::got_gauss)}};
+        CHECK(tq::valid(gauss.effects.at("1"))&&tq::valid(gauss.effects.at("411")));recheck(gauss);
         CHECK(sd::valid(gauss)&&sd::opening_text_key(gauss)==std::optional<std::string>(std::string(ps::gauss)+"_0"));op=s.begin(gauss,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
         answer=s.choose(gauss,op->token,"1",now);CHECK(answer&&answer->quest&&answer->resume&&answer->quest->give_info==ps::told&&answer->npc_reply=="11");
         auto fresh=gauss;fresh.info_reads[ps::told]=true;fresh.resumed_gives={ps::told};fresh.effects.erase("1");recheck(fresh);
@@ -1260,8 +1266,10 @@ int main(){
         evac.graph.nodes.back().finalizer=true;
         auto supplied=flag;supplied.dialogue=ps::evacuation;supplied.phrase="1011";supplied.give_info=ps::ready;supplied.label="11";
         supplied.source_identity={"",std::string(ps::evacuation)+"_11","pure_original_info",ps::ready,"0"};
+        supplied.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
         auto unsupplied=supplied;unsupplied.phrase="11111";unsupplied.label="11111";
         unsupplied.source_identity[0]=unsupplied.source_identity[1]=std::string(ps::evacuation)+"_11111";unsupplied.close_member_first=true;
+        CHECK(tq::valid(supplied)&&tq::valid(unsupplied));
         evac.effects={{"1011",supplied},{"11111",unsupplied}};
         for(bool supplied_now:{false,true}){
             evac.info_reads={{ps::instructions,true},{ps::ready,false},{ps::supplies,supplied_now}};recheck(evac);

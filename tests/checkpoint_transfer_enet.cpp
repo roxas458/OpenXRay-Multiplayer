@@ -5,7 +5,7 @@
 #include <thread>
 using namespace oxrmp;
 namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;
-#define CHECK(x) do{if(!(x)){std::cerr<<"checkpoint transport line "<<__LINE__<<"\n";return 1;}}while(false)
+#define CHECK(x) do{if(!(x)){std::cerr<<"checkpoint transport line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 namespace oxrmp::native_guest {
 class Registry{
     lifetime::Owner registry_,actor_,client_,role_,body_;
@@ -495,8 +495,17 @@ int main(int argc,char** argv){
     auto dialogue_tick=[&]{native_tick();if(const auto feedback=reader.checkpoint_native_motion_view(source_local)){
         if(feedback->grant.sequence>installed&&reader.acknowledge_checkpoint_native_motion(source_local,*feedback))installed=feedback->grant.sequence;
     }(void)primary.enable_checkpoint_native_dialogue_host(attached_receipt,*lease);};
+    // The fixture requests a definite successful choice; production also
+    // permits a signed stale result during a crossing. Check actual host
+    // and guest ACK alignment before this positive fixture performs a click.
+    auto dialogue_aligned=[&]{
+        const auto host_ack=primary.native_guest_role_current(*lease);
+        const auto guest=reader.checkpoint_native_motion_view(source_local);
+        return host_ack&&guest&&installed==guest->grant.sequence&&
+            nd::same_ack(*host_ack,guest->grant);
+    };
     auto submit_when_live=[&](nd::Verb verb,std::uint64_t token){
-        return attached_wait([&]{dialogue_tick();return reader.submit_checkpoint_native_dialogue(*approval,source_local,verb,token,0);});
+        return attached_wait([&]{dialogue_tick();return dialogue_aligned()&&reader.submit_checkpoint_native_dialogue(*approval,source_local,verb,token,0);});
     };
     CHECK(!reader.subscribe_checkpoint_native_dialogue(attached_receipt,source_local)&&
           !primary.enable_checkpoint_native_dialogue_host(attached_receipt,*wrong_lease));
@@ -515,7 +524,7 @@ int main(int argc,char** argv){
     // grant handover. Pump the actual owner until a legitimate click succeeds;
     // a wrong token must remain ineligible on that very same tick.
     bool wrong_choice_accepted=false;
-    CHECK(attached_wait([&]{dialogue_tick();
+    CHECK(attached_wait([&]{dialogue_tick();if(!dialogue_aligned())return false;
         if(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0)){
             wrong_choice_accepted=true;return true;
         }
@@ -557,6 +566,10 @@ int main(int argc,char** argv){
     CHECK(!primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,wrong_request)&&
           !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,wrong_request,final)&&
           !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,nd::Outcome{nd::Status::pending}));
+    // Actual same-role terminal delivery, including the negative duplicate
+    // and wrong-ordinal checks. The host-only ACK-loss boundary is exercised
+    // by the independent ordered speech rebase regression; intentionally
+    // expiring the guest's own installed OR would instead retire this link.
     CHECK(primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)&&
           !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)&&
           !primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,*deferred));
@@ -565,6 +578,8 @@ int main(int argc,char** argv){
     CHECK(calls==4&&delivered_speech.size()==1&&delivered_speech.front().selected=="Fixture payment");
     CHECK(attached_wait([&]{dialogue_tick();const auto lines=reader.take_checkpoint_native_dialogue_events(*approval,source_local);
         return lines.size()==1&&lines.front().selected=="Fixture payment"&&lines.front().committed;}));
+    CHECK(reader.take_checkpoint_native_dialogue_events(*approval,source_local).empty()&&
+          primary.take_checkpoint_native_dialogue_host_events().empty()&&calls==4);
 
     // Actual canonical host journal on the same admitted native socket,
     // independent of the original immutable checkpoint snapshot.
@@ -595,8 +610,12 @@ int main(int argc,char** argv){
     CHECK(!primary.commit_checkpoint_native_load_vote(1));
     CHECK(attached_wait([&]{dialogue_tick();const auto prompt=reader.checkpoint_native_load_vote_view(source_local);
         return prompt&&prompt->ticket==1&&prompt->required==1&&prompt->phase==rv::Phase::voting;}));
-    CHECK(!reader.submit_checkpoint_native_motion(source_local,walk)&&!reader.answer_checkpoint_native_load_vote(source_local,2,true)&&
-          reader.answer_checkpoint_native_load_vote(source_local,1,true)&&!reader.answer_checkpoint_native_load_vote(source_local,1,true));
+    CHECK(!reader.submit_checkpoint_native_motion(source_local,walk));
+    bool wrong_vote_accepted=false;
+    CHECK(attached_wait([&]{dialogue_tick();if(!dialogue_aligned())return false;
+        if(reader.answer_checkpoint_native_load_vote(source_local,2,true)){wrong_vote_accepted=true;return true;}
+        return reader.answer_checkpoint_native_load_vote(source_local,1,true);
+    })&&!wrong_vote_accepted&&!reader.answer_checkpoint_native_load_vote(source_local,1,true));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(1);
         const auto guest=reader.checkpoint_native_load_vote_view(source_local);
         return state&&guest&&state->phase==rv::Phase::unanimous&&guest->phase==rv::Phase::unanimous;}));
@@ -611,18 +630,20 @@ int main(int argc,char** argv){
     auto historical=base;historical.level=campaign_level_id("openxray16:jupiter_underground");
     auto unsupported=historical;unsupported.level=campaign_level_id("openxray16:unknown");
     CHECK(!primary.begin_checkpoint_native_load_vote(unsupported,2,load_pin.mark()));
-    CHECK(primary.begin_checkpoint_native_load_vote(historical,2,load_pin.mark()));
+    CHECK(attached_wait([&]{dialogue_tick();return primary.begin_checkpoint_native_load_vote(historical,2,load_pin.mark());}));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->ticket==2&&state->target==historical;}));
-    CHECK(reader.answer_checkpoint_native_load_vote(source_local,2,false));
+    CHECK(attached_wait([&]{dialogue_tick();return dialogue_aligned()&&reader.answer_checkpoint_native_load_vote(source_local,2,false);}));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(2);return state&&state->phase==rv::Phase::declined;}));
-    CHECK(!primary.commit_checkpoint_native_load_vote(2)&&primary.begin_checkpoint_native_load_vote(historical,3,load_pin.mark()));
+    CHECK(!primary.commit_checkpoint_native_load_vote(2));
+    CHECK(attached_wait([&]{dialogue_tick();return primary.begin_checkpoint_native_load_vote(historical,3,load_pin.mark());}));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);
         return state&&state->ticket==3&&state->target==historical&&state->local==rv::Choice::pending;}));
-    CHECK(reader.answer_checkpoint_native_load_vote(source_local,3,true));
+    CHECK(attached_wait([&]{dialogue_tick();return dialogue_aligned()&&reader.answer_checkpoint_native_load_vote(source_local,3,true);}));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(3);
         return state&&state->target==historical&&state->phase==rv::Phase::unanimous;}));
     CHECK(primary.commit_checkpoint_native_load_vote(3)&&!primary.commit_checkpoint_native_load_vote(3));
-    CHECK(primary.cancel_checkpoint_native_load_vote(3)&&primary.begin_checkpoint_native_load_vote(base,4,load_pin.mark()));
+    CHECK(primary.cancel_checkpoint_native_load_vote(3));
+    CHECK(attached_wait([&]{dialogue_tick();return primary.begin_checkpoint_native_load_vote(base,4,load_pin.mark());}));
     CHECK(!primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),other_host_credential,true)); // frozen vote roster
     load_pin.retire();const auto cancelled_pin=primary.checkpoint_native_load_vote_state(4);
     CHECK(cancelled_pin&&cancelled_pin->phase==rv::Phase::cancelled&&!primary.commit_checkpoint_native_load_vote(4));

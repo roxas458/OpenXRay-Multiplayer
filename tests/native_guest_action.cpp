@@ -856,7 +856,20 @@ int main(){
     const auto ov26_read=na::wire::receipt(ov26.data(),ov26.size());
     CHECK(ov26_read&&ov26_read->value.weapon.reserves[5]==6&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,114},*ov26_read,ammo_before));
     auto noncanonical26=ov26;noncanonical26[noncanonical26.size()-2]=noncanonical26.back()=0;CHECK(!na::wire::receipt(noncanonical26.data(),noncanonical26.size()));
-    auto invalid_mode26=ov26;invalid_mode26[invalid_mode26.size()-3]=4;CHECK(!na::wire::receipt(invalid_mode26.data(),invalid_mode26.size()));
+    // OV26 inherits the OV25 mode/quest flags. Bit 2 is now a valid
+    // independent shared quest pickup readiness, not a reserved bit.
+    auto ready_quest26=ov26;ready_quest26[ready_quest26.size()-3]=4;
+    const auto ready_quest26_read=na::wire::receipt(ready_quest26.data(),ready_quest26.size());
+    CHECK(ready_quest26_read&&ready_quest26_read->value.shared_quest_pickup_available&&
+        !ready_quest26_read->value.native_shared_quest_pickup&&ready_quest26_read->value.weapon.reserves[5]==6&&
+        na::wire::encode(*ready_quest26_read)==ready_quest26&&na::matches_verb(na::Verb::pickup_ammo,ready_quest26_read->value)&&
+        !na::matches_verb(na::Verb::pickup_shared_quest,ready_quest26_read->value));
+    // Bit 3 is a real settlement, forbidden alongside an ammo settlement;
+    // bits 4 through 7 remain reserved regardless of the sixth reserve.
+    for(auto invalid:{8u,16u,32u,64u,128u}){
+        auto invalid_mode26=ov26;invalid_mode26[invalid_mode26.size()-3]=std::uint8_t(invalid);
+        CHECK(!na::wire::receipt(invalid_mode26.data(),invalid_mode26.size()));
+    }
     CHECK(!na::wire::receipt(ov26.data(),ov26.size()-1)&&na::wire::encode(mode_applied)==ov25);
     for(auto section:{nw::Section::svd,nw::Section::svu}){
         auto primary=ammo_before;primary.weapon.section=section;primary.weapon.capacity=10;primary.weapon.rounds=4;
