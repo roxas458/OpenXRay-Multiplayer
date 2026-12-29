@@ -91,22 +91,28 @@ inline std::optional<Package> resolve(const fs::path& saves,Guid campaign,const 
 // native campaign. It allocates a unique local root and marker, but does NOT
 // claim the save lineage. The stock writer independently claims that exact
 // marker before serializing its original campaign chunk.
-inline std::optional<Package> create(const fs::path& saves,const party_profile::World& world,std::string_view label)noexcept{
+inline std::optional<Package> create(const fs::path& saves,const party_profile::World& world,std::string_view label,const char** reason=nullptr)noexcept{
+    if(reason)*reason="exception during campaign allocation";
+    const auto fail=[&](const char* stage)->std::optional<Package>{if(reason)*reason=stage;return {};};
     try{
 #if defined(_WIN32)
-        if(!world.valid()||!party_profile::label_ok(label))return {};
-        const auto parent=detail::root(saves,true);if(!parent||!detail::within_limit(*parent))return {};
+        if(!world.valid()||!party_profile::label_ok(label))return fail("invalid campaign world or label");
+        const auto parent=detail::root(saves,true);if(!parent)return fail("private root path or ACL rejected");
+        if(!detail::within_limit(*parent))return fail("private root entries or campaign limit rejected");
         Guid campaign{};
         if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(campaign.data()),static_cast<ULONG>(sizeof(campaign)),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||
-           campaign==Guid{})return {};
+           campaign==Guid{})return fail("campaign GUID generation failed");
         const auto folder=*parent/leaf(campaign),transfer=folder/"transfer";
         const auto expected=scope_record(campaign,world,label);
-        if(expected.empty()||fs::exists(fs::symlink_status(folder))||
-           !remote_checkpoint::cache_detail::make_private_directory(folder)||
-           !remote_checkpoint::cache_detail::make_private_directory(transfer)||
-           !io::separate(transfer,saves)||!io::write(folder,"campaign.scope",expected)||
-           !exact_scope(folder,expected)||!io::write(transfer,"campaign.id",dropin_local::format::id(campaign))||
-           dropin_local::marker(transfer)!=campaign||dropin_local::seeded(transfer))return {};
+        if(expected.empty()||fs::exists(fs::symlink_status(folder)))return fail("invalid scope or campaign directory collision");
+        if(!remote_checkpoint::cache_detail::make_private_directory(folder))return fail("campaign directory creation or ACL failed");
+        if(!remote_checkpoint::cache_detail::make_private_directory(transfer))return fail("transfer directory creation or ACL failed");
+        if(!io::separate(transfer,saves))return fail("transfer and stock save separation failed");
+        if(!io::write(folder,"campaign.scope",expected))return fail("campaign scope write failed");
+        if(!exact_scope(folder,expected))return fail("campaign scope verification failed");
+        if(!io::write(transfer,"campaign.id",dropin_local::format::id(campaign)))return fail("campaign ID write failed");
+        if(dropin_local::marker(transfer)!=campaign||dropin_local::seeded(transfer))return fail("campaign ID or seed verification failed");
+        if(reason)*reason=nullptr;
         return Package{campaign,transfer};
 #else
         (void)saves;(void)world;(void)label;return {};
