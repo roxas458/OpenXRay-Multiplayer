@@ -15,6 +15,7 @@ PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 # may compile native fixtures, which must be launched by the developer.
 CHECKS = (
     ("windows_manual_modes.py", ""),
+    ("windows_protected_gameplay_workflow.py", ""),
     ("test_relay_datagrams.py", ""),
     ("windows_renderer_symbol_scope.py", "positional"),
     ("check_live_inventory_overlay.py", "flag"),

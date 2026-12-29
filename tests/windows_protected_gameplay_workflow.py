@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Owner-only encrypted transport must never become public plaintext kit distribution."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+w=(root/'.github/workflows/windows-game-playtest.yml').read_text(encoding='utf-8-sig')
+p=(root/'tools/package-native-host-contact-protected.ps1').read_text(encoding='utf-8-sig')
+assert 'on:\n  workflow_dispatch:' in w and not any(x in w for x in ('\n  push:', '\n  pull_request:', '\n  schedule:'))
+assert w.count('upload-artifact@')==1 and 'path: protected-playtest-output/*.7z' in w
+assert w.index('Require owner-only archive password')<w.index('-DevelopmentOnly -StageLocalKit')<w.index('package-native-host-contact-protected.ps1')<w.index('upload-artifact@')
+assert w.count('${{ secrets.OXRMP_PLAYTEST_PASSWORD }}')==2
+assert 'NATIVE-HOST-CONTACT.json' in p and '$m.Source -cne $commit' in p and 'Get-FileHash' in p and 'ReparsePoint' in p
+assert 'patches/xpatch_openxray_plus.db' in p and 'bin/xrPhysics.dll' in p and 'LICENSE_SCOPE.md' in p
+assert "$inputs=@($seen.Keys | Sort-Object)+$extra" in p and "'-t7z','-mhe=on'" in p and "('-p'+$secret)" in p
+assert "'t','-bso0','-bsp0','-bse0',('-p'+$wrong)" in p and 'if($LASTEXITCODE -eq 0){throw' in p
+assert 'Remove-Item -LiteralPath $archive -Force' in p
+assert 'Compress-Archive' not in p and 'upload-artifact' not in p
+assert 'Write-Host $secret' not in p and 'Write-Output $secret' not in p
+print('WINDOWS_PROTECTED_GAMEPLAY_WORKFLOW_OK manual exact matched kit, encrypted artifact only, owner password required, no game launch or retail assets')

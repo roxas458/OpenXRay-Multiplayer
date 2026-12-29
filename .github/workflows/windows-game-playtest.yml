@@ -1,0 +1,42 @@
+name: OXRMP Windows x64 game playtest (protected archive)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  matched-game-playtest:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require owner-only archive password before compilation
+        env:
+          OXRMP_PLAYTEST_PASSWORD: ${{ secrets.OXRMP_PLAYTEST_PASSWORD }}
+        shell: pwsh
+        run: |
+          if ($env:OXRMP_PLAYTEST_PASSWORD -cnotmatch '^[A-Za-z0-9_-]{32,128}$') {
+            throw 'Set the repository Actions secret OXRMP_PLAYTEST_PASSWORD to a strong random 32+ character alphanumeric/Base64URL password.'
+          }
+      - name: Check protected manual package contract
+        shell: pwsh
+        run: python tests/windows_protected_gameplay_workflow.py
+      - name: Build exact matched Windows x64 development game kit
+        shell: pwsh
+        run: ./tools/build-native-host-contact.ps1 -DevelopmentOnly -StageLocalKit -Jobs 2
+      - name: Verify and encrypt owner-only experimental game kit
+        env:
+          OXRMP_PLAYTEST_PASSWORD: ${{ secrets.OXRMP_PLAYTEST_PASSWORD }}
+        shell: pwsh
+        run: ./tools/package-native-host-contact-protected.ps1
+      - name: Upload encrypted private playtest archive only
+        uses: actions/upload-artifact@v4
+        with:
+          name: OXRMP-Windows-x64-protected-playtest
+          path: protected-playtest-output/*.7z
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
