@@ -105,7 +105,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     if (exclusive)
     {
         string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
-        const auto directory=oxrmp::checkpoint_file::engine_path(normalized).parent_path();
+        const auto directory=std::filesystem::path(normalized).parent_path();
         published=oxrmp::checkpoint_file::publish(directory,save_name,headerBytes,dest_data,dest_count);
         if (published) FS.rescan_path(game_saves_path,false);
     }
@@ -114,7 +114,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         // Actual stock VFS path (including localized basename). No direct
         // truncation before verification and no intermediate published save.
         string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
-        published=oxrmp::stock_save_file::publish(oxrmp::checkpoint_file::engine_path(normalized),headerBytes,dest_data,dest_count);
+        published=oxrmp::stock_save_file::publish(std::filesystem::path(normalized),headerBytes,dest_data,dest_count);
         if (published) FS.rescan_path(game_saves_path,false);
     }
     else
@@ -126,7 +126,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     if (verify)
     {
         string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
-        try { published=oxrmp::checkpoint_file::verify(oxrmp::checkpoint_file::engine_path(normalized),headerBytes,dest_data,dest_count); }
+        try { published=oxrmp::checkpoint_file::verify(normalized,headerBytes,dest_data,dest_count); }
         catch (...) { published=false; }
     }
     }

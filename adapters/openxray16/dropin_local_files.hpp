@@ -112,7 +112,7 @@ public:
         fd_=CreateFileW(file.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
         if(fd_!=INVALID_HANDLE_VALUE){BY_HANDLE_FILE_INFORMATION info{};ok_=GetFileInformationByHandle(fd_,&info)&&
-            info.nNumberOfLinks==1&&!(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&!info.nFileSizeHigh&&!info.nFileSizeLow;}
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&!info.nFileSizeHigh&&!info.nFileSizeLow;}
 #elif defined(__linux__)
         fd_=::open(dir.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         ok_=fd_>=0&&::flock(fd_,LOCK_EX|LOCK_NB)==0;

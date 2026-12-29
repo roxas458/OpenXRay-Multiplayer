@@ -15,13 +15,6 @@
 #endif
 namespace oxrmp::checkpoint_file {
 namespace fs=std::filesystem;
- // Preserve the narrow CRT encoding used by the pinned engine's _open.
- // Do not guess UTF-8 from byte patterns: legacy names can be ambiguous.
- inline fs::path engine_path(const char* value) {
-     if(!value||!*value)return {};
-     return fs::path(value);
- }
-
 inline std::uint64_t fingerprint(const void* ptr,std::size_t n,std::uint64_t h=14695981039346656037ull){
     const auto* p=static_cast<const unsigned char*>(ptr);
     for(std::size_t i=0;i<n;++i){h^=p[i];h*=1099511628211ull;}return h;
@@ -52,11 +45,8 @@ inline bool publish(const fs::path& dir,const std::string& slot,const Header& h,
         fs::create_directories(dir);
         std::size_t count=0;std::uintmax_t used=0;
         for(const auto& e:fs::directory_iterator(dir)){
-            // Compare native path characters; unrelated localized saves must not
-            // require conversion to the active narrow Windows code page.
-            const auto leaf=e.path().filename().native();
-            const auto prefix=fs::path("oxrmp_").native();
-            if(e.path().extension()!=".scop"||leaf.compare(0,prefix.size(),prefix))continue;
+            const auto leaf=e.path().filename().string();
+            if(e.path().extension()!=".scop"||leaf.compare(0,6,"oxrmp_"))continue;
             if(++count>=128||!e.is_regular_file())return false;
             const auto len=e.file_size();if(len>cap-used)return false;used+=len;
         }

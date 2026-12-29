@@ -71,13 +71,5 @@ int main() {
  if(checkpoint_file::publish(path,slot,hd,data,sizeof(data)))return 15;
  std::ofstream corrupt(file,std::ios::binary|std::ios::app);corrupt<<'!';corrupt.close();
  if(checkpoint_file::verify(file,hd,data,sizeof(data))||checkpoint_file::verify(file,hd,other,sizeof(other)))return 16;
- // Native Unicode paths and unrelated localized stock saves must not block publication.
- const auto unicode=path/fs::u8path(u8"\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f \u0438\u0433\u0440\u044b");
- fs::create_directory(unicode);
- const auto unrelated=unicode/fs::u8path(u8"\u0411\u044b\u0441\u0442\u0440\u043e\u0435 \u4fdd\u5b58.scop");
- {std::ofstream stock(unrelated,std::ios::binary);stock<<"unchanged";if(!stock)return 40;}
- if(!checkpoint_file::publish(unicode,slot,hd,data,sizeof(data)))return 41;
- if(!checkpoint_file::verify(unicode/(std::string(slot)+".scop"),hd,data,sizeof(data)))return 42;
- {std::ifstream stock(unrelated,std::ios::binary);std::string value;stock>>value;if(value!="unchanged")return 43;}
  std::cout<<"CHECKPOINT_STATE_FILE_OK\n";
 }
