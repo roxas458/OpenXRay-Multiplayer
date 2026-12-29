@@ -1122,7 +1122,7 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
 using ActorReader=decltype(&gs::verified_host_actor);
 static_assert(dialogue_view::opening_text_limit==native_guest_dialogue::opening_text_max,
     "Full original opening normalization and signed dialog codec must agree");
-struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};std::string opening{};std::optional<stock_dynamic_hello::View> hello{};};
+struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};std::string opening{};std::optional<stock_dynamic_hello::View> hello{};std::optional<sd::StaticOpening> opening_variants{};};
 // Closed original direct native transfer shapes only. The literal is from
 // the fully reviewed local callback, never a peer-provided section string.
 struct HandoffSupply{personal::Kind kind;const char* section;};
@@ -1399,7 +1399,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // These exact original graphs have a unique terminal greeting under
     // canonical info and level reads. Any selected effect or unknown
     // mandatory story override refuses the entire visit.
-    const auto simple_opening=[&]()->std::optional<std::pair<std::string,std::string>>{
+    const auto simple_opening=[&]()->std::optional<sd::StaticOpening>{
         const auto* rule=script_dialogue::rule(contact_match->script);
         const bool generic=script_dialogue::is_generic(contact_match->script);
         if((!rule&&!generic)||!script_read_window(*s)||!stock_story_queue_idle(*g_actor)||!Level().name().c_str())return {};
@@ -1413,7 +1413,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto translated=StringTable().translate("jup_b15_zulus_about_dialog_21");
             const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
             if(!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
-            return std::make_pair(std::string(stock_route_autosave::zulus_start)+":21",line);
+            return sd::StaticOpening{{{std::string(stock_route_autosave::zulus_start)+":21",line}},0};
         }
         const auto* source=unique<CPhraseDialog>(start_name);if(!source||!source->_xml)return {};
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
@@ -1423,9 +1423,19 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         CPhraseDialog actual;actual.Load(start_name);if(!metadata::loaded_graph(actual,*graph))return {};
         sd::InfoReads reads;std::set<std::string> eligible;
         std::map<std::string,bool> world;
-        const auto check_world=[&](const std::string& callback)->std::optional<bool>{
+        std::optional<std::string> relation_state;
+        const auto check_world=[&](std::string_view phrase,const std::string& callback)->std::optional<bool>{
             auto found=world.find(callback);
             if(found==world.end()){
+                if(const auto* faction=stock_faction_dialogue::find(callback);generic&&faction&&stock_faction_dialogue::allows_start(*faction,graph->id,phrase)){
+                    const auto checked=stock_faction_dialogue::review(GEnv.ScriptEngine->lua(),callback,graph->id,phrase,*g_actor,*npc);
+                    if(!checked)return {};
+                    const auto prefix="stock_relation:"+callback+":npc="+std::to_string(npc->ID())+":canonical=";
+                    if(checked->identity.compare(0,prefix.size(),prefix)!=0)return {};
+                    const auto state=checked->identity.substr(prefix.size());
+                    if((state!="0"&&state!="1"&&state!="2")||(relation_state&&*relation_state!=state))return {};
+                    relation_state=state;return world.emplace(callback,checked->passed).first->second;
+                }
                 if(generic&&graph->id==stock_route_autosave::pilot_start&&sd::surge_condition_name(callback)){
                     const auto surge=stock_surge_condition::review(GEnv.ScriptEngine->lua(),callback);
                     if(!surge)return {};return world.emplace(callback,surge->passed).first->second;
@@ -1438,14 +1448,22 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // Topic-level predicates belong to the same actual start dialogue.
         for(const auto& flag:graph->have){const auto pass=sd::info_predicate(*known,reads,flag,true);if(!pass||!*pass)return {};}
         for(const auto& flag:graph->lacks){const auto pass=sd::info_predicate(*known,reads,flag,false);if(!pass||!*pass)return {};}
-        for(const auto& callback:graph->conditions){const auto pass=check_world(callback);if(!pass||!*pass)return {};}
+        for(const auto& callback:graph->conditions){const auto pass=check_world("",callback);if(!pass||!*pass)return {};}
         for(const auto& n:graph->nodes){
             bool pass=true;
             for(const auto& flag:n.have){const auto value=sd::info_predicate(*known,reads,flag,true);if(!value)return {};pass=pass&&*value;}
             for(const auto& flag:n.lacks){const auto value=sd::info_predicate(*known,reads,flag,false);if(!value)return {};pass=pass&&*value;}
-            for(const auto& callback:n.conditions){const auto value=check_world(callback);if(!value)return {};pass=pass&&*value;}
+            for(const auto& callback:n.conditions){const auto value=check_world(n.id,callback);if(!value)return {};pass=pass&&*value;}
             if(pass)eligible.insert(n.id);
         }
+        const auto line_for=[&](const sd::Node& node)->std::optional<std::pair<std::string,std::string>>{
+            if(!eligible.count(node.id)||node.text.empty()||!node.next.empty()||sd::info_effect(node)||!node.action.empty()||node.finalizer)return {};
+            const auto translated=StringTable().translate(node.text.c_str());
+            const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
+            if(!translated.c_str()||!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
+            return std::make_pair(graph->id+":"+node.id,line);
+        };
+        unsigned dummy_draws=0;
         const auto* chosen=graph->get("0");
         for(std::size_t hops=0;hops<graph->nodes.size()&&chosen&&chosen->text.empty();++hops){
             const auto profile=npc->CharacterInfo().OXRMP_SpecificCharacterId();
@@ -1457,18 +1475,37 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 chosen->info==stock_route_autosave::remote_known&&chosen->more_info.empty()&&chosen->disable.empty()&&
                 known->count(chosen->info)&&current_story_source(chosen->info).has_value();
             if(!eligible.count(chosen->id)||(sd::info_effect(*chosen)&&!earned_guide)||!chosen->action.empty()||chosen->finalizer)return {};
-            const sd::Node* next=nullptr;
-            for(const auto& id:chosen->next)if(eligible.count(id)){if(next)return {};next=graph->get(id);}
-            chosen=next;
+            const auto next=sd::opening_successors(*graph,*chosen,eligible);if(!next)return {};
+            if(next->size()>1){
+                // The exact loaded native adjacency and stock equal-goodwill
+                // sort determine the RNG's real candidate order, not the
+                // XML map iteration or a synthesized alternative.
+                const auto* vertex=actual.get_sd()->m_PhraseGraph.vertex(chosen->id.c_str());if(!vertex)return {};
+                PHRASE_VECTOR candidates;
+                for(const auto& edge:vertex->edges()){
+                    const auto* id=edge.vertex_id().c_str();
+                    if(!id||!eligible.count(id))continue;
+                    const auto* v=actual.get_sd()->m_PhraseGraph.vertex(id);
+                    if(!v||!v->data()||v->data()->GoodwillLevel()!=-10000)return {};
+                    candidates.push_back(v->data());
+                }
+                if(candidates.size()!=next->size())return {};
+                std::sort(candidates.begin(),candidates.end(),[](const CPhrase* left,const CPhrase* right){return left->GoodwillLevel()>right->GoodwillLevel();});
+                sd::StaticOpening variants{{},dummy_draws};
+                for(const auto* phrase:candidates){
+                    const auto* node=graph->get(phrase->GetID().c_str());if(!node)return {};
+                    const auto line=line_for(*node);if(!line)return {};
+                    variants.lines.push_back(*line);
+                }
+                return variants;
+            }
+            chosen=graph->get(next->front());
+            if(chosen&&chosen->text.empty())++dummy_draws;
         }
-        if(!chosen||!eligible.count(chosen->id)||chosen->text.empty()||!chosen->next.empty()||
-           sd::info_effect(*chosen)||!chosen->action.empty()||chosen->finalizer)return {};
-        const auto translated=StringTable().translate(chosen->text.c_str());
-        const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
-        if(!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
-        return std::make_pair(graph->id+":"+chosen->id,line);
+        const auto line=chosen?line_for(*chosen):std::nullopt;
+        return line?std::optional<sd::StaticOpening>(sd::StaticOpening{{*line},dummy_draws}):std::nullopt;
     };
-    const auto registry_opening=zulus_resume?std::optional<std::pair<std::string,std::string>>{}:simple_opening();
+    const auto registry_opening=zulus_resume?std::optional<sd::StaticOpening>{}:simple_opening();
     const auto original_hello=[&]()->std::optional<stock_dynamic_hello::View>{
         if(!script_dialogue::is_generic(contact_match->script)||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
         auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
@@ -2065,7 +2102,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto translated=StringTable().translate("jup_b15_zulus_go_to_pripyat_1");
         result->opening=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
         if(!valid_dialogue_label(result->opening,native_guest_dialogue::opening_text_max))return {};
-    }else if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=registry_opening->second;}
+    }else if(registry_opening){
+        if(simple_opening()!=registry_opening)return {};
+        if(registry_opening->lines.empty())return {};
+        if(registry_opening->lines.size()==1)result->opening=registry_opening->lines.front().second;
+        else result->opening_variants=registry_opening;
+    }
     else if(hello){const auto current=original_hello();if(!current||!(*current==*hello))return {};result->hello=hello;}
     else if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
     else if(start){
@@ -3112,10 +3154,23 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         // same Begin still speaks this original pre-write greeting, not
         // the next independent visit's post-ready passive greeting.
         const auto opening=inspected->opening;
+        const auto static_variants=inspected->opening_variants;
         const auto live_begin=[&]{return managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::begin&&
             original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease);};
         if(!opening.empty()&&!live_begin())return {};
-        if(inspected->hello&&!live_begin())return {};
+        if((inspected->hello||static_variants)&&!live_begin())return {};
+        std::optional<std::string> selected_static_opening;
+        const auto materialize_static_opening=[&]{
+            if(!static_variants||static_variants->lines.size()<2||static_variants->lines.size()>8||static_variants->dummy_draws>24||
+               !exclusive.clean()||!live_begin()||g_actor!=inspected->story||Level().Objects.net_Find(bound.npc)!=bound.contact||
+               !managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit))return false;
+            if(selected_static_opening)return true; // do not draw again when the menu is later materialized
+            // Only the accepted native Begin consumes stock randomness,
+            // after every possible payload has been checked by the caller.
+            for(unsigned n=0;n<static_variants->dummy_draws;++n)(void)Random.randI(1);
+            const auto row=Random.randI(0,static_cast<int>(static_variants->lines.size()));
+            selected_static_opening=static_variants->lines[row].second;return true;
+        };
         if(const auto* automatic=sd::automatic_evacuation(inspected->frame)){
             // The original supplied start contains a stock automatic
             // effect, not a clickable quest choice. Only this authenticated
@@ -3180,6 +3235,17 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
                         if(!native_guest_dialogue::valid(preview))return {};
                     }
                 }
+            }
+            if(static_variants){
+                const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+                for(const auto& line:static_variants->lines)for(const auto& label:labels){
+                    native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,preview_offer->token,{}, {},line.second};
+                    for(const auto& option:preview_offer->options)preview.options.push_back(option.id=="actor_break_dialog"?label:option.label);
+                    if(!native_guest_dialogue::valid(preview))return {};
+                }
+                // Vanilla greeting precedes dynamic farewell labels. A
+                // preflight of every pair has now proved both payloads.
+                if(!materialize_static_opening())return {};
             }
             const auto materialized=stock_farewell::review(&*frame.farewell,&current);
             if(!materialized||!materialized->seed||!current())return {};
@@ -3253,6 +3319,15 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
                 }
             }
             return {Status::offered,std::move(offer),inspected->npc,{},std::move(selected),exact};
+        }
+        if(static_variants){
+            for(const auto& line:static_variants->lines){
+                native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},line.second};
+                for(const auto& choice:offer->options)preview.options.push_back(choice.label);
+                if(!native_guest_dialogue::valid(preview)){visit.clear();return {Status::stale,{},{},{},{}};}
+            }
+            if(!materialize_static_opening()||!selected_static_opening){visit.clear();return {Status::stale,{},{},{},{}};}
+            return {Status::offered,std::move(offer),inspected->npc,{},*selected_static_opening,exact};
         }
         if(!opening.empty()){
             native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},opening};

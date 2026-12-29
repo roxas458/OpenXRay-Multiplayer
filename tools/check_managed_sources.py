@@ -366,6 +366,7 @@ CHECKS = (
     ("check_cop_registry_sentry.py", ""),
     ("check_generic_registered_contact.py", ""),
     ("check_cop_registry_vano_beard.py", ""),
+    ("check_stock_static_opening.py", "positional"),
     ("check_cop_registry_evacuation.py", ""),
     ("check_cop_registry_vano_debt.py", ""),
     ("check_cop_registry_campaign_leads.py", ""),

@@ -20,7 +20,7 @@ assert all(x in w for x in ('Person::vano,vano_key,"jupiter","stalker"', 'Person
 for x in ('const auto person=registered_story_person(*npc,*owner)', '(rule&&start_name!=rule->start)',
           'metadata::loaded_graph(actual,*graph)', 'sd::info_predicate(*known,reads,flag,true)',
           'sd::info_predicate(*known,reads,flag,false)', 'stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule?rule->level:Level().name().c_str())',
-          'if(next)return {};next=graph->get(id)', 'sd::info_effect(*chosen)||!chosen->action.empty()',
+          'sd::opening_successors(*graph,*chosen,eligible)', 'sd::info_effect(node)||!node.action.empty()',
           'if(simple_opening()!=registry_opening)return {}', 'sd::registry_topic(proof.script,*graph)'):
     assert x in a,x
 assert 'person&&a->section==section_id(person->key)' in read('net/src/native_guest_dialogue_impl.inc')

@@ -101,7 +101,7 @@ inline std::optional<Read> review(lua_State* vm,std::string_view callback,std::s
     try{
         const auto* rule=find(callback);
         auto* npc=dynamic_cast<CAI_Stalker*>(&contact);
-        if(!rule||!allows(*rule,topic_id,phrase,true)||!npc||typeid(*npc)!=typeid(CAI_Stalker)||typeid(canonical)!=typeid(CActor)||
+        if(!rule||(!allows(*rule,topic_id,phrase,true)&&!allows_start(*rule,topic_id,phrase))||!npc||typeid(*npc)!=typeid(CAI_Stalker)||typeid(canonical)!=typeid(CActor)||
            !vm||!GEnv.ScriptEngine||vm!=GEnv.ScriptEngine->lua()||GEnv.ScriptEngine->current_thread()||lua_gethook(vm))return {};
         const auto before=detail::observed(canonical,*npc,rule->duty);if(!before)return {};
         const auto expected=detail::installed(*rule);if(!expected)return {};

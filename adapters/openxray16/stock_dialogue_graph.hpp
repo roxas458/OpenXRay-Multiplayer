@@ -662,8 +662,23 @@ inline bool registry_topic(script_dialogue::Person p,const Graph& g){
 // A static NPC-first greeting can be reviewed without invoking its Lua
 // or inventing a response. Every spoken node must be a terminal NPC line;
 // silent nodes only direct the actual stock predicate-selected path.
+inline bool duty_opening_shape(const Graph& g){
+    namespace faction=stock_faction_dialogue;
+    if(g.id!=faction::duty_start)return true;
+    if(g.nodes.size()!=5||g.priority||!g.caption.empty()||!g.have.empty()||!g.lacks.empty()||!g.conditions.empty()||!g.topic_action.empty())return false;
+    const auto plain=[&](const Node& n){return !n.finalizer&&!info_effect(n)&&n.action.empty()&&n.more_actions.empty()&&n.have.empty()&&n.lacks.empty();};
+    const auto* root=g.get("0");const auto* member=g.get("1");
+    if(!root||!member||!plain(*root)||!plain(*member)||!root->text.empty()||!member->text.empty()||
+       !root->conditions.empty()||!member->conditions.empty()||root->next!=Strings{"1"}||member->next!=Strings{"11","12","13"})return false;
+    for(const char* key:{"11","12","13"}){
+        const auto* n=g.get(key);
+        if(!n||!plain(*n)||!n->next.empty()||n->text!=g.id+"_"+key||n->conditions.size()!=1)return false;
+        const auto* r=faction::find(n->conditions.front());if(!r||!faction::allows_start(*r,g.id,n->id))return false;
+    }
+    return true;
+}
 inline std::optional<std::map<std::string,bool>> source_opening_roles(const Graph& g){
-    if(!g.generic_npc_opening||g.priority<0||!g.topic_action.empty()||
+    if(!g.generic_npc_opening||g.priority<0||!g.topic_action.empty()||!duty_opening_shape(g)||
        !std::all_of(g.conditions.begin(),g.conditions.end(),world_condition_name))return {};
     const auto* entry=g.get("0");if(!entry)return {};
     std::map<std::string,bool> parity;std::set<std::string> active;
@@ -681,7 +696,9 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
         const bool pilot=g.id==stock_route_autosave::pilot_start;
         const bool first_pilot=pilot&&(n.id=="11"||n.id=="61")&&n.info==stock_route_autosave::pilot_met&&n.more_info.empty()&&n.disable.empty();
         if((info_effect(n)&&!repeat_guide&&!dormant_gift&&!first_pilot)||(!n.action.empty()&&!dormant_reward)||n.finalizer||
-           !std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& cb){return world_condition_name(cb)||(pilot&&surge_condition_name(cb));})||
+           !std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& cb){const auto* faction=stock_faction_dialogue::find(cb);
+               return world_condition_name(cb)||(pilot&&surge_condition_name(cb))||
+                   (!member&&faction&&stock_faction_dialogue::allows_start(*faction,g.id,n.id));})||
            (n.text.empty()?n.next.empty():(member||!n.next.empty())))return false;
         parity.emplace(n.id,member);active.insert(n.id);
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child,!member))return false;}
@@ -689,6 +706,28 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
     };
     return visit(visit,*entry,false)&&parity.size()==g.nodes.size()?std::optional<std::map<std::string,bool>>(std::move(parity)):std::nullopt;
 }
+// A stock automatic greeting with several eligible replies can be shown
+// only if ALL are pure terminal NPC lines. Ambiguous silent continuations
+// or a competing mutation remain unsupported. The native caller preserves
+// the actual sorted PhraseVector order and owns the real RNG draw.
+inline std::optional<Strings> opening_successors(const Graph& g,const Node& parent,const std::set<std::string>& eligible){
+    Strings ids;
+    for(const auto& id:parent.next)if(eligible.count(id)){
+        if(!g.get(id)||ids.size()>=8)return {};
+        ids.push_back(id);
+    }
+    if(ids.empty())return {};
+    if(ids.size()>1)for(const auto& id:ids){
+        const auto* child=g.get(id);
+        if(child->text.empty()||!child->next.empty()||info_effect(*child)||!child->action.empty()||!child->more_actions.empty()||child->finalizer)return {};
+    }
+    return ids;
+}
+struct StaticOpening{
+    std::vector<std::pair<std::string,std::string>> lines;unsigned dummy_draws{};
+    bool operator==(const StaticOpening& r)const{return lines==r.lines&&dummy_draws==r.dummy_draws;}
+    bool operator!=(const StaticOpening& r)const{return !(*this==r);}
+};
 // Admit the complete actual stock source topology for independent native
 // inspection only. It is not a generic dialogue or arbitrary script lane.
 inline std::optional<std::map<std::string,bool>> inquiry_roles(const Graph& g){

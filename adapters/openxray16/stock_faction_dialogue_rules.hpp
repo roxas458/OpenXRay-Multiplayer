@@ -35,6 +35,13 @@ inline constexpr bool allows(const Rule& r,std::string_view id,std::string_view 
     case Test::friend_:return phrase==(r.duty?"1111112":"11112");
     }return false;
 }
+// The exact original Duty leader NPC-first greeting asks the same
+// reviewed canonical relation, selecting one of three terminal NPC lines.
+inline constexpr std::string_view duty_start="jup_a6_duty_leader_start_dialog";
+inline constexpr bool allows_start(const Rule& r,std::string_view id,std::string_view phrase)noexcept{
+    return r.duty&&id==duty_start&&((r.test==Test::enemy&&phrase=="11")||
+        (r.test==Test::neutral&&phrase=="12")||(r.test==Test::friend_&&phrase=="13"));
+}
 inline constexpr bool evaluate(const Rule& r,Relation relation)noexcept{
     switch(r.test){
     case Test::friend_:return relation==Relation::friend_;

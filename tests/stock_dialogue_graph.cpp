@@ -50,6 +50,47 @@ int main(){
         CHECK(raid::contact(raid::rules[0],"zat_b38_stalker_cop","stalker"));
         CHECK(!raid::contact(raid::rules[0],"zat_b38_stalker_cop","bandit"));
     }
+    {
+        namespace faction=stock_faction_dialogue;
+        sd::Graph hello{"jup_a6_freedom_leader_start_dialog","",0,{},{},{},{
+            {"0","","",{},{},{},"",{"1"},false},
+            {"1","","",{},{},{},"",{"11","12","13"},false},
+            {"11","jup_a6_freedom_leader_start_dialog_11","Hello",{},{},{},"",{},false},
+            {"12","jup_a6_freedom_leader_start_dialog_12","Greetings",{},{},{},"",{},false},
+            {"13","jup_a6_freedom_leader_start_dialog_13","Good day",{},{},{},"",{},false}
+        },"",true};
+        CHECK(sd::source_opening_roles(hello));
+        const auto all=sd::opening_successors(hello,*hello.get("1"),{"11","12","13"});
+        CHECK(all&&*all==sd::Strings({"11","12","13"}));
+        CHECK(sd::opening_successors(hello,*hello.get("1"),{"12"})==sd::Strings({"12"}));
+        CHECK(!sd::opening_successors(hello,*hello.get("1"),{}));
+        auto bad=hello;bad.nodes.back().action="arbitrary_action";
+        CHECK(!sd::source_opening_roles(bad)&&!sd::opening_successors(bad,*bad.get("1"),{"11","13"}));
+        bad=hello;bad.nodes.back().info="foreign_flag";
+        CHECK(!sd::opening_successors(bad,*bad.get("1"),{"11","13"}));
+        bad=hello;bad.nodes.back().text.clear();
+        CHECK(!sd::opening_successors(bad,*bad.get("1"),{"11","13"}));
+        auto duty=hello;duty.id=std::string(faction::duty_start);
+        for(std::size_t n=2;n<duty.nodes.size();++n){
+            auto& row=duty.nodes[n];row.text=duty.id+"_"+row.id;
+            // Original rules are enemy, friend, neutral; authored line
+            // order is enemy, neutral, friend.
+            row.conditions={std::string(faction::rules[row.id=="11"?5u:row.id=="12"?7u:6u].callback)};
+        }
+        CHECK(sd::duty_opening_shape(duty)&&sd::source_opening_roles(duty));
+        for(unsigned state=0;state<3;++state){
+            std::set<std::string> eligible{"0","1"};
+            for(const auto& row:duty.nodes)if(!row.conditions.empty()){
+                const auto* rule=faction::find(row.conditions.front());
+                CHECK(rule&&faction::allows_start(*rule,duty.id,row.id));
+                if(faction::evaluate(*rule,static_cast<faction::Relation>(state)))eligible.insert(row.id);
+            }
+            const auto one=sd::opening_successors(duty,*duty.get("1"),eligible);
+            CHECK(one&&one->size()==1&&one->front()==(state==0?"13":state==1?"12":"11"));
+        }
+        bad=duty;bad.nodes[2].conditions=bad.nodes[3].conditions;
+        CHECK(!sd::duty_opening_shape(bad)&&!sd::source_opening_roles(bad));
+    }
     const tq::BagStamp bags{{&bag,7,100,1,{}},{&story,0,500,2,{}}};
     const stock_quest::View journal{ctx,{},{}};
     sd::Graph graph{"guide_topic","Talk",0,{}, {}, {},{

@@ -9,7 +9,7 @@ b=a[a.index('static ConversationResult begin_checked'):a.index('static Conversat
 assert 'OXRMP_ExistingShared("hello_dialog")' in h and 'CPhraseDialog actual' not in h and '->Load(' not in h
 assert 'std::optional<stock_dynamic_hello::View> hello' in a
 assert 'stock_dynamic_hello_native.hpp' in read('tools/patch_openxray.py')
-assert b.index('original_request->live(')<b.index('visit.begin_topics')<b.index('native_guest_dialogue::valid(preview)',b.index('visit.begin_topics'))<b.index('stock_dynamic_hello::review(*g_actor,*target,true')<b.index('Random.randI(1)')<b.index('auto selected=std::move(labels[')
+assert b.index('original_request->live(')<b.index('visit.begin_topics')<b.index('native_guest_dialogue::valid(preview)',b.index('visit.begin_topics'))<b.index('stock_dynamic_hello::review(*g_actor,*target,true')<b.index('Random.randI(1)',b.index('stock_dynamic_hello::review(*g_actor,*target,true'))<b.index('auto selected=std::move(labels[')
 assert 'Random.' not in h and 'if(!a->commit){a->ok=true;return 0;}' in h
 assert h.index('if(!a->commit)')<h.index('Prepared staged')<h.index('first_graph(staged')<h.index('CPhraseDialog::OXRMP_PublishHello(staged.graph)')<h.index('lua_setupvalue(vm,fn,1)')<h.index('graph_current(*a->src,a->group,checked)')
 assert h.index('if(!a->commit)')<h.index('!(*a->live)()')<h.index('lua_createtable(vm',h.index('if(!a->commit)'))<h.index('lua_rawseti(vm,priorities,a->npc->ID())')
