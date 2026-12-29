@@ -1,3 +1,4 @@
+#include "bounded_format.hpp"
 #include "bridge.hpp"
 #include "native_guest_runtime_bridge.hpp"
 #include "remote_host_transport.hpp"
@@ -119,7 +120,7 @@ unsigned rx_poses=0, accepted_poses=0;
 void blocked(Logger log,Clock::time_point now,const char* reason) {
     if(now-last_blocked<std::chrono::seconds(1)) return;
     char buf[192];
-    std::snprintf(buf,sizeof buf,"OXRMP: pose not published: %s",reason);
+    bounded_format(buf,"OXRMP: pose not published: %s",reason);
     log(buf); last_blocked=now;
 }
 double time_now() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
@@ -164,7 +165,7 @@ void retry_later(Logger log,Clock::time_point now) {
     menu_session::current_link=menu_session::Link::retrying;
     const auto seconds=retry.failed(now);
     char message[128];
-    std::snprintf(message,sizeof message,"OXRMP: transport retry scheduled in %u s",seconds);
+    bounded_format(message,"OXRMP: transport retry scheduled in %u s",seconds);
     log(message);
 }
 }
@@ -238,7 +239,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             enabled=true;
             char message[256];
-            std::snprintf(message,sizeof message,"OXRMP: 0.15.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
+            bounded_format(message,"OXRMP: 0.15.0-dev mode=%s level=%s protocol=%u",mode,map.c_str(),unsigned(wire_version));
             log(message);
         }
         if(!enabled) return;
@@ -257,7 +258,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             menu_session::current_link=hosting?menu_session::Link::listening:menu_session::Link::connecting;
             if(hosting) retry.connected();
             char started[192];
-            std::snprintf(started,sizeof started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
+            bounded_format(started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
             log(started);
         }
         const double t=time_now();
@@ -330,14 +331,14 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             else if(m.kind==Kind::contents_snapshot) {
                 char message[192];
-                std::snprintf(message,sizeof message,"OXRMP: container contents id=%llu revision=%u sections=%u",
+                bounded_format(message,"OXRMP: container contents id=%llu revision=%u sections=%u",
                     static_cast<unsigned long long>(m.contents.container),static_cast<unsigned>(m.contents.revision),
                     static_cast<unsigned>(m.contents.sections.size()));
                 log(message);
             }
             else if(m.kind==Kind::native_item) {
                 char message[192];
-                std::snprintf(message,sizeof message,"OXRMP: native item token=%llu revision=%u location=%u condition=%u",
+                bounded_format(message,"OXRMP: native item token=%llu revision=%u location=%u condition=%u",
                     static_cast<unsigned long long>(m.native.token),static_cast<unsigned>(m.native.revision),
                     static_cast<unsigned>(m.native.location),static_cast<unsigned>(m.native.condition));
                 log(message);
@@ -347,7 +348,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             }
             else if(m.kind==Kind::world_snapshot) {
                 char message[192];
-                std::snprintf(message,sizeof message,"OXRMP: world snapshot id=%llu revision=%u kind=%u open=%d locked=%d",
+                bounded_format(message,"OXRMP: world snapshot id=%llu revision=%u kind=%u open=%d locked=%d",
                     static_cast<unsigned long long>(m.world.object),static_cast<unsigned>(m.world.state.revision),
                     static_cast<unsigned>(m.world.state.kind),int(m.world.state.open),int(m.world.state.locked));
                 log(message);
@@ -362,7 +363,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
                     if(applied) ++accepted_poses;
                     if(rx_poses==1 || now-last_log>=std::chrono::seconds(1)) {
                         char buf[256];
-                        std::snprintf(buf,sizeof buf,"OXRMP: pose RX peer=%llu seq=%u accepted=%d xyz=%.2f %.2f %.2f",
+                        bounded_format(buf,"OXRMP: pose RX peer=%llu seq=%u accepted=%d xyz=%.2f %.2f %.2f",
                             static_cast<unsigned long long>(m.id),unsigned(m.pose.sequence),int(applied),
                             m.pose.position[0]/100.0,m.pose.position[1]/100.0,m.pose.position[2]/100.0);
                         log(buf); last_log=now;
@@ -400,7 +401,7 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         if(now-last_report>=std::chrono::seconds(2)) {
             char buf[256];
             const auto stats=endpoint->link_stats();
-            std::snprintf(buf,sizeof buf,"OXRMP: network heartbeat role=%s id=%llu ready=%d tx_seq=%u rx=%u accepted=%u visible=%u link_estimate=%d rtt_ms=%u jitter_ms=%u",
+            bounded_format(buf,"OXRMP: network heartbeat role=%s id=%llu ready=%d tx_seq=%u rx=%u accepted=%u visible=%u link_estimate=%d rtt_ms=%u jitter_ms=%u",
                 hosting?"host":"client",static_cast<unsigned long long>(endpoint->id()),int(endpoint->is_ready()),
                 unsigned(sequence),rx_poses,accepted_poses,unsigned(replicas.visible(t).size()),int(stats.available),unsigned(stats.rtt_ms),unsigned(stats.jitter_ms));
             log(buf); last_report=now;

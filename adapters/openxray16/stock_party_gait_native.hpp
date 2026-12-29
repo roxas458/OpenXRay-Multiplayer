@@ -2,9 +2,13 @@
 #include "oxrmp/party_gait.hpp"
 #include "oxrmp/native_solved_body.hpp"
 #include "native_creature_cycle.hpp"
+#include "xrCore/Animation/Motion.hpp"
 #include "stock_weapon_animation.hpp"
 
 namespace oxrmp::stock_party_gait {
+// The pinned CMotionDef::StopAtEnd() lacks const qualification but is
+// exactly bool(flags & esmStopAtEnd). Reading the authored flag directly
+// keeps our borrowed definitions immutable without changing stock ABI.
 // Both the actual protected host rig and the detached display must resolve
 // the same authored stock leg partition, separate from torso and head.
 struct LegClip {MotionID id;u16 part;};
@@ -21,7 +25,7 @@ inline std::optional<LegClip> resolve(IKinematicsAnimated& anim,IKinematics& bon
     const auto name=party_gait::cycle_name(gait,direction);if(name.empty())return {};
     const auto id=anim.ID_Cycle_Safe(name.c_str());if(!id.valid())return {};
     const auto* def=anim.LL_GetMotionDef(id);
-    if(!def||def->bone_or_part!=l->bone_or_part||def->StopAtEnd())return {};
+    if(!def||def->bone_or_part!=l->bone_or_part||(def->flags&esmStopAtEnd))return {};
     return LegClip{id,l->bone_or_part};
 }
 inline party_gait::Gait observe(IKinematicsAnimated& anim,IKinematics& bones,const native_solved_body::Sample& s,Direction direction){
@@ -58,7 +62,7 @@ inline std::optional<TorsoClip> resolve_torso(IKinematicsAnimated& anim,IKinemat
     const auto name=party_gait::torso_name(torso);if(name.empty())return {};
     const auto id=anim.ID_Cycle_Safe(name.c_str());if(!id.valid())return {};
     const auto* def=anim.LL_GetMotionDef(id);
-    if(!def||def->bone_or_part!=t->bone_or_part||def->StopAtEnd())return {};
+    if(!def||def->bone_or_part!=t->bone_or_part||(def->flags&esmStopAtEnd))return {};
     return TorsoClip{id,t->bone_or_part};
 }
 inline party_gait::Torso observe_torso(IKinematicsAnimated& anim,IKinematics& bones,const native_solved_body::Sample& s,

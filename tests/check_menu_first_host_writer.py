@@ -16,7 +16,7 @@ order(native,'void menu_first_export(', 'Kind::unmarked','native_reader_world()=
 order(native,'bool recovery_image(', 'menu_new_game.reset()', 'take_native_create_entry()', 'private_loaded.clear()')
 order(native,'remote_manual_tick(t);','menu_first_export(t);','menu_rejoin_export(t);')
 patch=(r/'tools/patch_checkpoints.py').read_text()
-order(patch,'oxrmp_cp_154_', '!rejoin', 'firstHost=exclusive && rejoin && oxrmp::party_rollback::first_host_writer_entered()', 'local_lineage_for_write(verify && (!exclusive || firstHost))', '!lineage && (firstHost || oxrmp::party_rollback::preserve_marked_lineage())', 'stream.w_chunk(oxrmp::dropin_lineage::tag', 'if (!new_only) oxrmp::party_rollback::reject_native_create_fallback()')
+order(patch,'oxrmp_cp_154_', '!rejoin', 'firstHost=exclusive && rejoin && oxrmp::party_rollback::first_host_writer_entered()', 'local_lineage_for_write(verify && (!exclusive || firstHost))', '!lineage && (firstHost || oxrmp::party_rollback::preserve_marked_lineage())', 'writeOXRMPChunk(oxrmp::dropin_lineage::tag', 'if (!new_only) oxrmp::party_rollback::reject_native_create_fallback()')
 completion=(r/'tools/patch_transfer_preview.py').read_text()
 order(completion,'local_lineage_new_game()', 'New game is successfully created!', 'managed_emission_native_history_loaded()', 'local_lineage_new_game_completed()')
 print('MENU_FIRST_HOST_WRITER_SOURCE_OK explicit stock Create/new-only intent, exact actual scene/read completion, one safe exclusive common first writer; no Continue or failed load fallback')

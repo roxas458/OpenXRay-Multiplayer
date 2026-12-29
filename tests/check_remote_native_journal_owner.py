@@ -11,7 +11,7 @@ focus=s[s.index('void journal_focus('):s.index('bool remote_movement_frame(')]
 ordered(focus,'input_.focus(false)','input_.focus(input_active_&&motion_accepted_&&!shown&&!closing_)','dialogue_.blur()','inventory_actions_.focus(false)','journal_.clear()','persistent_.motion_receipt()','if(!was&&dialogue_.active())return true','journal_.key(key)','journal_focus(journal_.visible())')
 frame=s[s.index('bool remote_movement_frame('):s.index('void keyboard(')]
 ordered(frame,'persistent_.remote_acknowledged(exact->grant,exact->body)','request_checkpoint_native_journal(*own)','journal_.update(source_.socket->checkpoint_native_journal_view(*own))','dialogue_.update','journal_.visible()&&dialogue_.active()','journal_.key(SDL_SCANCODE_J)','if(!journal_.visible())','dialogue_.take()','submit_checkpoint_native_dialogue')
-assert '&&!journal_.visible()' in frame and 'persistent_.neutral_observer_wish()' in frame
+assert '&&!journal_.visible()' in frame and 'persistent_.stationary_managed_wish(now)' in frame
 assert 'clear_journal(); // exact installed authority absent' in s
 render=s[s.index('void OnRender()override'):s.index('void IR_OnKeyboardPress(')]
 assert 'if(journal_.visible()){journal_.draw();UI().RenderFont();return;}' in render

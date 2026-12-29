@@ -8,3 +8,21 @@ This matched contact-development engine stage permits one narrowly scoped, real 
 * The stock `CSightAction::execute_cover` still performs its existing cover/body action first. Only the free head-only action can apply `SetPointLookAngles` to the verified surface point for this sight pass. No AI target or guest object is retained by sight, enemy memory, squad memory, global spatial list or Lua. On any denial, disconnect, world fence, new stock enemy or expiry, stock cover behavior remains unchanged on the next pass.
 
 This is actual native hostile attention, **not** shooting, hit routing, damage, mutant attacks or full behavior. General stock FeelVision/enemy enrollment is deliberately not opened: enemy/visual managers can invoke arbitrary game script callbacks and retain an unregistered protected actor in squad/planner state; ordinary `net_Relcase` can also execute scriptBinder callbacks. Engine compilation and retail Windows play remain acceptance gates. The user runs Windows builds.
+
+### Original online AI scheduler with a party
+
+Coming online in A-Life does not decide how often an NPC thinks. In the
+pinned engine, a non-sniper stalker or ordinary mutant inherits a schedule
+interval based on distance to the host camera. When a guest explores a
+different part of the current level, an NPC standing next to the guest
+could therefore stay on the distant-camera tick interval.
+
+The native host now also considers the nearest of up to three acknowledged
+guest bodies for that distance term, but only for a living, online scene
+creature matched to its actual stock CSE, world and spawn. The scheduler
+still owns the min/max intervals, per-frame budget, queue and call to the
+original AI; stock sniper scheduling remains unchanged. Worker threads,
+solo play, stale or revoked observations, load/travel and unrelated objects
+retain their original rate. This changes neither enemy selection nor
+network packet frequency. Source checks cover patch composition and
+fallbacks; cadence and CPU cost with four Windows clients are unmeasured.

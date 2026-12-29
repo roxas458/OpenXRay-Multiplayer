@@ -1,17 +1,32 @@
 // OG companion visuals share neither OY's fragmented scene sequence nor a
 // stock player slot. This same channel carries only OR wishes in the opposite
-// direction. The MTU-sized packet remains unsequenced and independently signed.
+// direction. OG is one independently signed message even when ENet has
+// to reassemble it on a low-MTU peer.
 bool checkpoint_party_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_live_scene::party::Frame frame){
     namespace rp=remote_live_scene::party;namespace ra=remote_member_auth;
-    if(!peer||rp::channel(frame.op)>=peer->channelCount)return false;
+    if(!peer||!peer->channels||peer->mtu<=64||rp::channel(frame.op)>=peer->channelCount)return false;
     const auto payload=rp::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rp::Op::snapshot;
-    if(display?(peer->mtu<=64||payload.size()+32>peer->mtu-64||enet_list_size(&peer->outgoingCommands)>=24):!bulk_room(peer,payload.size()+32))return false;
+    const auto encoded=payload.size()+32;
+    const bool fragmented=display&&encoded>peer->mtu-64;
+    if(display){
+        if(!checkpoint_disposable_budget::room(peer,encoded,24))return false;
+        // Pinned ENet advances its 16-bit unreliable sequence with one
+        // acknowledged packet on wrap. Reserve that exceptional burst too;
+        // refusing it forever would wedge OG after an extended low-MTU game.
+        if(fragmented&&peer->channels[rp::channel(frame.op)].outgoingUnreliableSequenceNumber==UINT16_MAX&&
+           (!bulk_room(peer,encoded)||!checkpoint_disposable_budget::fits(
+               enet_list_size(&peer->outgoingSendReliableCommands),24,encoded,peer->mtu)))return false;
+    }else if(!bulk_room(peer,encoded))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rp::wire::encode(frame);if(bytes.empty())return false;
     if(!display)return send_bytes(peer,bytes,rp::channel(frame.op));
-    auto* packet=enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNSEQUENCED);
+    // Keep the normal single-datagram fast path. For a smaller negotiated
+    // MTU the entire latest OG either reassembles or is never dispatched;
+    // no partial remote player or fabricated empty equipment snapshot.
+    const auto flags=fragmented?ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT:ENET_PACKET_FLAG_UNSEQUENCED;
+    auto* packet=enet_packet_create(bytes.data(),bytes.size(),flags);
     if(!packet)return false;
     if(enet_peer_send(peer,static_cast<enet_uint8>(rp::channel(frame.op)),packet)!=0){enet_packet_destroy(packet);return false;}
     return true;

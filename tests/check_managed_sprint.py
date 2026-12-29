@@ -41,7 +41,7 @@ ordered(remote,'void keyboard(int key,bool down)', 'movement_keys_.release(key,i
         'SDL_SCANCODE_F11){inventory_actions_.weapon_cycle_key(down)')
 assert 'SDL_SCANCODE_X' not in remote
 ordered(remote,'input_.focus(movement_allowed());','input_.activate(*installed)', 'movement_allowed()?input_.sample():std::nullopt',
-        'submit_checkpoint_native_motion(*own,intent.value_or(neutral))')
+        'submit_checkpoint_native_motion(*own,*intent)')
 ordered(remote,'void IR_OnKeyboardRelease','movement_keys_.release(key,input_)','inventory_actions_.box_visible()',
         'if(movement_allowed())input_.mouse(x,y)','IR_OnDeactivate','movement_keys_.clear()')
 ordered(view,'if(stock_defaults_&&key==sprint)sprint_latched_=!sprint_latched_','if(stock_defaults_)',

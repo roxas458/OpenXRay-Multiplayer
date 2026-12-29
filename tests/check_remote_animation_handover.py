@@ -18,7 +18,7 @@ def ordered(text,*needles):
 idle=mesh.split('bool fill_vacant_ordinary_idle(')[1].split('void correct_reload_phase(')[0]
 ordered(idle,'!ordinary_idle_checked_','stock_party_gait::resolve(anim,bones,G::standing_idle',
         'stock_party_gait::resolve_torso(anim,bones,{H::empty,0,false})','ID_Cycle_Safe("head_idle_0")',
-        '!def->StopAtEnd()','def->bone_or_part!=leg->part','def->bone_or_part!=torso->part',
+        '!(def->flags&esmStopAtEnd)','def->bone_or_part!=leg->part','def->bone_or_part!=torso->part',
         'motion_parts(anim,bones,head)==Mask(1u<<def->bone_or_part)','idle_torso_cycles_[0]=torso->id',
         'observed_.active_parts()|creature_cycle_.active_parts()|party_leg_parts_|party_torso_parts_',
         '!(protected_parts&(1u<<part))&&anim.LL_PartBlendsCount(part)==0',

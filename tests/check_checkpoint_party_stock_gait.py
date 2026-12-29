@@ -14,7 +14,7 @@ render=read("adapters/openxray16/remote_npc_display.hpp")
 ordered(gait,"enum class Gait","unknown","standing_idle","crouch_idle","standing_walk","crouch_walk","standing_run","crouch_run","sprint","standing_air","crouch_air","inline bool matches","inline std::string cycle_name")
 for token in ("norm_escape_00","_jump_idle","_idle_0","_run_","_walk_"):
     assert token in gait and token in read("adapters/openxray16/managed_avatar.hpp"),token
-ordered(stock,"inline std::optional<LegClip> resolve","norm_idle_0","norm_torso_0_aim_0","head_idle_0","native_creature_cycle::full_parts","LL_GetMotionDef","bone_or_part","StopAtEnd","inline party_gait::Gait observe","native_creature_cycle::dominant","blend->Callback","blend->motionID","party_gait::matches","resolve(","return found")
+ordered(stock,"inline std::optional<LegClip> resolve","norm_idle_0","norm_torso_0_aim_0","head_idle_0","native_creature_cycle::full_parts","LL_GetMotionDef","bone_or_part","def->flags&esmStopAtEnd","inline party_gait::Gait observe","native_creature_cycle::dominant","blend->Callback","blend->motionID","party_gait::matches","resolve(","return found")
 assert "PlayCycle(" not in stock
 ordered(capture,"native_owner().visit_visuals(","actor.ID()!=pose.id","actual_model(actor.cNameVisual())","stock_party_gait::observe","initial.sample","rp::Source source","rp::valid(source)")
 ordered(core,"struct Source","party_gait::Gait gait","party_gait::matches(s.gait","f.stamps.size()!=f.poses->rows.size()","party_gait::matches(s.gait","static_assert(header+32","d[2]==4","const bool gait_wire","gait_wire?4","cue_put(b,s.action,typed)","s.gait","const bool gait_wire=d[2]>=4","stamp.gait","canonical.size()!=n-32","p.stamps.emplace")
@@ -23,8 +23,8 @@ ordered(render,"class Mesh","party_gait_","void retire_parts","bool play_party_g
 # Prior OCP3/OCP4 binaries would silently discard an OG4/OG5 frame. Exact link
 # negotiation and the mutual proof/application domain both now refuse
 # mixed builds without changing or rotating durable member credentials.
-assert "capability=0x4f435043u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
-assert '"OXRMP-REMOTE-MEMBER-OCPC-v1"' in read("core/src/remote_member_auth.cpp")
+assert "capability=0x4f435044u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
+assert '"OXRMP-REMOTE-MEMBER-OCPD-v1"' in read("core/src/remote_member_auth.cpp")
 assert "e.data!=ct::capability" in read("net/src/checkpoint_transfer_impl.inc")
 assert '"OXRMP.RemoteMember.V1.Host."' in read("core/src/remote_member_auth.cpp")
 fixture=read("tests/native_guest_motion_input.cpp")

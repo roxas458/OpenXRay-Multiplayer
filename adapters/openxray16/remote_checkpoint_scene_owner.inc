@@ -738,9 +738,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
         if(now>=next_input_){
             next_input_=now+remote_native_motion::wish_period;
-            const auto intent=movement_allowed()?input_.sample():std::nullopt;
-            const auto neutral=native_guest_motion::Wish{persistent_.neutral_observer_wish()};
-            (void)source_.socket->submit_checkpoint_native_motion(*own,intent.value_or(neutral));
+            auto intent=movement_allowed()?input_.sample():std::nullopt;
+            if(!intent)intent=persistent_.stationary_managed_wish(now);
+            if(intent)(void)source_.socket->submit_checkpoint_native_motion(*own,*intent);
         }
         // View + local sky/renderer only. No local story/ticks/AI scheduler,
         // never infer missing NPC/world/action streams from the checkpoint.

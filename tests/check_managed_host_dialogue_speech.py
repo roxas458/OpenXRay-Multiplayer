@@ -27,3 +27,7 @@ fallback=ui[ui.index('void CUITalkWnd::OXRMP_ObserveOriginal()'):ui.index('void 
 ordered(fallback,'host_speech_contact','dialogue_feed::after_native','OXRMP_OriginalAskQuestion()','native::talk_observe','action.clean()?host_speech_contact')
 assert 'e.speaker==1?dialogue_observed_text_max:dialogue_label_max' in wire
 print('MANAGED_HOST_DIALOGUE_SPEECH_SOURCE_OK exact accepted native host choice, optional read-only capability, no guest execution')
+# Stock CGameObject::ID() returns u16. The API-shaped harness must use the
+# same type, otherwise real C++17 list initialization of Contact narrows int.
+fixture=read("tests/shared_task_native_fixture.hpp")
+assert "std::uint16_t ID()" in fixture, "fixture ID must match original u16"

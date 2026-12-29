@@ -84,8 +84,17 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
             }
             if(p_->checkpoint_scene_send(item.first,*grant,frame)){
                 ++state.scene_sequence;state.scene_sent=now;state.scene_complete=complete;
-                p_->checkpoint_scene_death_publish(item.first,row,*grant,frame,dying,corpses,now);
-                p_->checkpoint_scene_detail_publish(item.first,row,*grant,frame,stock,now);
+                if(!complete)continue;
+                // Both read-only families share one peer's remaining ENet slots.
+                // Neither a queued far page nor a rejected send earns a near turn.
+                const auto death_before=state.death_sequence,near_before=state.detail_near_sequence;
+                const auto send_death=[&]{p_->checkpoint_scene_death_publish(item.first,row,*grant,frame,dying,corpses,now);};
+                const auto send_detail=[&]{p_->checkpoint_scene_detail_publish(item.first,row,*grant,frame,stock,now);};
+                if(state.death_first){send_death();send_detail();}
+                else{send_detail();send_death();}
+                if(state.death_subscription&&state.detail_subscription)
+                    state.death_first=checkpoint_disposable_budget::next_death_first(state.death_first,
+                        state.death_sequence!=death_before,state.detail_near_sequence!=near_before);
             }
         }
     }catch(...){/* Optional read-only display never retires the native owner. */}

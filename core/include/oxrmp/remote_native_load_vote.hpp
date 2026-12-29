@@ -2,6 +2,7 @@
 #include "oxrmp/cop_campaign_maps.hpp"
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/native_guest_role.hpp"
+#include "oxrmp/remote_native_motion.hpp"
 #include <array>
 
 namespace oxrmp::remote_native_load_vote {
@@ -42,6 +43,17 @@ inline bool valid_answer(const State& s){return s.ticket&&target_ok(s.target)&&s
 inline bool follows_ack(const nr::Frame& a,const nr::Frame& b){
     return nr::valid(a)&&nr::valid(b)&&a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&nr::follows(a.scope,b.scope)&&
         a.solved.role==b.solved.role&&a.solved.step<=b.solved.step&&a.sequence<=b.sequence;
+}
+// A vote names a saved image, not a particular solver tick. Admit only an
+// exact, still-fresh acknowledgement already observed for this same role by
+// the host. A later tick cannot invalidate it or extend either freshness clock.
+inline bool confirmed_answer(const remote_native_motion::ConfirmedAcks& confirmed,const nr::Frame& answer,
+        const nr::Frame& current,Clock::time_point now)noexcept{
+    if(!follows_ack(answer,current))return false;
+    const auto& row=confirmed[answer.sequence%confirmed.size()];
+    return row&&row->ack.op==nr::Op::acknowledge&&row->ack.sequence==answer.sequence&&
+        row->ack.solved==answer.solved&&native_guest_motion::exact_scope(row->ack.scope,answer.scope)&&
+        remote_native_motion::ack_fresh(now,row->issued,row->received);
 }
 // Pure bounded decision machine. Transport must independently prove the
 // complete distinct live native cohort before every decision/consumption.
@@ -90,6 +102,15 @@ struct Frame{
 inline bool valid(const Frame& f){return bootstrap::wire::codec::token_ok(f.checkpoint)&&bootstrap::wire::codec::token_ok(f.native)&&
     !(f.checkpoint==f.native)&&f.request&&f.serial&&nr::valid(f.ack)&&f.ack.op==nr::Op::acknowledge&&f.ack.scope.token==f.native&&
     (f.op==Op::state?valid(f.state):f.op==Op::answer&&valid_answer(f.state));}
+struct Prompt{std::uint64_t ticket;nr::Frame ack;};
+// An authenticated reply may arrive after another guest refused, the cohort
+// changed or the ballot expired. This is a discard receipt only: no old ACK
+// can create consent, revive the ballot, or open a stock loader.
+inline bool closed_answer(const Prompt& prompt,const Frame& answer,const State& closed,const nr::Frame& current){
+    return valid(answer)&&answer.op==Op::answer&&valid(closed)&&(closed.phase==Phase::declined||closed.phase==Phase::cancelled)&&
+        prompt.ticket==closed.ticket&&closed.ticket==answer.state.ticket&&closed.target==answer.state.target&&
+        closed.local==Choice::pending&&follows_ack(prompt.ack,answer.ack)&&follows_ack(answer.ack,current);
+}
 inline bool host_to_guest(Op op)noexcept{return op==Op::state;}
 inline bool advances(const State& before,const State& after){
     if(!valid(before)||!valid(after)||after.ticket<before.ticket)return false;

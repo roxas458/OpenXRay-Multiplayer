@@ -2,6 +2,7 @@
 #include "oxrmp/remote_native_scene.hpp"
 #include "visual_overlay_native.hpp"
 #include "native_creature_cycle.hpp"
+#include "xrCore/Animation/Motion.hpp"
 
 namespace oxrmp::remote_live_scene::native_death {
 // Actual original finite death blend, from the exact dead canonical host
@@ -17,7 +18,7 @@ inline std::optional<NativeDeathSample> observe(CGameObject& object,const AgentS
     const auto motion=visual_overlay::resolve_local_clip(*anim,row->stock.clip,visual_overlay::Kind::death);
     if(!motion.valid())return {};
     const auto* def=anim->LL_GetMotionDef(motion);const auto* root=anim->LL_GetRootMotion(motion);
-    if(!def||!def->StopAtEnd()||!root)return {};
+    if(!def||!(def->flags&esmStopAtEnd)||!root)return {};
     const auto all=native_creature_cycle::full_parts(*anim,*bones);
     // A partial death pose cannot safely synthesize the rest of the body.
     const auto parts=visual_overlay::authored_parts(def->bone_or_part,all);

@@ -345,6 +345,39 @@ std::optional<ShotPermit> fire_parameter_proof(CAI_Stalker& npc,CWeaponMagazined
 }
 #endif
 }
+float schedule_scale(const CCustomMonster& npc,float stock) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // The pinned CGameObject scheduler uses camera distance / 200. Keep its
+    // exact result unless a closer verified guest is near this living
+    // native NPC. Private CActors never enter CCustomMonster's override.
+    const auto view=managed_alife_proximity::owner_view;
+    if(!view||!std::isfinite(stock)||stock<=0.f)return stock;
+    try{
+        const auto generation=managed_alife_proximity::era().load(std::memory_order_acquire);
+        if(view->era!=generation||!view->fresh(view->scope,Clock::now())||
+           !npc.Local()||!npc.g_Alive()||!npc.getReady()||npc.getDestroy()||!npc.is_spawned()||!_valid(npc.Position()))return stock;
+        float best=stock;
+        for(std::size_t n=0;n<view->count;++n){
+            const auto value=npc.Position().distance_to(view->positions[n])/200.f;
+            if(value<best)best=value;
+        }
+        // No registry work for an NPC whose actual next interval cannot
+        // change: stock scales >= 1 already clamp to the scheduler maximum.
+        if(best>=stock||best>=1.f||!allowed_world())return stock;
+        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+        if(!source||!(view->scope==managed_alife_proximity::scope(source->sim)))return stock;
+        auto* live=smart_cast<CCustomMonster*>(Level().Objects.net_Find(npc.ID()));
+        if(live!=&npc)return stock;
+        const auto* row=source->sim.objects().object(npc.ID(),true);
+        if(!row||!row->m_bALifeControl||!row->m_bOnline||source->host.ID_to_entity(npc.ID())!=row||
+           !managed_alife_proximity::creature(*row)||!source->birth(*live,live->cast_stalker()!=nullptr))return stock;
+        if(view->era==managed_alife_proximity::era().load(std::memory_order_acquire)&&view->fresh(view->scope,Clock::now()))return best;
+    }catch(...){}
+#else
+    (void)npc;
+#endif
+    return stock;
+}
 void clear() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     sensory_hints.clear();

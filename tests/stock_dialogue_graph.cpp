@@ -47,15 +47,21 @@ int main(){
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
     {
-        // Exact original Vano NPC-terminal debt report. Prove the actual
+        // Original NPC-terminal debt reports and quest leads. Prove the actual
         // catalogue->signed choice resolves the NPC's flag, not a member
         // side invention. Native actor/registry and custody remain provider
         // responsibilities, not claimed by this local graph fixture.
-        for(const auto& rule:script_dialogue::commits)if(rule.person==script_dialogue::Person::vano){
+        for(const auto& rule:script_dialogue::commits)if(std::string_view(rule.phrase)=="1"){
             auto report=f;report.scope.managed=tq::ManagedVisit{1,2,3,&body};
             report.scope.script=rule.person;report.scope.story=UINT32_MAX;
             const std::string topic=rule.topic;
-            report.graph={topic,"",0,{rule.required,rule.other_have},{rule.flag},{},{
+            sd::Strings have{rule.required},lacks;
+            if(rule.other_have)have.emplace_back(rule.other_have);
+            if(rule.before_lack)lacks.emplace_back(rule.before_lack);
+            if(rule.before_lack2)lacks.emplace_back(rule.before_lack2);
+            lacks.emplace_back(rule.flag);
+            if(rule.other_lack)lacks.emplace_back(rule.other_lack);
+            report.graph={topic,"",0,have,lacks,{},{
                 {"0",topic+"_0","Report",{},{},{},"",{"1"},false},
                 {"1",topic+"_1","Thanks",{},{},{},rule.flag,{},false}
             }};
@@ -70,7 +76,9 @@ int main(){
             effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
             effect.passive_roots=std::vector<tq::PassiveRoot>{{key,&native_task,rule.task,1,0,false,{native}}};
             report.effects={{"1",effect}};report.eligible={"0","1"};
-            report.info_reads={{rule.required,true},{rule.other_have,true},{rule.flag,false}};
+            report.info_reads.clear();
+            for(const auto& id:have)report.info_reads.emplace(id,true);
+            for(const auto& id:lacks)report.info_reads.emplace(id,false);
             CHECK(sd::registry_effect_topic(rule.person,report.graph)&&tq::registry_flag_effect(rule.person,effect));
             CHECK(sd::valid(report));
             sd::Session debt;const auto offer=debt.begin_topics({report},now);CHECK(offer&&debt.selecting_topic());
@@ -82,6 +90,15 @@ int main(){
             wrong=report;wrong.effects.at("1").passive_roots->front().id="unrelated";CHECK(!sd::valid(wrong));
             wrong=report;wrong.effects.at("1").reward=tq::MintReward{"unreviewed_fee",100};CHECK(!sd::valid(wrong));
             wrong=report;wrong.graph.have.pop_back();CHECK(!sd::valid(wrong));
+            wrong=report;wrong.info_reads.erase(rule.required);CHECK(!sd::valid(wrong));
+            wrong=report;wrong.info_reads[rule.flag]=true;CHECK(!sd::valid(wrong));
+            for(const auto& id:lacks){
+                wrong=report;wrong.info_reads[id]=true;CHECK(!sd::valid(wrong));
+            }
+            if(lacks.size()>1){
+                wrong=report;std::swap(wrong.graph.lacks.front(),wrong.graph.lacks.back());CHECK(!sd::valid(wrong));
+            }
+            wrong=report;wrong.eligible.erase("1");CHECK(!sd::valid(wrong));
         }
     }
     // A managed guest may ask a real side-quest question without inventing

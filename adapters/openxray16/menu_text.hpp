@@ -31,6 +31,7 @@ inline const char* coop_entry(bool ru,unsigned index) {
 inline const char* select_save(bool ru){static constexpr auto r=russian(u"Выбрать сохранение");return ru?r.data():"Choose save";}
 inline const char* apply_settings(bool ru){static constexpr auto r=russian(u"Сохранить настройки");return ru?r.data():"Save settings";}
 inline const char* settings_saved(bool ru){static constexpr auto r=russian(u"Настройки сохранены для следующего подключения.");return ru?r.data():"Settings saved for the next connection.";}
+inline const char* settings_failed(bool ru){static constexpr auto r=russian(u"Не удалось сохранить настройки. Проверь доступ к папке.");return ru?r.data():"Could not save settings. Check profile folder permissions.";}
 inline const char* menu_keys(bool ru){static constexpr auto r=russian(u"Tab: адрес / порт / имя     |     Esc: назад");return ru?r.data():"Tab: address / port / nickname   |   Esc: back";}
 inline const char* menu_network_hint(bool ru){static constexpr auto r=russian(u"Укажи локальный IPv4 и порт для подключения.");return ru?r.data():"Use the private LAN IPv4 address and port.";}
 inline const char* menu_create_hint(bool ru){static constexpr auto r=russian(u"Выбери сложность, сохрани игру, затем пригласи друзей.");return ru?r.data():"Choose difficulty, save the game, then invite friends.";}

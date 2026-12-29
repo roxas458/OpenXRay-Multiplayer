@@ -1,3 +1,4 @@
+#include "bounded_format.hpp"
 // Compiled once, inside the portable bridge's translation unit.
 namespace oxrmp::menu_session {
 namespace {
@@ -26,7 +27,7 @@ Input parse_endpoint(Role role,const char* ip,const char* raw,Settings& out,Addr
             if(n>65535) return Input::bad_port;
         }
         result.port=static_cast<std::uint16_t>(n);
-        std::snprintf(result.address,sizeof result.address,"%s",ip);
+        bounded_format(result.address,"%s",ip);
     }
     out=result;
     return Input::ok;
@@ -94,14 +95,14 @@ void select(const Settings& config) noexcept {
     cold_staged=false;guest_load_quarantine=false;native_create_pending=false;native_continue_pending=false;
     native::stop(); // release even when retry was latched by a rejected handshake
     selected=config; explicitly_selected=true;
-    std::snprintf(service,sizeof service,"%u",unsigned(selected.port));
+    bounded_format(service,"%u",unsigned(selected.port));
 }
 void cancel_cold_host_selection() noexcept {
     if(!cold_staged)return;
     cold_staged=false;native_create_pending=false;native_continue_pending=false;
     selected=cold_previous;explicitly_selected=cold_previous_explicit;
     guest_load_quarantine=cold_previous_quarantine;current_link=guest_load_quarantine?Link::local_load:Link::waiting;
-    std::snprintf(service,sizeof service,"%u",unsigned(selected.port));
+    bounded_format(service,"%u",unsigned(selected.port));
     // Called only at the title, before a native world or an invitation.
     // Back must never stop an active hosted world or touch any save.
 }

@@ -15,7 +15,7 @@ order(rb,'bool prepare_remote_host_save_now()', 'r.remote_packet_owner=true', 'n
 order(rb,'packet_writer_marker()', 'r.remote_packet_owner', 'r.remote_save->late()', 'history.scene!=source.world.scene_birth', 'source.key.receipt', 'remote_packet_marked=true','bool publish_local()', 'r.remote_packet_owner&&!r.remote_packet_marked', 'r.remote_save->seal', 'dropin_local::publish','finish_remote_checkpoint(', 'r.package=*m', 'if(r.remote_save)remote_save_retry.reset()', 'void host_save_completed()', 'StockSaveFeedback{request.value.slot,request.history,published}')
 order(rb,'void local_lineage_new_game()', 'remote_save_retry.reset()', 'deferred_stock_saves.clear()','bool recovery_image(', 'remote_save_retry.reset()', 'deferred_stock_saves.clear()')
 patch=(r/'tools/patch_checkpoints.py').read_text()
-order(patch,'packet_writer_marker()', 'stream.w_chunk(oxrmp::party_rollback::packet_writer_chunk','begin_remote_stock_save(net_packet,sender.value())', 'end_remote_stock_save(packet)', 'alife().save(net_packet)', 'stock_save_feedback(S)', 'AddCustomStatic("game_saved"')
+order(patch,'packet_writer_marker()', 'writeOXRMPChunk(oxrmp::party_rollback::packet_writer_chunk','begin_remote_stock_save(net_packet,sender.value())', 'end_remote_stock_save(packet)', 'alife().save(net_packet)', 'stock_save_feedback(S)', 'AddCustomStatic("game_saved"')
 life=(r/'tools/patch_native_guest_lifecycle.py').read_text()
 order(life,'if sig == "void CALifeStorageManager::save(NET_Packet& net_packet)"','prepare_remote_host_save(net_packet)', 'finish_remote_host_save()', 'engine_before')
 runtime=(a/'runtime_impl.hpp').read_text()

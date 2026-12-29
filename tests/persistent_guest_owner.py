@@ -49,6 +49,7 @@ const ng::View base_host{{17,91,{{100,0,-200},9000,750},3000,3,offer.token,membe
 const ng::GameClock fixed_clock{63499708800000ULL,63499709123456ULL,63499709567890ULL,10.0f,9.5f,91725,-1,1,1,3,false};
 const ng::GameView base_game{ng::game_identity(base_host),offer.token,16,5,1,1,fixed_clock};
 struct Ticket{
+    native_solved_body::Stance pose=native_solved_body::Stance::standing;
     lifetime::Owner socket;
     ng::View host=base_host;ng::GameView view=base_game;
     bool available=false,requested=false;int reads{},withdraw_after=-1;
@@ -63,8 +64,8 @@ struct Ticket{
         if(!role_requested||!solved_available||solved_withdrawn||!owner.alive()||grant!=actor.grant)return {};
         const auto scope=native_guest_role::scope(actor,game);if(!scope)return {};
         return native_solved_body::Frame{native_solved_body::Op::snapshot,*scope,actor.sequence,{77,role_step},
-            native_solved_body::Sample{actor.body,actor.pitch,{.7f,1.6f,.7f},.35f,{0,0,0},role_step,.02f,double(role_step)*.02,
-                native_solved_body::Stance::standing,false,false,true,false,true}};
+            native_solved_body::Sample{actor.body,actor.pitch,{.7f,pose==native_solved_body::Stance::low?.85f:pose==native_solved_body::Stance::crouch?1.1f:1.6f,.7f},.35f,{0,0,0},role_step,.02f,double(role_step)*.02,
+                pose,false,false,true,false,true}};
     }
     bool solved_body_withdrawn(const native_guest_role::LocalSource&)const{return solved_withdrawn;}
     bool send_managed_motion(std::uint64_t grant,const native_guest_role::LocalSource& owner,const native_guest_role::Frame& installed,
@@ -210,13 +211,23 @@ int main()try{
         CHECK(owner.managed_frame(p,16)&&owner.managed()&&p.link->role_ack);
         CHECK(owner.motion_receipt()&&owner.send_motion(p,16,{{100,0,9000,3000},native_guest_motion::Pace::run,false,false,true})&&p.link->wishes==1);
         CHECK(!owner.send_motion(p,17,{})&&p.link->wishes==1);
+        auto still=owner.stationary_managed_wish(now);
+        CHECK(still&&!still->crouch&&still->pace==native_guest_motion::Pace::walk);
         // A newer real installed role under transient reliable queue pressure
         // retains the exact scene, but cannot reuse the previous ACK for input.
+        p.link->pose=native_solved_body::Stance::crouch;
         ++p.link->role_sequence;++p.link->role_step;++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;
         CHECK(owner.frame(p,16,PairingPhase::paired,now+std::chrono::milliseconds(20)));
         p.link->ack_pressure=true;
         CHECK(owner.managed_frame(p,16)&&owner.context(&level)&&!owner.managed()&&!owner.motion_receipt()&&!owner.dialogue_source()&&!owner.send_motion(p,16,{})&&p.link->wishes==1);
         p.link->ack_pressure=false;CHECK(owner.managed_frame(p,16)&&owner.managed()&&owner.motion_receipt()->role.sequence==p.link->role_sequence);
+        still=owner.stationary_managed_wish(now+std::chrono::milliseconds(20));CHECK(still&&still->crouch&&still->pace==native_guest_motion::Pace::run&&
+            !still->axes.side&&!still->axes.forward&&!still->jump&&!still->aim&&still->axes.yaw==9000&&still->axes.pitch==3000);
+        CHECK(!owner.stationary_managed_wish(now+std::chrono::milliseconds(770))); // expired even if still installed
+        p.link->pose=native_solved_body::Stance::low;
+        ++p.link->role_sequence;++p.link->role_step;++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;
+        CHECK(owner.frame(p,16,PairingPhase::paired,now+std::chrono::milliseconds(40))&&owner.managed_frame(p,16));
+        still=owner.stationary_managed_wish(now+std::chrono::milliseconds(40));CHECK(still&&still->crouch&&still->pace==native_guest_motion::Pace::walk);
         const auto neutral=owner.neutral_observer_wish();CHECK(!neutral.forward&&!neutral.side&&neutral.yaw==9000&&neutral.pitch==3000);
         // New OV1 alone cannot move the retained actor after solved handoff.
         p.link->solved_available=false;++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;

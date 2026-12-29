@@ -32,7 +32,7 @@ struct Registry {
 struct Pos {float distance_to_sqr(const Pos&)const{return 1.f;}};
 struct CGameObject {
  bool getReady(){return true;} bool getDestroy(){return false;} bool g_Alive(){return true;}
- CGameObject* cast_entity_alive(){return this;} int ID(){return 15;}std::uint16_t object_id(){return 15;}
+ CGameObject* cast_entity_alive(){return this;} std::uint16_t ID(){return 15;}std::uint16_t object_id(){return 15;}
  unsigned story_id(){return 7;} shared_str cNameSect(){return "stalker_guide";}
  Pos Position(){return {};}const char* Name(){return "Guide";}
 };

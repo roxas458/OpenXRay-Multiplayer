@@ -716,23 +716,19 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         const float len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
         const auto* mesh=Level().ObjectSpace.GetStaticModel();if(!mesh)return {};
         const auto& sim=ai().alife();auto& list=Level().Objects;const auto count=list.o_count();if(count>8192)return {};
-        // The broad physical reach cone admits an ordinary ground supply
-        // even at the edge of the crosshair. In a pile it may contain two
-        // eligible native objects. Only the engine's exact foremost hit
-        // can resolve that ambiguity, and only for reviewed ordinary
-        // supplies: no guess from a network ID, name or container child.
-        const bool supply_pile=managed_supply::world_drop::supported(kind);
-        const IGameObject* direct_target=nullptr;
-        if(supply_pile){
-            collide::rq_result direct{};
-            if(Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&actor)&&
-               direct.O&&std::isfinite(direct.range)&&direct.range>=0.f&&direct.range<=3.f)
-                direct_target=direct.O;
+        // A hit on an actual inventory item pins *that object*, even if its
+        // kind, metadata, or current owner later disqualifies it. Never take
+        // a different item under the guise of picking up the one in view.
+        const IGameObject* direct_item=nullptr;
+        collide::rq_result direct{};
+        if(Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&actor)){
+            if(!std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f)return {};
+            if(direct.O&&smart_cast<CInventoryItem*>(direct.O))direct_item=direct.O;
         }
-        unsigned visible_candidates=0;std::set<u16> visible_ids;
         CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};std::optional<personal::Item> chosen_weapon;
         for(u32 n=0;n<count;++n){
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
+            if(direct_item&&obj!=direct_item)continue;
             auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit)continue;
             std::array<std::int32_t,3> at{};CSE_ALifeItem* e=nullptr;std::optional<personal::Item> this_weapon;
             if(weapon||ammo){
@@ -781,12 +777,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             Fvector center;obj->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,
                 [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=obj&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);}))continue;
-            if(selected&&!supply_pile)return {}; // specialised sources still require unique reach
-            if(!visible_ids.insert(obj->ID()).second)return {};
-            ++visible_candidates;
-            if(!selected||obj==direct_target){selected=obj;entity=e;position=at;chosen_weapon=this_weapon;}
+            // Without a direct item hit the original reach cone may select
+            // exactly one eligible source. Never resolve a tie by scan order.
+            if(selected||list.net_Find(obj->ID())!=obj)return {};
+            selected=obj;entity=e;position=at;chosen_weapon=this_weapon;
         }
-        if(!selected||!entity||(visible_candidates>1&&selected!=direct_target))return {};
+        if(!selected||!entity)return {};
         std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
         std::shared_ptr<const pickup::AnomalySource> anomaly;
         if(weapon||ammo){
@@ -841,6 +837,14 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         if(recipe&&recipe->cls==resident_inventory::NativeSupply::cop_food){
             auto* item=smart_cast<CInventoryItem*>(selected);
             if(!item||public_server(*selected)!=entity||!exact_cop_food(*selected,*item,*entity,*recipe))return {};
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            // The ordinary item instance has no story/secret field, but the
+            // stock treasure manager may still own its ID independently.
+            // Recheck at admission, not for every item in the reach cone.
+            if(!cop_box::no_treasure(selected->ID()))return {};
+#else
+            return {}; // No installed treasure-registry witness.
+#endif
         }
         if(!placement)return {};const auto key=pickup::journal().begin(source,*placement,pickup::Clock::now());if(!key)return {};
         // Actual stock action on the ordinary world item owned by actor0's

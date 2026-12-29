@@ -557,13 +557,16 @@ inline bool registry_read_only_topic(script_dialogue::Person p,const Graph& g){
 inline bool registry_effect_topic(script_dialogue::Person p,const Graph& g){
     const auto* rule=script_dialogue::commit_rule(p,g.id);
     if(!rule||g.nodes.size()!=2||!g.conditions.empty()||!g.topic_action.empty())return false;
-    Strings have{rule->required},lacks{rule->flag};
+    Strings have{rule->required},lacks;
+    if(rule->before_lack)lacks.emplace_back(rule->before_lack);
+    if(rule->before_lack2)lacks.emplace_back(rule->before_lack2);
+    lacks.emplace_back(rule->flag);
     if(rule->other_have)have.emplace_back(rule->other_have);
     if(rule->other_lack)lacks.emplace_back(rule->other_lack);
     if(g.have!=have||g.lacks!=lacks)return false;
     const bool member_gives=std::string_view(rule->phrase)=="0";
-    // Beard has the give on the selected actor line. The three original
-    // Vano turn-ins give on the unique NPC reply, never on a fake actor flag.
+    // Give only on the authored line: the actor's evacuation question or
+    // the unique terminal NPC answer for a debt report/investigation lead.
     return registry_start_node(g,"0",true,{"1"},{},{},{},member_gives?rule->flag:"")&&
         registry_start_node(g,"1",true,{},{},{},{},member_gives?"":rule->flag);
 }
@@ -770,7 +773,14 @@ inline bool valid(const Frame& f){
         if(!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty)return false;
         if(registry_effect_topic(f.scope.script,f.graph)){
             const auto* rule=script_dialogue::commit_rule(f.scope.script,f.graph.id);
-            if(!rule)return false;
+            if(!rule||f.eligible!=std::set<std::string>{"0","1"})return false;
+            const auto reads_all=[&](const Strings& ids,bool expected){
+                for(const auto& id:ids){const auto it=f.info_reads.find(id);if(it==f.info_reads.end()||it->second!=expected)return false;}
+                return true;
+            };
+            // A new/old topic ordinal cannot revive a lead once any other
+            // party member has changed its live host prerequisites.
+            if(!(reads_all(f.graph.have,true)&&reads_all(f.graph.lacks,false)))return false;
             const auto effect=f.effects.find(rule->phrase);
             if(f.effects.size()!=1||effect==f.effects.end()||!tq::registry_flag_effect(f.scope.script,effect->second))return false;
         }else if(!registry_read_only_topic(f.scope.script,f.graph)||!f.effects.empty())return false;

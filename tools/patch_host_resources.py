@@ -36,6 +36,15 @@ float CCustomOutfit::OXRMP_HitThroughArmor(float hit_power, s16 element, float a
     return data[:start]+body+data[end:]
 
 
+def private_model_owner_edits(data):
+    # The detached Medusa owns the same validated renderer pointer and name
+    # pair as the existing managed stock gear classes. A template friend is
+    # necessary for both supported stock client implementations. Do not
+    # expose NameVisual publicly or invoke the ordinary model reloader.
+    data=replace(data,'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; template<class> class LocalStock; class LocalJacket; class LocalEcho; template<class> class LocalMedusa; }','native model+AI resource owner')
+    return replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;\n    template<class> friend class oxrmp::managed_supply::LocalStock;\n    friend class oxrmp::managed_supply::LocalJacket;\n    friend class oxrmp::managed_supply::LocalEcho;\n    template<class> friend class oxrmp::managed_supply::LocalMedusa;','private exact model and AI location')
+
+
 def edits(root,prior):
     out={};game=root/'src/xrGame';physics=root/'src/xrPhysics';engine=root/'src/xrEngine'
     def source(path):return prior[path] if path in prior else path.read_bytes()
@@ -106,8 +115,7 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
     path=physics/'PHWorld.h';out[path]=replace(source(path),'    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }',
         '    bool PreparedOnly() const noexcept { return oxrmp_prepared_only; }\n    bool OXRMP_HostResourcesExact(const CObjectSpace* os,const CObjectList* lo) const noexcept\n    { return !PreparedOnly() && b_exist && oxrmp_frame_registered && !b_processing && !b_world_freezed && os && lo && m_object_space==os && m_level_objects==lo; }','exact existing ordinary solver identity')
     path=physics/'PHWorld.cpp';out[path]=source(path)+b'\nbool OXRMP_host_resource_world_exact(const IPHWorld* world,const CObjectSpace* os,const CObjectList* lo) noexcept\n{ return ph_world && world==ph_world && ph_world->OXRMP_HostResourcesExact(os,lo); }\n'
-    path=game/'GameObject.h';data=replace(source(path),'namespace oxrmp::guest_actor { class PreparedView; }','namespace oxrmp::guest_actor { class PreparedView; }\nnamespace oxrmp::native_guest { class HostParticipant; }\nnamespace oxrmp::managed_supply { class LocalPM; template<class> class LocalStock; class LocalJacket; class LocalEcho; }','native model+AI resource owner')
-    out[path]=replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;\n    template<class> friend class oxrmp::managed_supply::LocalStock;\n    friend class oxrmp::managed_supply::LocalJacket;\n    friend class oxrmp::managed_supply::LocalEcho;','private exact model and AI location')
+    path=game/'GameObject.h';out[path]=private_model_owner_edits(source(path))
     # Real passive outfit parameters are the same original native loader
     # body. Generic object/scripting, actor visual swap, HUD and bone reload
     # remain outside the protected local item resource constructor.

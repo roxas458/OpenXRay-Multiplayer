@@ -1,4 +1,5 @@
 #pragma once
+#include "bounded_format.hpp"
 // Only Level.cpp includes this implementation. Level_network.cpp sees the API
 // declarations, avoiding a second compilation of every engine-specific header.
 #include "runtime_api.hpp"
@@ -353,7 +354,7 @@ void frame(CActor* actor,const char* level) {
     local_bound=true; local_id=actor->ID(); last_valid=now; ++frames;
     if(now-last_frame_report>=std::chrono::seconds(2)) {
         char status[256];
-        std::snprintf(status,sizeof status,"OXRMP: frame heartbeat level=%s frames=%u focused=%d active=%d paused=%d always_active=%d",
+        bounded_format(status,"OXRMP: frame heartbeat level=%s frames=%u focused=%d active=%d paused=%d always_active=%d",
             level,frames,int(Device.b_is_InFocus),int(Device.b_is_Active),int(Device.Paused()),int(psDeviceFlags.test(rsAlwaysActive)));
         diagnostic(status); frames=0; last_frame_report=now;
     }

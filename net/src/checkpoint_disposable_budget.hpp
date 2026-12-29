@@ -16,6 +16,14 @@ static_assert(sizeof(ENetProtocolHeader)+sizeof(ENetProtocolSendFragment)+sizeof
               "Presentation MTU reserve includes ENet header and checksum");
 static_assert(!fits(23,24,4224,576)&&fits(15,24,4224,576),"Nine fragments must have nine slots");
 static_assert(!fits(15,16,4224,1400)&&fits(12,16,4224,1400),"Four fragments must have four slots");
+// Only choose the order of two optional snapshots on the next complete
+// parent. Prefer the family not serviced; when both/neither were serviced
+// alternate. Expensive near detail counts only when that exact page queued.
+inline constexpr bool next_death_first(bool prior,bool death_sent,bool near_sent)noexcept{
+    return death_sent!=near_sent?!death_sent:!prior;
+}
+static_assert(!next_death_first(true,true,false)&&next_death_first(false,false,true));
+static_assert(!next_death_first(true,false,false)&&next_death_first(false,true,true));
 inline bool room(ENetPeer* peer,std::size_t encoded,std::size_t limit)noexcept{
     return peer&&fits(enet_list_size(&peer->outgoingCommands),limit,encoded,peer->mtu);
 }

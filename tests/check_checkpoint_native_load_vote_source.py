@@ -50,3 +50,18 @@ print('CHECKPOINT_NATIVE_LOAD_VOTE_SOURCE_OK exact active host+guest cohort, ind
 require(core,'stock_map(std::uint64_t level)','cop_campaign_maps::adapters','level==campaign_level_id(adapter)','cop_campaign_maps::name_of(adapter).data()','current.game==Game::call_of_pripyat','stock_map(campaign_level_id(current.adapter))','stock_map(b.level)&&target_ok(b)')
 require(ep,'rv::campaign_target(p_->profile,target)')
 require(impl,'remote_native_load_vote::campaign_target(profile,vote.ballot.target())','rv::campaign_target(checkpoint_selected->offer.target,packet->state.target)')
+
+# A live clean yes still needs an exact host-confirmed OR witness; a terminal
+# late reply is drained only for its previously offered local prompt, never
+# through the path that sets a member's choice or commits a game load.
+require(core,'bool confirmed_answer(','follows_ack(answer,current)','confirmed[answer.sequence%confirmed.size()]',
+        'native_guest_motion::exact_scope(row->ack.scope,answer.scope)','ack_fresh(now,row->issued,row->received)',
+        'bool closed_answer(', 'closed.phase==Phase::declined||closed.phase==Phase::cancelled',
+        'prompt.ticket==closed.ticket','closed.target==answer.state.target','follows_ack(prompt.ack,answer.ack)')
+require(impl,'grant->verify(ra::Direction::guest_to_host','packet->serial!=peer.received+1',
+        'checkpoint_load_vote_member(row,vote)','rv::closed_answer(', 'rv::confirmed_answer(row.control.lane->confirmed_acks',
+        'transport.first_prompt=rv::Prompt{state.ticket,*ack}')
+require(state,'std::optional<remote_native_load_vote::Prompt> first_prompt')
+terminal=impl.split('if(member&&peer.first_prompt',1)[1].split('const auto ack=checkpoint_dialogue_host_ack',1)[0]
+assert 'peer.received=packet->serial;return true;' in terminal and 'ballot.answer(' not in terminal
+require(wire,'decision.kind==rm::AckDisposition::fresh','rm::ConfirmedAck{ack,issued->at,now}')

@@ -46,6 +46,18 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
     change(c,'        registry().save(stream);','''        registry().save(stream);
         oxrmp::handoff_runtime::save_chunk(stream);
+        // Stock IWriter::w_chunk takes void* even for its uncompressed
+        // read-only branch. Use that same open/write/close sequence with
+        // the immutable metadata buffers and prove none requires compression.
+        static_assert(((oxrmp::dropin_lineage::tag | oxrmp::party_rollback::late_writer_chunk |
+            oxrmp::party_rollback::packet_writer_chunk | oxrmp::managed_guest_attribution::chunk_tag) & CFS_CompressMark) == 0,
+            "OXRMP save metadata must remain uncompressed native chunks");
+        const auto writeOXRMPChunk=[&stream](u32 tag,const void* bytes,size_t size)
+        {
+            stream.open_chunk(tag);
+            stream.w(bytes,size);
+            stream.close_chunk();
+        };
         const bool firstHost=exclusive && rejoin && oxrmp::party_rollback::first_host_writer_entered();
         const auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && (!exclusive || firstHost));
         if (!lineage && (firstHost || oxrmp::party_rollback::preserve_marked_lineage()))
@@ -55,11 +67,11 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             xr_strcpy(g_last_saved_game, oxrmp_prior_last);
             return false;
         }
-        if (lineage) stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
+        if (lineage) writeOXRMPChunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
         if (const auto late=oxrmp::party_rollback::late_writer_marker())
-            stream.w_chunk(oxrmp::party_rollback::late_writer_chunk,late->data(),late->size());
+            writeOXRMPChunk(oxrmp::party_rollback::late_writer_chunk,late->data(),late->size());
         if (const auto edition=oxrmp::party_rollback::packet_writer_marker())
-            stream.w_chunk(oxrmp::party_rollback::packet_writer_chunk,edition->data(),edition->size());
+            writeOXRMPChunk(oxrmp::party_rollback::packet_writer_chunk,edition->data(),edition->size());
         const auto attribution=oxrmp::party_rollback::managed_attribution_for_write(lineage);
         if (!attribution)
         {
@@ -69,7 +81,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             return false;
         }
         if (!attribution->empty())
-            stream.w_chunk(oxrmp::managed_guest_attribution::chunk_tag,attribution->data(),attribution->size());''')
+            writeOXRMPChunk(oxrmp::managed_guest_attribution::chunk_tag,attribution->data(),attribution->size());''')
     change(c,'    IWriter* writer = FS.w_open(temp);','''    oxrmp::checkpoint_file::Header headerBytes{u32(-1),ALIFE_VERSION,source_count};
     bool published=false;
     if (exclusive)

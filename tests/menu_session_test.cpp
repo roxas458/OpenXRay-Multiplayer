@@ -1,4 +1,5 @@
 #include "menu_session.hpp"
+#include "menu_preferences.hpp"
 #include "menu_text.hpp"
 #include "bridge.hpp"
 #include "oxrmp/endpoint.hpp"
@@ -26,6 +27,35 @@ int main() {
         if(parse(Role::client,"127.0.0.1",port,cfg)!=Input::bad_port || cfg.role!=Role::solo) return 4;
     for(const char* port:{"1","9","29860","65535"})
         if(parse(Role::host,"192.168.1.5",port,cfg)!=Input::ok) return 5;
+    {
+        namespace mp=oxrmp::menu_preferences;
+        namespace fs=std::filesystem;
+        // Exact draft parse only: a saved VPN address cannot manufacture a
+        // live role, authorize an interface or start an engine connection.
+        const auto draft=mp::decode("OXRMP-MENU-1\n1\n26.12.34.56\n29860\n");
+        if(!draft||draft->role!=Role::solo||!draft->shared_campaign||
+           std::strcmp(draft->address,"26.12.34.56")||draft->port!=29860)return 30;
+        for(std::string bad:{"OXRMP-MENU-1\n1\n26.12.34.56\n29860\nextra",
+            "OXRMP-MENU-1\n0\n26.12.34.56\n29860\n",
+            "OXRMP-MENU-1\n1\n8.8.8.8\n29860\n",
+            "OXRMP-MENU-1\n1\n192.168.01.4\n65535\n",
+            "OXRMP-MENU-1\n1\n127.0.0.1\n00080\n",
+            "OXRMP-MENU-1\n1\n127.0.0.1\n65536\n"})
+            if(mp::decode(bad))return 31;
+        const auto dir=fs::temp_directory_path()/("oxrmp-menu-pref-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        if(!fs::create_directory(dir))return 32;
+        struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{dir};
+        const auto file=dir/"prefs.txt";
+        if(mp::read(file)||!mp::save(file,*draft))return 33;
+        auto reread=mp::read(file);if(!reread||reread->role!=Role::solo||reread->port!=draft->port)return 34;
+        auto change=*draft;change.port=32001;
+        if(!mp::save(file,change)||(reread=mp::read(file),!reread||reread->port!=32001))return 35;
+        change.port=0;
+        if(mp::save(file,change)||(reread=mp::read(file),!reread||reread->port!=32001))return 36;
+        {std::ofstream corrupt(file,std::ios::binary|std::ios::app);corrupt<<"unexpected";}
+        if(mp::read(file)||effective().role!=Role::client||
+           std::strcmp(launch_value("OXRMP_MANIFEST"),"launch-profile"))return 37;
+    }
     Profile p{Game::call_of_pripyat,"openxray16:menu-test","cop-local-test",wire_version};
     Endpoint peer;
     std::uint16_t port=31000;

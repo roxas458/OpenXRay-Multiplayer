@@ -319,6 +319,19 @@ void CEntityAlive::OXRMP_StockDeathPhysical()
 {
     // disable react to sound
     ISpatial* self = smart_cast<ISpatial*>(this);''')
+    # Original scenes keep their scheduler policy, bounds and work budget.
+    # This fixture only narrows the stock camera-based distance for living
+    # authoritative creatures in a current party, before the next AI tick.
+    edit('CustomMonster.h',b'    virtual void shedule_Update(u32 DT);',b'''    virtual void shedule_Update(u32 DT);
+    float shedule_Scale() const override;''')
+    edit('CustomMonster.cpp',b'#include "CustomMonster.h"',b'''#include "CustomMonster.h"
+#include "managed_ai_attention_hooks.hpp"''')
+    edit('CustomMonster.cpp',b'void CCustomMonster::shedule_Update(u32 DT)',b'''float CCustomMonster::shedule_Scale() const
+{
+    return oxrmp::managed_ai_attention_native::schedule_scale(*this,inherited::shedule_Scale());
+}
+
+void CCustomMonster::shedule_Update(u32 DT)''')
     edit('CustomMonster.h',b'    virtual void Die(IGameObject* who);',b'''    virtual void Die(IGameObject* who);
 protected:
     void OXRMP_StockDeathVisibility();

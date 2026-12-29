@@ -1,4 +1,5 @@
 #pragma once
+#include "bounded_format.hpp"
 #include "resident_section.hpp"
 #include "resident_book.hpp"
 #include "resident_static_walk.hpp"
@@ -142,7 +143,7 @@ class Live final {
             });
         }
     }
-    void changed(std::size_t n,native::Logger note){if(n==count_)return;count_=n;if(note){char msg[96];std::snprintf(msg,sizeof msg,"OXRMP: host private native companion residents=%u (no stock scene spawn)",unsigned(n));note(msg);}}
+    void changed(std::size_t n,native::Logger note){if(n==count_)return;count_=n;if(note){char msg[96];bounded_format(msg,"OXRMP: host private native companion residents=%u (no stock scene spawn)",unsigned(n));note(msg);}}
 public:
     void clear(){book_.clear();count_=0;failed_=engaged_=false;walk_frozen_=true;last_walk_={};}
     // Static pose only; this deliberately does not prove a stock actor, NPC

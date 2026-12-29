@@ -50,6 +50,28 @@ quick=source[source.index('if (E == eQuickLoad)'):source.index('if (E == eDemoSt
 ordered(quick,'engine_before(', 'const bool party_event=', 'if (!party_event)', 'manual_load_requested(', 'ordinary_load_begin()',
         'Level().remove_objects()', 'game->restart_simulator(saved_name)', 'manual_load_event_ended()')
 ordered(stock,'party_rollback::recovery_image(', 'unload();','groups().on_after_game_load()', 'VERIFY(graph().actor())', 'party_rollback::loaded(')
+# Pinned xrCore's chunk convenience wrapper accepts mutable void*, whereas
+# the underlying raw writer accepts const void*. The failed native MSVC
+# compilation was caused by four immutable payloads being sent to w_chunk.
+def stock_core(file):
+    return subprocess.check_output(['git','-C',str(args.engine),'show',PIN+':src/xrCore/'+file]).decode().replace('\r\n','\n')
+assert 'void w_chunk(u32 type, void* data, size_t size);' in stock_core('FS.h')
+assert 'virtual void w(const void* ptr, size_t count) = 0;' in stock_core('FS.h')
+ordered(stock_core('FS.cpp'),'void IWriter::w_chunk(u32 type, void* data, size_t size)','open_chunk(type);',
+        'if (type & CFS_CompressMark)','w_compressed(data, size);','else','w(data, size);','close_chunk();')
+ordered(stock,'static_assert(((oxrmp::dropin_lineage::tag','oxrmp::party_rollback::late_writer_chunk',
+        'oxrmp::party_rollback::packet_writer_chunk','oxrmp::managed_guest_attribution::chunk_tag) & CFS_CompressMark) == 0',
+        'const auto writeOXRMPChunk=[&stream](u32 tag,const void* bytes,size_t size)',
+        'stream.open_chunk(tag);','stream.w(bytes,size);','stream.close_chunk();',
+        'const auto lineage=','writeOXRMPChunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());',
+        'const auto late=','writeOXRMPChunk(oxrmp::party_rollback::late_writer_chunk,late->data(),late->size());',
+        'const auto edition=','writeOXRMPChunk(oxrmp::party_rollback::packet_writer_chunk,edition->data(),edition->size());',
+        'const auto attribution=','writeOXRMPChunk(oxrmp::managed_guest_attribution::chunk_tag,attribution->data(),attribution->size());')
+for marker in ('oxrmp::dropin_lineage::tag','oxrmp::party_rollback::late_writer_chunk',
+        'oxrmp::party_rollback::packet_writer_chunk','oxrmp::managed_guest_attribution::chunk_tag'):
+    assert 'stream.w_chunk('+marker not in stock
+assert 'const_cast' not in stock[stock.index('const auto lineage='):stock.index('source_count = stream.tell();')]
+print('STOCK_CONST_SAVE_CHUNKS_SOURCE_OK four unchanged raw native chunks, const buffer and compression-bit guard')
 rollback=text('party_rollback_runtime.inc')
 request=rollback[rollback.index('void manual_load_requested('):rollback.index('void manual_load_event_ended(')]
 ordered(request,'managed_requested()', 'loaded_lineage.kind', 'observer_context()', 'private_owner_retired()', 'io::separate(', 'Run::request(')

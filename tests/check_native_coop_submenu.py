@@ -47,3 +47,13 @@ for which in ("create", "continue"):
     take=session.split("bool take_native_"+which+"_entry()",1)[1].split('\n}',1)[0]
     assert 'if(requested)cold_staged=false;' in take
 print('NATIVE_COOP_SUBMENU_SOURCE_OK original menu, stock New/Load and cancelled title intent')
+# Saved settings are a form draft only. Persist them under the real local
+# app-data root and never resume, start, authorize or change a role by reading.
+assert 'menu_preferences::read' in dialog and 'menu_preferences::save' in dialog, 'Co-op settings currently vanish on engine restart'
+assert 'oxrmp_menu_preferences.txt' in dialog
+pref=(r/'adapters/openxray16/menu_preferences.hpp').read_text(encoding='utf-8')
+assert 'parse_checkpoint_draft' in pref and 'menu_session::parse(' in pref
+assert 'std::filesystem' in pref and 'create_directory(stage)' in pref and 'fs::rename(temp,path)' in pref
+for prohibited in ('menu_session::select', 'native::start', 'remote_flow_', 'remote_invite_', 'std::getenv', 'checkpoint_guest_ipv4', 'checkpoint_host_ipv4'):
+    assert prohibited not in pref,prohibited
+print('COOP_MENU_DRAFT_SOURCE_OK local saved draft, no admission or credential persistence')

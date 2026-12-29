@@ -1260,9 +1260,9 @@ bool stock_close_idle(CActor& actor,const Contact& c){
         !g_actor->IsTalking()&&!g_actor->GetTalkPartner()&&!actor.IsTalking()&&!actor.GetTalkPartner()&&
         !c.owner->IsTalking()&&!c.owner->GetTalkPartner();
 }
-// Both original task-manager rows are part of these closed quest reports.
-// Existing retail pins verify the complete dependencies, including the
-// no-payment evacuation inquiry and original Vano debt return.
+// Verify the installed original campaign task manager and complete regional
+// task tables. Its own next update selects the marker/title or terminal
+// outcome; a dialogue receipt is never an invented objective or payout.
 bool registry_task_sources_installed()noexcept{
     try{
         if(!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||
@@ -1771,6 +1771,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             current->book.rows==v->proof.journal.book.rows&&story_roots_unchanged(d,*current,*story)&&
             flags->count(registry_rule->required)&&!flags->count(registry_rule->flag)&&
             (!registry_rule->other_have||flags->count(registry_rule->other_have))&&
+            (!registry_rule->before_lack||!flags->count(registry_rule->before_lack))&&
+            (!registry_rule->before_lack2||!flags->count(registry_rule->before_lack2))&&
             (!registry_rule->other_lack||!flags->count(registry_rule->other_lack))&&exclusive.clean();
     };
     if(!registry_effect_current()){gate().deny_unstarted(receipt);return Status::stale;}

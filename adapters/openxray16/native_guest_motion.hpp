@@ -219,7 +219,10 @@ inline std::optional<Plan> plan(const Intent& intent,const Factors& f,const Rest
         }
         result.local_x=x*scale;result.local_z=z*scale;
     }
-    result.jump=intent.jump&&r.jump&&r.grounded&&actual==Box::standing&&!w.aim&&!r.actual_aim;
+    // Stock CanJump does not require the player to stand. Keep the actual
+    // resolved collider; the real physics character, not the client or a
+    // temporary standing resize, decides whether the surface allows takeoff.
+    result.jump=intent.jump&&r.jump&&r.grounded&&!w.aim&&!r.actual_aim;
     return result;
 }
 // Jump recovery is stock contact/ground time, not host wall time or guest

@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "bounded_format.hpp"
 #include "observer_journal_view.hpp"
 #include <cstdio>
 #include "oxrmp/endpoint.hpp"
@@ -71,7 +72,7 @@ public:
                     // Coordinates of the stock host map point in metres, not
                     // a local task, navigable path or safe arrival assertion.
                     char coords[96]{};
-                    std::snprintf(coords,sizeof(coords)," X %.1f / Z %.1f",double(marker->x_cm)/100.,double(marker->z_cm)/100.);
+                    bounded_format(coords," X %.1f / Z %.1f",double(marker->x_cm)/100.,double(marker->z_cm)/100.);
                     target=std::string(journal_view::tr(ru_,"Host map target",u8"Цель на карте хоста"))+coords+
                         journal_view::tr(ru_," m",u8" м");
                     if(position_){
@@ -80,7 +81,7 @@ public:
                         constexpr const char* en[]={"ahead","ahead-right","right","behind-right","behind","behind-left","left","ahead-left","nearby"};
                         constexpr std::array ru{u8"впереди",u8"впереди справа",u8"справа",u8"сзади справа",u8"сзади",u8"сзади слева",u8"слева",u8"впереди слева",u8"рядом"};
                         char distance[32]{};
-                        std::snprintf(distance,sizeof(distance)," | %.0f",g.metres);
+                        bounded_format(distance," | %.0f",g.metres);
                         target=std::string(journal_view::tr(ru_,"Host map target",u8"Цель хоста"))+distance+
                             journal_view::tr(ru_," m straight, ",u8" м по прямой, ")+journal_view::tr(ru_,en[g.sector],ru[g.sector])+coords;
                     }

@@ -150,7 +150,17 @@ int main()try{
     auto back=forward;back.axes.forward=-100;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,-15.f));
     back.pace=m::Pace::walk;plan=m::plan({back,false},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,-5.f));
     auto crouch=forward;crouch.crouch=true;CHECK(m::wanted_box(crouch,r)==m::Box::crouch_run);
-    plan=m::plan({crouch,true},f,r,m::Box::crouch_run);CHECK(plan&&close_enough(plan->local_z,5.f)&&!plan->jump);
+    plan=m::plan({crouch,true},f,r,m::Box::crouch_run);CHECK(plan&&close_enough(plan->local_z,5.f)&&plan->jump&&plan->actual_box==m::Box::crouch_run);
+    plan=m::plan({crouch,true},f,r,m::Box::crouch_walk);CHECK(plan&&plan->jump&&plan->actual_box==m::Box::crouch_walk);
+    // Air, no new edge, or either precision lock cannot exploit crouched jumps.
+    for(const auto stance:{m::Box::crouch_walk,m::Box::crouch_run}){
+        auto v=crouch;auto limits=r;
+        CHECK(!m::plan({v,false},f,limits,stance)->jump);
+        v.aim=true;CHECK(!m::plan({v,true},f,limits,stance)->jump);v.aim=false;
+        limits.actual_aim=true;CHECK(!m::plan({v,true},f,limits,stance)->jump);limits.actual_aim=false;
+        limits.grounded=false;CHECK(!m::plan({v,true},f,limits,stance)->jump);limits.grounded=true;
+        limits.jump=false;CHECK(!m::plan({v,true},f,limits,stance)->jump);
+    }
     // Failed standing/accelerated crouch transition uses actual collider, never a fake stance.
     plan=m::plan({forward,false},f,r,m::Box::crouch_walk);CHECK(plan&&close_enough(plan->local_z,2.5f)&&!plan->accelerated);
     auto aim=forward;aim.aim=true;plan=m::plan({aim,true},f,r,m::Box::standing);CHECK(plan&&close_enough(plan->local_z,10.f)&&!plan->jump&&!plan->accelerated);
@@ -165,6 +175,17 @@ int main()try{
     const auto crouched=m::shape::expected({.8f,.5f,.6f});CHECK(crouched&&close_enough(crouched->wheel,.3f)&&close_enough(crouched->cylinder,.01f)&&crouched->shell_height>crouched->cylinder);
     const auto flat=m::shape::expected({.6f,.6f,.6f});CHECK(flat&&close_enough(flat->cylinder,0.f)); // exact stock clamp is <0, not <=0
     CHECK(!m::shape::expected({0,1.8f,.6f})&&!m::shape::expected({.6f,4.f,.6f})&&!m::shape::expected({.6f,NAN,.6f}));
+    // A broadphase sphere may be close while the player spaces are disjoint.
+    // Vertical separation alone cannot authorize a taller collider.
+    const std::array<float,6> self{-1,1,0,2,-1,1};
+    auto other_bounds=self;other_bounds[0]=1.05f;other_bounds[1]=2;
+    CHECK(m::shape::separate_xz(self,other_bounds)&&m::shape::separate_xz(other_bounds,self));
+    other_bounds[0]=1.005f;CHECK(!m::shape::separate_xz(self,other_bounds));
+    other_bounds[0]=1;CHECK(!m::shape::separate_xz(self,other_bounds));
+    other_bounds=self;other_bounds[2]=3;other_bounds[3]=5;CHECK(!m::shape::separate_xz(self,other_bounds));
+    other_bounds=self;other_bounds[4]=-3;other_bounds[5]=-1.05f;CHECK(m::shape::separate_xz(self,other_bounds));
+    other_bounds[2]=NAN;CHECK(!m::shape::separate_xz(self,other_bounds));
+    other_bounds=self;other_bounds[0]=5;other_bounds[1]=3;CHECK(!m::shape::separate_xz(self,other_bounds));
     // Animation follows solved velocity and collider, never a requested
     // direction, blocked stand, or a run intent that did not actually move.
     namespace av=oxrmp::managed_avatar;

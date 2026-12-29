@@ -47,7 +47,9 @@ if a.configs:
 if a.scripts:
     with zipfile.ZipFile(a.scripts) as z:
         pins=re.findall(r'\{"([^"]+\.script)",(\d+),UINT64_C\(0x([0-9a-f]+)\),\{\{([^}]+)\}\}\}',binder)
-        assert len(pins)==4
+        expected={'bind_artefact.script','db.script','bind_anomaly_zone.script','treasure_manager.script',
+                  'pda.script','xr_conditions.script'}
+        assert len(pins)==len(expected) and {row[0] for row in pins}==expected
         for name,length,stamp,hexbytes in pins:
             data=z.read('scripts/'+name);digest=14695981039346656037
             for byte in data:digest=((digest^byte)*1099511628211)&((1<<64)-1)

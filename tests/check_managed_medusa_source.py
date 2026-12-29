@@ -20,6 +20,27 @@ ordered(artefact,'void CArtefact::Load','inherited::Load(section)','m_sParticles
 assert 'm_fAnomalyValue = 100.f' in stock('xrServerEntities/xrServer_Objects_ALife_Items.cpp')
 patch=read('tools/patch_host_resources.py')
 assert 'void OXRMP_LoadPassiveArtefactParameters(LPCSTR section);' in patch and 'inherited::Load(section);\\n    OXRMP_LoadPassiveArtefactParameters(section);' in patch
+# Compose the actual patched header in memory against pinned stock. NameVisual
+# is private in CGameObject, and both LocalMedusa<Base> specializations must
+# own the same exact validated model/name pair without the stock reloader.
+sys.path.insert(0,str(r/'tools'))
+from patch_prepared_guest_actor import replace
+from patch_host_resources import private_model_owner_edits
+raw=(engine/'src/xrGame/GameObject.h').read_bytes()
+for sep in (b'\n',b'\r\n'):
+    prepared=raw.replace(b'\r\n',b'\n').replace(b'\n',sep)
+    prepared=replace(prepared,"class CGameObject : public IGameObject,",
+        "namespace oxrmp::guest_actor { class PreparedView; }\n\nclass CGameObject : public IGameObject,","explicit private visual owner")
+    prepared=replace(prepared,"    shared_str NameVisual;",
+        "    shared_str NameVisual;\n    friend class oxrmp::guest_actor::PreparedView;","exact private model name owner")
+    header=private_model_owner_edits(prepared).decode('utf-8-sig').replace('\r\n','\n')
+    assert header.count('template<class> class LocalMedusa;')==1
+    assert header.count('template<class> friend class oxrmp::managed_supply::LocalMedusa;')==1
+    ordered(header,'template<class> class LocalMedusa;', 'class CGameObject : public IGameObject,',
+        'shared_str NameVisual;','template<class> friend class oxrmp::managed_supply::LocalMedusa;', 'protected:')
+    fields=header.split('class CGameObject : public IGameObject,',1)[1].split('protected:',1)[0]
+    assert 'public:' not in fields # no global exposure
+    assert 'virtual shared_str cNameVisual() const override { return NameVisual; }' in header
 recipe=read('adapters/openxray16/managed_medusa_recipe.hpp')
 assert 'section[]="af_medusa"' in recipe and 'row.kind==personal::Kind::medusa&&row.count==1&&row.condition==1000&&!row.rounds&&!row.condition_bits' in recipe
 native=read('adapters/openxray16/managed_stock_medusa.hpp')
@@ -34,6 +55,10 @@ ordered(native,'native_class=xray::make_clsid("SCRPTART")','bool load_table','st
         '~LocalMedusa()','renderer_->model_Delete','ActivateItem()override{return false;}','Action(u16,u32)override{return false;}',
         'medusa_recipe::item(row)','std::optional<personal::Item> exact','native_entity(e,config_)','m_belt.begin()','belted_?1:0','CurrPlace()!=eItemPlaceBelt','CurrPlace()!=eItemPlaceRuck',
         'personal::Kind::medusa,1,1000,0','create_medusa_entity','xr_new<CSE_ALifeItemArtefact>','e->init()','medusa_exact')
+# Keep exact identity/pointer publication and inverse, not a second model
+# allocation or generic OnChangeVisual callback via cNameVisual_set.
+assert 'this->NameVisual=name;' in native and 'this->NameVisual=nullptr;' in native
+assert 'cNameVisual_set(' not in native
 assert all(x not in native for x in ('net_Spawn(', 'ActivateArtefact(', 'SetParent(', 'OnH_A_Chield(', 'SwitchVisibility(', 'GiveItem('))
 ground=read('adapters/openxray16/ground_loot_native.inc')
 source=ground[ground.index('CSE_ALifeItem* ordinary_medusa_source('):ground.index('bool visible_jacket(')]
@@ -41,7 +66,7 @@ ordered(source,'typeid(obj)!=typeid(CGraviArtefact)','typeid(obj)!=typeid(CElect
         'GetScriptBinderObject','supply.GetCondition()!=1.f','OXRMP_DetectorRevealOwner()','numeric_exact(*a,*config)','public_server(obj)',
         'medusa_native::native_entity','m_tSpawnID!=ALife::_SPAWN_ID(-1)','graph().level().object','ground_position','cop_medusa::ordinary(obj.ID(),&obj)','e->match_configuration()')
 ordered(ground[ground.index('std::optional<pickup::Key> begin_pickup('):],
-        'medusa=kind==personal::Kind::medusa','ordinary_medusa_source(*obj,*kit,at)','geom::visible','if(selected&&!supply_pile)return {};','visible_candidates>1&&selected!=direct_target','ordinary_medusa_source(*selected,*item,checked,&anomaly)!=entity',
+        'medusa=kind==personal::Kind::medusa','ordinary_medusa_source(*obj,*kit,at)','geom::visible','if(selected||list.net_Find(obj->ID())!=obj)return {};','if(!selected||!entity)return {};','ordinary_medusa_source(*selected,*item,checked,&anomaly)!=entity',
         'private_placement.emplace()','pickup::journal().begin','selected->DestroyObject()','server_returned(*key,pickup_server_absent(*key)','if(jacket||echo||medusa||weapon||ammo)native_world_props::forget(key->id)')
 ruck=read('adapters/openxray16/managed_stock_ruck.hpp')
 ordered(ruck,'medusa=u.kind==personal::Kind::medusa','medusa_exact(*u.local,e,u.logical)','bool prepare','medusa=row.kind==personal::Kind::medusa',

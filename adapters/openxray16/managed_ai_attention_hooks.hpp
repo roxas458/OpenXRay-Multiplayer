@@ -2,6 +2,7 @@
 #include "xrCore/_vector3d.h"
 #include <cstdint>
 #include "oxrmp/managed_melee.hpp"
+class CCustomMonster;
 class CAI_Stalker;
 class CBaseMonster;
 class CPseudoGigant;
@@ -10,6 +11,9 @@ class CInventoryItem;
 class CWeaponMagazined;
 struct SAAParam;
 namespace oxrmp::managed_ai_attention_native {
+// Only supplies the original scheduler's distance scale; never drives an
+// AI update, adds scheduler entries, or changes the global frame budget.
+float schedule_scale(const CCustomMonster&,float stock) noexcept;
 // No new target/squad/Ready or persistent stock memory. A successful result
 // is a point on the actual current acknowledged body for one native free-idle
 // head sight pass. Nothing holds a guest or NPC pointer across engine frames.

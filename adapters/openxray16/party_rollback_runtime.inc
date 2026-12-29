@@ -2038,8 +2038,17 @@ void remote_manual_tick(std::uint64_t t){
                vote==native::RemoteLoadVote::unavailable||vote==native::RemoteLoadVote::declined||vote==native::RemoteLoadVote::cancelled){
                 cancel_remote_manual();notify("Common-load vote cancelled.",u8"Голосование за загрузку отменено.");return;
             }
-            if(vote==native::RemoteLoadVote::unanimous&&remote_manual->queue(t))
+            if(vote==native::RemoteLoadVote::unanimous){
+                if(!remote_manual->queue(t)){
+                    // The pinned local file or its group no longer matches.
+                    // End this exact ballot; don't re-read a changed save
+                    // each frame or let it become loadable again on this vote.
+                    cancel_remote_manual();
+                    notify("Common save changed. Select it again to vote.",u8"Общее сохранение изменилось. Выберите его заново для голосования.");
+                    return;
+                }
                 Engine.Event.Defer("Game:QuickLoad",size_t(xr_strdup(remote_manual->target().slot().c_str())),remote_manual->ticket());
+            }
             return;
         }
         if(remote_manual->phase()==Phase::queued||remote_manual->phase()==Phase::dispatched){

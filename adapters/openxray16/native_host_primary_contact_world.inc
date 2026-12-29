@@ -3,6 +3,7 @@
 #include "PHActorCharacter.h"
 #include "PHAICharacter.h"
 #include "native_host_contact_classes.hpp"
+#include "native_guest_body_shape.hpp"
 #include "IPhysicsShellHolder.h"
 #include "xrEngine/xr_object_list.h"
 #include "xrEngine/xr_object.h"
@@ -382,7 +383,40 @@ bool CPHWorld::TryHostPrimaryStance(const CObjectSpace* os,const CObjectList* lo
            !geometry.material_count||!body_clearance(geometry,foot,envelope))return false;
         Fvector half,center;half.mul(envelope,.5f);center.set(foot);center.y+=half.y;
         xr_vector<ISpatial*> nearby;g_pGamePersistent->SpatialSpacePhysic.q_box(nearby,0,STYPE_PHYSIC,center,half);
-        if(nearby.size()!=1||nearby.front()!=static_cast<ISpatial*>(row->body))return false;
+        // SpatialSpacePhysic indexes bounding spheres. A sphere in the
+        // query is not necessarily a touching player. Refine ONLY actual
+        // same-world party bodies; every NPC, prop or unknown row still
+        // blocks a change. No contact test, callback, joint or solver step.
+        constexpr auto slots=sizeof(oxrmp_host_bodies)/sizeof(oxrmp_host_bodies[0]);
+        if(nearby.empty()||nearby.size()>slots+1)return false;
+        bool self_seen=false;
+        for(auto it=nearby.begin();it!=nearby.end();++it){
+            auto* spatial=*it;
+            if(!spatial||std::find(nearby.begin(),it,spatial)!=it)return false;
+            if(spatial==static_cast<ISpatial*>(row->body)){self_seen=true;continue;}
+            // The own real body must be upright. Same horizontal radius,
+            // wheel and restrictors plus only vertical shell/hat changes
+            // under stock SetBox keep its old horizontal AABB conservative.
+            const auto* rot=dBodyGetRotation(row->ode);
+            if(!rot||rot[1]!=0||rot[5]!=1||rot[9]!=0)return false;
+            CPHActorCharacter* other=nullptr;
+            auto* bank=HostContactFor(*row);if(!bank)return false;
+            if(spatial==static_cast<ISpatial*>(bank->pair.body)){
+                if(!HostActor0PairCurrent(*row,bank->pair))return false;
+                other=bank->pair.body;
+            }else{
+                for(auto& peer:oxrmp_host_bodies)if(peer.body&&spatial==static_cast<ISpatial*>(peer.body)){
+                    if(other||!HostPairBothCurrent(*row,peer))return false;
+                    other=peer.body;
+                }
+            }
+            if(!other)return false;
+            std::array<dReal,6> own_bounds{},other_bounds{};
+            dGeomGetAABB(row->body->dSpacedGeom(),own_bounds.data());
+            dGeomGetAABB(other->dSpacedGeom(),other_bounds.data());
+            if(!oxrmp::guest_motion::shape::separate_xz(own_bounds,other_bounds))return false;
+        }
+        if(!self_seen)return false;
     }catch(...){return false;}
     const auto old=row->params;auto resized=old;resized.size=next;
     if(!resized.restrictor_height)resized.restrictor_height=old.size.y;

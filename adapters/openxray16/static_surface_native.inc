@@ -734,8 +734,9 @@ public:
                 // typed managed channel is the ONLY movement intent source.
                 wish=persistent_.neutral_observer_wish();
                 if(managed_receipt){
-                    const auto intended=managed_input_.sample();
-                    (void)persistent_.send_motion(source_,grant_,intended.value_or(native_guest_motion::Wish{wish}));
+                    auto intended=managed_input_.sample();
+                    if(!intended)intended=persistent_.stationary_managed_wish(now);
+                    if(intended)(void)persistent_.send_motion(source_,grant_,*intended);
                 }
             }
 #endif

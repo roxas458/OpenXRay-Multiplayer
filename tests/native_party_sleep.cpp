@@ -120,6 +120,33 @@ int main(){
     wrong_vote=vote_packet;wrong_vote.native=saved;CHECK(rv::wire::encode(wrong_vote).empty());
     rv::Frame answer_packet{rv::Op::answer,saved,token,8,1,ack,current};answer_packet.tag.fill(0x5a);
     const auto signed_answer=rv::wire::encode(answer_packet);CHECK(rv::wire::decode(signed_answer.data(),signed_answer.size())&&!rv::host_to_guest(answer_packet.op));
+    {
+        namespace rm=remote_native_motion;
+        rm::ConfirmedAcks receipts{};
+        auto next_ack=ack;++next_ack.sequence;++next_ack.solved.step;
+        const auto arrived=at+milliseconds(100),now=at+milliseconds(200);
+        CHECK(!rv::confirmed_answer(receipts,ack,next_ack,now)); // merely issued, never confirmed
+        receipts[ack.sequence%receipts.size()]=rm::ConfirmedAck{ack,at,arrived};
+        CHECK(rv::confirmed_answer(receipts,ack,ack,now)&&rv::confirmed_answer(receipts,ack,next_ack,now));
+        CHECK(!rv::confirmed_answer(receipts,ack,next_ack,at+rm::source_ttl));
+        CHECK(!rv::confirmed_answer(receipts,ack,next_ack,at)); // before actual host acknowledgement
+        auto changed=ack;++changed.scope.identity.birth;
+        CHECK(!rv::confirmed_answer(receipts,changed,next_ack,now));
+        changed=ack;++changed.solved.step;CHECK(!rv::confirmed_answer(receipts,changed,next_ack,now));
+        changed=next_ack;changed.sequence+=static_cast<std::uint32_t>(receipts.size()-1);
+        CHECK(!rv::confirmed_answer(receipts,changed,changed,now)); // same ring slot, different sequence
+        const rv::Prompt offered{current.ticket,ack};
+        const rv::State declined{current.ticket,target,rv::Phase::declined,rv::Choice::pending,1,3};
+        auto terminal=load_ballot.report(0); // expired, never consented
+        CHECK(rv::closed_answer(offered,answer_packet,terminal,next_ack));
+        CHECK(rv::closed_answer(offered,answer_packet,declined,next_ack));
+        terminal.phase=rv::Phase::voting;CHECK(!rv::closed_answer(offered,answer_packet,terminal,next_ack));
+        terminal=declined;terminal.target=other_target;CHECK(!rv::closed_answer(offered,answer_packet,terminal,next_ack));
+        terminal=declined;terminal.local=rv::Choice::yes;CHECK(!rv::closed_answer(offered,answer_packet,terminal,next_ack));
+        CHECK(!rv::closed_answer({current.ticket+1,ack},answer_packet,declined,next_ack));
+        CHECK(!rv::closed_answer({current.ticket,next_ack},answer_packet,declined,next_ack));
+        auto stranger=next_ack;++stranger.solved.role;CHECK(!rv::closed_answer(offered,answer_packet,declined,stranger));
+    }
     answer_packet.state.accepted=1;CHECK(rv::wire::encode(answer_packet).empty());
     namespace rs=remote_native_sleep;
     rs::Frame sleep_packet{rs::Op::state,saved,token,8,1,ack,{31,8,ns::Vote::pending}};sleep_packet.tag.fill(0x5a);

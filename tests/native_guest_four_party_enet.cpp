@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "pending_resident_book.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>

@@ -1,7 +1,12 @@
-#pragma once
+﻿#pragma once
 #include "managed_action_panel.hpp"
 #include "observer_action_display.hpp"
 namespace oxrmp::managed_action_display {
+// tr() supplies a non-owning C string. Append on the std::string itself;
+// a literal + tr() subexpression would be invalid pointer arithmetic.
+inline std::string& append_field(std::string& text,const char* value){
+    return text.append(" | ").append(value);
+}
 inline std::string extended_label(bool ru,unsigned index){
     switch(index){
     case 0:return journal_view::tr(ru,"Antirad",u8"Антирад");
@@ -115,10 +120,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+
             (!view->weapon.reserves_known&&spec&&spec->ammo!=native_weapon::Ammo::fmj9x18?journal_view::tr(ru," 9x18 reserve (different ammo)",u8" запас 9x18 (не подходит)"):
             journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)"));
-        if(view->weapon.owned)weapon+=" | "+journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")+std::to_string(view->weapon.owned);
+        if(view->weapon.owned)append_field(weapon,journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")).append(std::to_string(view->weapon.owned));
         if(spec&&spec->mode_count>1&&view->weapon.fire_mode<spec->mode_count){
             const auto mode=spec->modes[view->weapon.fire_mode];
-            weapon+=" | "+journal_view::tr(ru,"selected mode: ",u8"режим: ")+(mode==1?journal_view::tr(ru,"single",u8"одиночный"):
+            append_field(weapon,journal_view::tr(ru,"selected mode: ",u8"режим: ")).append(mode==1?journal_view::tr(ru,"single",u8"одиночный"):
                 mode<0?journal_view::tr(ru,"auto",u8"авто"):journal_view::tr(ru,"burst",u8"очередь"));
         }
         line(std::move(weapon),top+4.f*spacing);
@@ -137,10 +142,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         const auto selected=panel.selected_extended();const auto drop=na::extended_action(selected,true),pick=na::extended_action(selected,false);
         if(selected<view->extended.counts.size()&&((view->extended_mask|view->consume_mask|view->box_mask)&na::extended_bit(drop))){
             auto extra=extended_label(ru,selected)+": "+std::to_string(view->extended.counts[selected])+" | "+journal_view::tr(ru,"C: select supply",u8"C: выбрать предмет");
-            if((view->capabilities&na::drop_extended_cap)&&na::extended_available(drop,*view))extra+=" | "+journal_view::tr(ru,"Z: drop",u8"Z: выбросить");
-            if((view->capabilities&na::pickup_extended_cap)&&na::extended_available(pick,*view))extra+=" | "+journal_view::tr(ru,"L: pick up nearby",u8"L: подобрать рядом");
-            if(na::consume_available(na::consume_action(selected),*view))extra+=" | "+journal_view::tr(ru,"O: use",u8"O: использовать");
-            if(na::expanded_box_available(na::expanded_box_action(selected),*view))extra+=" | "+journal_view::tr(ru,"Q: take from nearby box",u8"Q: взять из ящика рядом");
+            if((view->capabilities&na::drop_extended_cap)&&na::extended_available(drop,*view))append_field(extra,journal_view::tr(ru,"Z: drop",u8"Z: выбросить"));
+            if((view->capabilities&na::pickup_extended_cap)&&na::extended_available(pick,*view))append_field(extra,journal_view::tr(ru,"L: pick up nearby",u8"L: подобрать рядом"));
+            if(na::consume_available(na::consume_action(selected),*view))append_field(extra,journal_view::tr(ru,"O: use",u8"O: использовать"));
+            if(na::expanded_box_available(na::expanded_box_action(selected),*view))append_field(extra,journal_view::tr(ru,"Q: take from nearby box",u8"Q: взять из ящика рядом"));
             line(std::move(extra),top+8.f*spacing);
         }
     }
@@ -154,29 +159,29 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         std::string jacket=view->jacket_active?journal_view::tr(ru,"Outfit: worn on host",u8"Костюм: надета на хосте"):
             view->jacket_carried?journal_view::tr(ru,"Outfit: carried, not worn",u8"Костюм: в рюкзаке, не надета"):
             journal_view::tr(ru,"Outfit: none",u8"Костюм: нет");
-        if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up supported nearby outfit",u8"0: подобрать подходящий костюм рядом");
-        if(na::jacket_drop_available(na::Verb::drop_jacket,*view))jacket+=" | "+journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака");
+        if(na::jacket_available(na::Verb::pickup_jacket,*view))append_field(jacket,journal_view::tr(ru,"0: pick up supported nearby outfit",u8"0: подобрать подходящий костюм рядом"));
+        if(na::jacket_drop_available(na::Verb::drop_jacket,*view))append_field(jacket,journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака"));
         if(na::jacket_active_available(view->jacket_active?na::Verb::deactivate_jacket:na::Verb::activate_jacket,*view))
-            jacket+=" | "+std::string(view->jacket_active?journal_view::tr(ru,"Apostrophe: remove",u8"Апостроф: снять"):journal_view::tr(ru,"Apostrophe: wear",u8"Апостроф: надеть"));
+            append_field(jacket,view->jacket_active?journal_view::tr(ru,"Apostrophe: remove",u8"Апостроф: снять"):journal_view::tr(ru,"Apostrophe: wear",u8"Апостроф: надеть"));
         line(std::move(jacket),top+10.f*spacing);
     }
     if(view->echo_known){
         std::string echo=view->echo_active?journal_view::tr(ru,"Echo detector: active on host",u8"Детектор Отклик: активен на хосте"):
             view->echo_carried?journal_view::tr(ru,"Echo detector: carried, not active",u8"Детектор Отклик: в рюкзаке, не активен"):
             journal_view::tr(ru,"Echo detector: none",u8"Детектор Отклик: нет");
-        if(na::echo_available(na::Verb::pickup_echo,*view))echo+=" | "+journal_view::tr(ru,"]: pick up nearby Echo",u8"]: подобрать Отклик рядом");
-        if(na::echo_drop_available(na::Verb::drop_echo,*view))echo+=" | "+journal_view::tr(ru,"[: drop carried Echo",u8"[: выбросить Отклик из рюкзака");
+        if(na::echo_available(na::Verb::pickup_echo,*view))append_field(echo,journal_view::tr(ru,"]: pick up nearby Echo",u8"]: подобрать Отклик рядом"));
+        if(na::echo_drop_available(na::Verb::drop_echo,*view))append_field(echo,journal_view::tr(ru,"[: drop carried Echo",u8"[: выбросить Отклик из рюкзака"));
         if(na::echo_active_available(view->echo_active?na::Verb::deactivate_echo:na::Verb::activate_echo,*view))
-            echo+=" | "+std::string(view->echo_active?journal_view::tr(ru,"Backslash: put away",u8"Обратная косая: убрать"):journal_view::tr(ru,"Backslash: activate",u8"Обратная косая: включить"));
+            append_field(echo,view->echo_active?journal_view::tr(ru,"Backslash: put away",u8"Обратная косая: убрать"):journal_view::tr(ru,"Backslash: activate",u8"Обратная косая: включить"));
         line(std::move(echo),top+11.f*spacing);
     }
     if(view->medusa_known){
         std::string medusa=view->medusa_belt_active?journal_view::tr(ru,"Jellyfish: on host native belt",u8"Медуза: на поясе игрока"):
             view->medusa_carried?journal_view::tr(ru,"Jellyfish: 1 (carried only)",u8"Медуза: 1 (только в рюкзаке)"):
             journal_view::tr(ru,"Jellyfish: 0",u8"Медуза: 0");
-        if(na::medusa_available(na::Verb::pickup_medusa,*view))medusa+=" | "+std::string(journal_view::tr(ru,";: pick up visible nearby Jellyfish",u8";: подобрать видимую Медузу рядом"));
+        if(na::medusa_available(na::Verb::pickup_medusa,*view))append_field(medusa,journal_view::tr(ru,";: pick up visible nearby Jellyfish",u8";: подобрать видимую Медузу рядом"));
         if(na::medusa_belt_available(view->medusa_belt_active?na::Verb::unbelt_medusa:na::Verb::belt_medusa,*view))
-            medusa+=" | "+std::string(view->medusa_belt_active?journal_view::tr(ru,"[: return to backpack",u8"[: убрать в рюкзак"):journal_view::tr(ru,"[: put on belt",u8"[: закрепить на поясе"));
+            append_field(medusa,view->medusa_belt_active?journal_view::tr(ru,"[: return to backpack",u8"[: убрать в рюкзак"):journal_view::tr(ru,"[: put on belt",u8"[: закрепить на поясе"));
         line(std::move(medusa),top+12.f*spacing);
     }
     font->SetColor(old);

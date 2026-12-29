@@ -118,6 +118,7 @@ void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const re
             continue;
         }
         ++state.detail_sequence;
+        if(!page_index)state.detail_near_sequence=state.detail_sequence;
         if(page_index&&!deferred)state.detail_next_page=page_index+1<page_count?page_index+1:1;
     }
     if(deferred)state.detail_next_page=deferred;

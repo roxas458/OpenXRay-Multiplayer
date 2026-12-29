@@ -114,7 +114,7 @@ constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t cue_width=20,typed_cue_width=cue_width+2,stamp_width=25+cue_width,limit=1199;
 static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
     os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+4+party_gadget::wire::mount_width)+typed_cue_width<=limit,
-    "Whole companion view must fit an unsequenced MTU packet");
+    "Whole companion view must remain within the bounded OG wire image");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4||d[2]==5||d[2]==6);}
 inline void cue_put(Bytes& out,const native_pm_presentation::Cue& cue,bool typed){
     c::put(out,cue.serial,8);c::put(out,cue.held_model,8);out.push_back(std::uint8_t(cue.kind));

@@ -20,3 +20,6 @@ ordered(cohort,"p_->members.empty()","max_managed_guests","p_->host->peerCount",
 fixture=read("tests/native_guest_four_party_enet.cpp")
 for phrase in ["three independent acknowledged owner leases", "fourth native guest rejected", "ambiguous native actor identity rejected", "duplicate solver identity rejected", "one disconnected guest cannot invalidate the others"]:assert phrase in fixture
 print("NATIVE_MANAGED_FOUR_PARTY_SOURCE_OK exact three remote owner lanes, capacity and ambiguity fences; no native runtime claim")
+# endpoint.hpp only forward declares the leased Book. The full fixture must
+# directly include its actual definition, not rely on transitive includes.
+assert '#include "pending_resident_book.hpp"' in fixture

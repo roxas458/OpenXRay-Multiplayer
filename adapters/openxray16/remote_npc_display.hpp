@@ -12,6 +12,7 @@
 #include "native_pm_sound.hpp"
 #endif
 #include "native_creature_cycle.hpp"
+#include "xrCore/Animation/Motion.hpp"
 #include "stock_party_gait_native.hpp"
 #include "native_stalker_sight.hpp"
 #include "corpse_rig_native.hpp"
@@ -218,7 +219,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
             const auto torso=stock_party_gait::resolve_torso(anim,bones,{H::empty,0,false});
             const auto head=anim.ID_Cycle_Safe("head_idle_0");
             const auto* def=head.valid()?anim.LL_GetMotionDef(head):nullptr;
-            if(leg&&torso&&def&&!def->StopAtEnd()&&def->bone_or_part<MAX_PARTS&&
+            if(leg&&torso&&def&&!(def->flags&esmStopAtEnd)&&def->bone_or_part<MAX_PARTS&&
                def->bone_or_part!=leg->part&&def->bone_or_part!=torso->part&&
                motion_parts(anim,bones,head)==Mask(1u<<def->bone_or_part)){
                 ordinary_idle_=OrdinaryIdleLayout{torso->part,def->bone_or_part,head};
@@ -266,9 +267,9 @@ class Mesh final:public SpatialBase,public RenderableBase {
            overlay->actual->held_model!=key.gear.model)return;
         const auto mask=visual_overlay::PartMask(1u<<(p.part-1));
         if(observed_.active_parts()!=mask||!observed_started_||!local_action_.valid())return;
-        auto* def=anim.LL_GetMotionDef(local_action_);
+        const auto* def=anim.LL_GetMotionDef(local_action_);
         const auto part=u16(p.part-1);
-        if(!def||def->bone_or_part!=part||!def->StopAtEnd())return;
+        if(!def||def->bone_or_part!=part||!(def->flags&esmStopAtEnd))return;
         const auto* root=anim.LL_GetRootMotion(local_action_);if(!root)return;
         const float total=root->GetLength(),usable=(std::max)(0.f,total-(SAMPLE_SPF+EPS));
         const auto authored=visual_overlay::capture_reload_phase(0.f,total,0.f,p.part);
@@ -299,7 +300,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
            receipt.sequence<corrected_death_)return false;
         const bool novel=receipt.sequence!=corrected_death_; // never replay a death clip for heartbeat
         const auto* def=anim.LL_GetMotionDef(local_action_);const auto* root=anim.LL_GetRootMotion(local_action_);
-        if(!def||!def->StopAtEnd()||!root)return false;
+        if(!def||!(def->flags&esmStopAtEnd)||!root)return false;
         const auto length=root->GetLength(),usable=(std::max)(0.f,length-(SAMPLE_SPF+EPS));
         const auto authored=np::capture_cycle(receipt.phase.cycle.clip,0.f,length,0.f,true);
         const auto phase=np::advance_phase(receipt.phase.cycle,usable,receipt.age_ms);
@@ -365,7 +366,7 @@ public:
         const auto available=rig_parts(*anim,*bones);
         if(!available||motion_parts(*anim,*bones,motion)!=receipt.phase.parts||*available!=receipt.phase.parts)return false;
         const auto* def=anim->LL_GetMotionDef(motion);const auto* root=anim->LL_GetRootMotion(motion);
-        const auto authored=root?np::capture_cycle(row.clip,0.f,root->GetLength(),0.f,def&&def->StopAtEnd()):std::nullopt;
+        const auto authored=root?np::capture_cycle(row.clip,0.f,root->GetLength(),0.f,def&&(def->flags&esmStopAtEnd)):std::nullopt;
         return authored&&authored->stop&&authored->total_ms==receipt.phase.cycle.total_ms&&
             np::advance_phase(receipt.phase.cycle,(std::max)(0.f,root->GetLength()-(SAMPLE_SPF+EPS)),receipt.age_ms);
     }

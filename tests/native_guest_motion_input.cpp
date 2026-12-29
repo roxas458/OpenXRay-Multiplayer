@@ -548,6 +548,9 @@ int main(){
     party_frame.names=pn::Frame{ack,pn::Op::snapshot,1,1,"Actual Guest",{{0,23,"Actual Host"},{21,19,"Other One"},{22,23,"Other Two"}}};
     CHECK(rp::valid(party_frame));
     const auto party_bytes=rp::wire::encode(party_frame);const auto parsed_party=rp::wire::decode(party_bytes.data(),party_bytes.size());
+    // Actual host + three guests: the two other guests' poses, equipment
+    // and names form one full snapshot. This can't use the 576-MTU fast path.
+    CHECK(party_bytes.size()>576u-64u&&party_bytes.size()<=rp::wire::limit);
     CHECK(parsed_party&&parsed_party->poses->rows==party_frame.poses->rows&&parsed_party->stamps==party_frame.stamps&&
         parsed_party->gear->rows==party_frame.gear->rows&&parsed_party->names->rows==party_frame.names->rows&&rp::channel(party_frame.op)==2);
     // Genuine already paid PM presentation, bound to actual subject

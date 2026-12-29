@@ -1,6 +1,7 @@
 #pragma once
 // Native CoP dialog; assets are looked up in the player's existing installation.
 #include "menu_session.hpp"
+#include "menu_preferences.hpp"
 #include "menu_entry.hpp"
 #include "dropin_menu_probe.hpp"
 #include "dropin_menu_text.hpp"
@@ -30,7 +31,14 @@ using menu_session::Role;
 inline void restore_root();
 class Dialog;
 inline void finish_host_route(Dialog&,Entry);
-inline std::optional<menu_session::Settings>& preference(){static std::optional<menu_session::Settings> value;return value;}
+inline std::filesystem::path preference_file(){
+    string_path filename;FS.update_path(filename,"$app_data_root$","oxrmp_menu_preferences.txt");
+    convert_path_separators(filename);return std::filesystem::path(filename);
+}
+inline std::optional<menu_session::Settings>& preference(){
+    static auto value=[](){try{return menu_preferences::read(preference_file());}catch(...){return std::optional<menu_session::Settings>{};}}();
+    return value;
+}
 inline bool russian() { auto lang=StringTable().GetCurrentLanguage(); return lang.c_str() && !xr_strcmp(lang.c_str(),"rus"); }
 class Dialog final: public CUIDialogWnd {
     using Link=menu_session::Link;
@@ -123,7 +131,11 @@ class Dialog final: public CUIDialogWnd {
         }
         if(!save_name(false))return;
         candidate.shared_campaign=campaign_;
-        preference()=candidate; // local UI preference, never restart an active world
+        bool saved=false;
+        try{saved=menu_preferences::save(preference_file(),candidate);}catch(...){}
+        if(!saved){error_=true;status_->SetTextColor(0xffffa281);status_->SetText(menu_text::settings_failed(ru_));return;}
+        candidate.role=Role::solo;
+        preference()=candidate; // local UI preference only, never restart an active world
         release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::settings_saved(ru_));
     }
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)

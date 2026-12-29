@@ -98,13 +98,24 @@ bool service_checkpoint_load_vote(const ENetEvent& event,const std::uint8_t* d,s
     const auto payload=rv::wire::payload(*packet);if(payload.empty())return false;const auto now=Clock::now();
     if(server){
         const auto found=checkpoint_peers.find(event.peer);if(found==checkpoint_peers.end()||packet->op!=rv::Op::answer||!checkpoint_load_vote)return false;
-        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!grant||!ack||!row.selected||!(packet->checkpoint==row.selected->offer.token)||packet->request!=row.native.request_serial||
-           !native_guest_dialogue::same_ack(packet->ack,*ack)||!grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
+        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);
+        if(!grant||!row.selected||!(packet->checkpoint==row.selected->offer.token)||packet->request!=row.native.request_serial||
+           !grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
         auto& peer=row.control.load_vote;if(peer.received==UINT64_MAX||packet->serial!=peer.received+1)return false;
         checkpoint_load_vote_refresh(now);auto& vote=*checkpoint_load_vote;
-        if(packet->state.ticket<vote.ballot.ticket()){peer.received=packet->serial;return true;} // old authentic answer cannot affect new ticket
         const auto member=checkpoint_load_vote_member(row,vote);
+        if(member&&peer.first_prompt){
+            const auto closed=vote.ballot.report(*member);
+            if(closed.phase==rv::Phase::declined||closed.phase==rv::Phase::cancelled){
+                const auto retained=checkpoint_dialogue_host_ack(row,now,false);
+                if(retained&&rv::closed_answer(*peer.first_prompt,*packet,closed,*retained)){
+                    peer.received=packet->serial;return true;
+                }
+            }
+        }
+        const auto ack=checkpoint_dialogue_host_ack(row,now);
+        if(!ack||!row.control.lane||!rv::confirmed_answer(row.control.lane->confirmed_acks,packet->ack,*ack,now))return false;
+        if(packet->state.ticket<vote.ballot.ticket()){peer.received=packet->serial;return true;} // old authentic answer cannot affect new ticket
         if(!member||packet->state.ticket!=vote.ballot.ticket()||!(packet->state.target==vote.ballot.target()))return false;
         if(vote.ballot.report().phase==rv::Phase::voting&&!vote.ballot.answer(*member,packet->state,now))return false;
         // If another guest declined/disconnected first, consume this exact
@@ -136,5 +147,10 @@ bool flush_checkpoint_load_vote(ENetPeer* peer,CheckpointPeer& row,const remote_
     if(transport.sent==UINT64_MAX)return false;
     rv::Frame packet{rv::Op::state,row.selected->offer.token,ack->scope.token,row.native.request_serial,transport.sent+1,*ack,state};
     bool sent=false;if(!checkpoint_load_vote_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++transport.sent;transport.last=state;transport.sent_at=now;}return true;
+    if(sent){
+        if(state.phase==rv::Phase::voting&&state.local==rv::Choice::pending&&
+           (!transport.first_prompt||transport.first_prompt->ticket!=state.ticket))
+            transport.first_prompt=rv::Prompt{state.ticket,*ack};
+        ++transport.sent;transport.last=state;transport.sent_at=now;
+    }return true;
 }

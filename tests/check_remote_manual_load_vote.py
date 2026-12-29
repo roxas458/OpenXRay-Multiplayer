@@ -95,3 +95,9 @@ assert edition_limit==24 and entries==122 and entries<=entry_limit<=1024
 order(header,'remote_common_archive::inspect_selected','if(lookup.receipt)','return SelectedImage','++visited>dropin_local::max_cache_entries','extension()!=".baseline"',
       'owned_stem','++labels>dropin_local::max_exports','io::read(item.path()',
       'candidate->bytes!=stock','if(!exact||!image)return {};')
+
+# Terminal approval must not repeatedly rescan a changed multi-MB local
+# save each host frame until the original 30s ballot expires.
+order(rollback,'void remote_manual_tick','if(vote==native::RemoteLoadVote::unanimous)',
+      'if(!remote_manual->queue(t))','cancel_remote_manual();','return;',
+      'Engine.Event.Defer("Game:QuickLoad"')

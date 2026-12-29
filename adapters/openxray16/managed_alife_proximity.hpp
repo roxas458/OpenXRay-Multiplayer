@@ -29,6 +29,10 @@ struct Frame {
     }
 };
 inline SnapshotSlot<Frame>& publication(){static SnapshotSlot<Frame> slot;return slot;}
+// Retain the same immutable object on the publishing game thread for the
+// native AI scheduler. Solo play / unrelated worker threads do not lock or
+// consult the server, and a cross-thread clear still revokes the era.
+inline thread_local std::shared_ptr<const Frame> owner_view;
 inline thread_local bool owner_published{};
 inline std::atomic<std::uint64_t>& era(){static std::atomic<std::uint64_t> value{1};return value;}
 inline void clear()noexcept{
@@ -36,6 +40,7 @@ inline void clear()noexcept{
     // old immutable publication. Ordinary valid frames do not change era.
     auto old=era().load(std::memory_order_relaxed);
     while(old!=UINT64_MAX&&!era().compare_exchange_weak(old,old+1,std::memory_order_release,std::memory_order_relaxed)){}
+    owner_view.reset();
     try{publication().store({});}catch(...){}
 }
 struct OwnerFrame final{
@@ -48,7 +53,8 @@ inline void publish(Frame frame)noexcept{
         frame.era=era().load(std::memory_order_acquire);
         if(frame.era==UINT64_MAX||!frame.fresh(frame.scope,Clock::now()))return;
         for(std::size_t i=0;i<frame.count;++i)if(!_valid(frame.positions[i]))return;
-        publication().store(std::make_shared<const Frame>(std::move(frame)));owner_published=true;
+        auto image=std::make_shared<const Frame>(std::move(frame));
+        publication().store(image);owner_view=std::move(image);owner_published=true;
     }catch(...){}
 }
 inline thread_local const Frame* active{};

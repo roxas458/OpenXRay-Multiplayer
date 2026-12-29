@@ -231,7 +231,8 @@ extern "C" XR_EXPORT bool oxrmp_detector_particle_v1(IRender* expected,std::uint
 #include <cmath>
 #include <cstring>
 #include <string_view>'''),
-        (b'void CPSLibrary::RenamePED(PS::CPEDef* src, LPCSTR new_name)',b'''namespace
+        # Raw bytes preserve C++ escaped separator literals in generated source.
+        (b'void CPSLibrary::RenamePED(PS::CPEDef* src, LPCSTR new_name)',br'''namespace
 {
 std::uint64_t oxrmp_idle_fingerprint(std::string_view name)
 {

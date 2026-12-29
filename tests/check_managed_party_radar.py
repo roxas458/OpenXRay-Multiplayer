@@ -30,7 +30,7 @@ ordered(native,"Rows capture(","ng::valid(own)","!own.body.health","role.op!=nr:
 assert 'companion_rank(own.grant,others->rows,row.visual)' in native
 assert 'row.marker' in native and 'std::to_string(rank)' in native
 assert 'legend_limit' in native and 'row.nickname' in native.split('legend_limit',1)[1]
-ordered(native,"const auto marker=row.marker+elevation_hint(row.point)","std::snprintf(distance",
+ordered(native,"const auto marker=row.marker+elevation_hint(row.point)","bounded_format(distance",
         "row.point.distance_m","const auto role=row.marker+elevation_hint(row.point)",
         "journal_view::fit(t,limit,width)","legend(role,name,range,2*r+40,width,fit)")
 assert "font->SetAligment(align);font->SetColor(old)" in native

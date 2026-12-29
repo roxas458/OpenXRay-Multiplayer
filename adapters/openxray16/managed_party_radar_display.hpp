@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "bounded_format.hpp"
 #include "managed_party_radar.hpp"
 #include "observer_action_display.hpp"
 #include "oxrmp/endpoint.hpp"
@@ -130,7 +131,7 @@ inline void draw(CGameFont* font,const Rows& rows){
         const auto& row=rows[i];const auto line_y=cy+r+legend_step*float(i+1);
         if(line_y+height*.5f>=float(Device.dwHeight))break;
         char distance[32]{};
-        std::snprintf(distance,sizeof(distance),"%.0f",row.point.distance_m);
+        bounded_format(distance,"%.0f",row.point.distance_m);
         const auto range=std::string(distance)+journal_view::tr(ru," m",u8" м");
         const auto role=row.marker+elevation_hint(row.point);
         const auto name=row.nickname.empty()&&row.host?std::string(journal_view::tr(ru,"Host",u8"Хост")):

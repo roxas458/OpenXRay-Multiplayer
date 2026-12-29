@@ -1,4 +1,5 @@
 #pragma once
+#include "bounded_format.hpp"
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "pending_resident_render.hpp"
@@ -147,7 +148,7 @@ class PendingResidents final{
     void report(std::size_t n,native::Logger note){
         if(n==count_)return;
         count_=n;
-        if(note){char msg[112];std::snprintf(msg,sizeof msg,"OXRMP: pending observer private native bodies=%u (no gameplay admission)",unsigned(n));note(msg);}
+        if(note){char msg[112];bounded_format(msg,"OXRMP: pending observer private native bodies=%u (no gameplay admission)",unsigned(n));note(msg);}
     }
     void reject(native::Logger note){
         frame_live_=false;active_scope_={};

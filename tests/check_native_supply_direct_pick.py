@@ -1,35 +1,39 @@
-"""No ambiguous ground debit: unique actual direct stock ray in a supply pile."""
+"""Ground pickup: select the exact host-ray item or one unique eligible source."""
+from itertools import permutations
 from pathlib import Path
 import sys
-r=Path(__file__).resolve().parents[1]
-def read(n):return (r/n).read_text(encoding="utf-8-sig")
+root=Path(__file__).resolve().parents[1]
+src=(root/'adapters/openxray16/ground_loot_native.inc').read_text(encoding="utf-8-sig")
+fn=src.split('std::optional<pickup::Key> begin_pickup(',1)[1].split('std::optional<pickup::Key> begin_box_pickup(',1)[0]
 def ordered(s,*tokens):
     i=0
     for t in tokens:i=s.index(t,i)+len(t)
-src=read("adapters/openxray16/ground_loot_native.inc")
-fn=src[src.index("std::optional<pickup::Key> begin_pickup("):src.index("std::optional<pickup::Key> begin_box_pickup(")]
-ordered(fn,"actor.cam_FirstEye()->Direction()","eye.direction.mul(1.f/len)","const bool supply_pile=","world_drop::supported(kind)","Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth","direct.O","direct.range","geom::visible","if(selected&&!supply_pile)return {};","!visible_ids.insert(obj->ID()).second","++visible_candidates","if(!selected||obj==direct_target)","visible_candidates>1&&selected!=direct_target","pickup::journal().begin","selected->DestroyObject()")
-assert "obj->GetClassId()!=recipe->cls" in fn and "exact_cop_food" in fn
-assert "public_server(*obj)" in fn and "e->m_story_id!=INVALID_STORY_ID" in fn
-assert "if(selected)return {}; // ambiguous aim" not in fn
-engine=Path(sys.argv[1])/"src"/"xrCDB"/"xr_collide_defs.h"
-stock=engine.read_text(encoding="utf-8-sig")
-assert "struct rq_result" in stock and "float range;" in stock
-# Same crosshair and same actual stock ray, independent of Level enumeration.
-def choose(eligible,direct,ordinary):
-    chosen=None;seen=set();n=0
+ordered(fn,"actor.cam_FirstEye()->Direction()","eye.direction.mul(1.f/len)","Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth",
+        "!std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f","direct.O&&smart_cast<CInventoryItem*>(direct.O)","direct_item=direct.O",
+        "if(direct_item&&obj!=direct_item)continue;", "auto* kit=smart_cast<CInventoryItem*>(obj)",
+        "ordinary_weapon_source(*obj,*kit,at):ordinary_ammo_source(*obj,*kit,at)","ordinary_jacket_source(*obj,*kit,at,outfit)",
+        "ordinary_echo_source(*obj,*kit,at)","ordinary_medusa_source(*obj,*kit,at)",
+        "public_server(*obj)","e->m_story_id!=INVALID_STORY_ID","exact_cop_food","geom::visible",
+        "if(selected||list.net_Find(obj->ID())!=obj)return {};","selected=obj;entity=e;position=at;chosen_weapon=this_weapon;",
+        "if(!selected||!entity)return {};","weapon_preflight(*chosen_weapon)","source->first!=entity||!(source->second==*chosen_weapon)||checked!=position",
+        "source.weapon=weapon?chosen_weapon","source.ammo=ammo?chosen_weapon","pickup::journal().begin","selected->DestroyObject()")
+stock=(Path(sys.argv[1])/'src/xrCDB/xr_collide_defs.h').read_text(encoding='utf-8-sig')
+ordered(stock,'struct rq_result','IGameObject* O;','float range;')
+# Role/world geometry and class/graph/stock/placement rules determine eligible.
+# Check the selection policy independently of order, source family or profile.
+def pick(eligible,aimed,registered):
+    chosen=None
     for obj in eligible:
-        if (chosen is not None and not ordinary) or obj in seen:return None
-        seen.add(obj);n+=1
-        if chosen is None or obj==direct:chosen=obj
-    return chosen if chosen is not None and (n==1 or chosen==direct) else None
-for ordered_ids in ([1,2,3],[2,1,3],[3,1,2]):
-    assert choose(ordered_ids,2,True)==2
-    assert choose(ordered_ids,40,True) is None
-    assert choose(ordered_ids,None,True) is None
-    assert choose(ordered_ids,2,False) is None
-assert choose([1],None,True)==1
-assert choose([1,1],1,True) is None
-# A direct result which failed exact source/visibility proof is not selectable.
-assert choose([1,3],2,True) is None
-print("DIRECT_NATIVE_SUPPLY_PICK_SOURCE_OK actual stock first-eye ray disambiguates only eligible ordinary supplies")
+        if aimed is not None and obj!=aimed:continue
+        if chosen is not None or obj not in registered:return None
+        chosen=obj
+    return chosen
+for rows in permutations(('left','front','right')):
+    assert pick(rows,'front',set(rows))=='front'
+    assert pick(rows,None,set(rows)) is None
+    assert pick(rows,'quest-item',set(rows)) is None
+assert pick(['bread'],'quest-item',{'bread'}) is None       # never take an off-target item
+assert pick(['ammo'],None,{'ammo'})=='ammo'                 # unique cone fallback
+assert pick(['ammo'],'ammo',set()) is None                  # replaced registry identity
+assert pick(['ammo','ammo'],'ammo',{'ammo'}) is None        # duplicated local pointer
+print('DIRECT_NATIVE_GROUND_PICK_SOURCE_OK exact ordinary stock supplies or gear, no protected-target substitution, preflight before debit')

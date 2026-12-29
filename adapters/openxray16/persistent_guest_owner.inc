@@ -98,6 +98,17 @@ public:
     companion_input::Move neutral_observer_wish()const noexcept{
         return last_host_?companion_input::Move{0,0,last_host_->body.yaw,last_host_->pitch}:companion_input::Move{};
     }
+    // A modal heartbeat stops all motion. It must not also tell a player
+    // crouching behind cover to stand (or switch to the low crouch box).
+    // Only the current installed+acknowledged body may supply its posture.
+    std::optional<native_guest_motion::Wish> stationary_managed_wish(Clock::time_point now)const noexcept{
+        if(!verified_health(now))return {};
+        const auto& sample=*last_solved_->sample;
+        const auto pace=sample.stance==native_solved_body::Stance::crouch?
+            native_guest_motion::Pace::run:native_guest_motion::Pace::walk;
+        return native_guest_motion::Wish{{0,0,sample.body.yaw,sample.pitch},pace,
+            sample.stance!=native_solved_body::Stance::standing,false,false};
+    }
     bool send_motion(Pending& p,std::uint64_t grant,const native_guest_motion::Wish& wish){
         const auto own=dialogue_source();
         return own&&motion_receipt()&&p.link&&p.link->send_managed_motion(grant,*own,*managed_role_,*last_solved_,wish);
