@@ -1,5 +1,6 @@
 #pragma once
 #include "managed_avatar.hpp"
+#include "xrCore/Animation/Motion.hpp"
 #include "corpse_rig_native.hpp"
 #include "stock_weapon_animation.hpp"
 #include "oxrmp/native_pm_presentation.hpp"

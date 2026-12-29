@@ -23,3 +23,12 @@ assert '"OXRMP-REMOTE-MEMBER-OCPT-v1"' in read("core/src/remote_member_auth.cpp"
 fixture=read("tests/native_guest_motion_input.cpp")
 ordered(fixture,"auto torso_frame=gait_frame","torso_frame.stamps[0].torso","torso_bytes[2]==5","rp::wire::decode(torso_bytes.data()","!rp::valid(wrong_torso)","torso_mirror.apply(torso_frame","withdrawn_torso.stamps[0].torso","torso_mirror.apply(withdrawn_torso")
 print("CHECKPOINT_PARTY_STOCK_TORSO_SOURCE_OK actual exact custody/rig hold witness, disjoint local paid action; bounded OG5")
+# xrGame's native protected CActor fixture does not transitively import the
+# original ESMFlags enum. Match the actual pinned declaration and require
+# the direct header before any paid reload flag access (Windows C2065).
+avatar=read('adapters/openxray16/managed_avatar_native.hpp')
+assert '#include "xrCore/Animation/Motion.hpp"' in avatar
+assert avatar.index('#include "xrCore/Animation/Motion.hpp"') < avatar.index('definition->flags&esmStopAtEnd')
+engine=read('engines/openxray16/src/xrCore/Animation/Motion.hpp')
+assert 'enum ESMFlags' in engine and 'esmStopAtEnd = 1 << 1' in engine
+print('PINNED_MANAGED_AVATAR_STOP_FLAG_OK direct stock motion enum header')
