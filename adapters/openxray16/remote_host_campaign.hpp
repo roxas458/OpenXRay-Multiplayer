@@ -113,13 +113,15 @@ inline std::optional<Package> create(const fs::path& saves,const party_profile::
             bool owns_transfer=false,committed=false;
             ~Pending() noexcept {
                 if(committed)return;
-                std::error_code ec;
-                if(owns_transfer){
-                    fs::remove(transfer/"campaign.id",ec);
-                    fs::remove(transfer,ec);
-                }
-                fs::remove(folder/"campaign.scope",ec);
-                fs::remove(folder,ec);
+                // Fail closed on unexpected entries, including another
+                // writer's files. Only remove empty, still-private leaves.
+                try {
+                    if(!remote_checkpoint::cache_detail::private_directory(folder,true))return;
+                    std::error_code ec;
+                    if(owns_transfer&&remote_checkpoint::cache_detail::private_directory(transfer,true))
+                        fs::remove(transfer,ec);
+                    fs::remove(folder,ec);
+                }catch(...){}
             }
         } pending{folder,transfer};
         if(!remote_checkpoint::cache_detail::make_private_directory(transfer))return fail("transfer directory creation or ACL failed");
