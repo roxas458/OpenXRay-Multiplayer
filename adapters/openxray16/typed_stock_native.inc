@@ -43,6 +43,7 @@ extern float cammera_into_collision_shift;
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
+#include "stock_dynamic_hello_native.hpp"
 #include "stock_actor_info_callback_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -1103,7 +1104,7 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
 using ActorReader=decltype(&gs::verified_host_actor);
 static_assert(dialogue_view::opening_text_limit==native_guest_dialogue::opening_text_max,
     "Full original opening normalization and signed dialog codec must agree");
-struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};std::string opening{};};
+struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};std::string opening{};std::optional<stock_dynamic_hello::View> hello{};};
 // Closed original direct native transfer shapes only. The literal is from
 // the fully reviewed local callback, never a peer-provided section string.
 struct HandoffSupply{personal::Kind kind;const char* section;};
@@ -1390,7 +1391,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         return std::make_pair(graph->id+":"+chosen->id,line);
     };
     const auto registry_opening=simple_opening();
-    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening)return {};
+    const auto original_hello=[&]()->std::optional<stock_dynamic_hello::View>{
+        if(!script_dialogue::is_generic(contact_match->script)||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
+        auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
+        if(!npc||typeid(*npc)!=typeid(CAI_Stalker))return {};
+        const auto start=npc->GetStartDialog();
+        if(start.c_str()&&start!="hello_dialog")return {}; // never override a mandatory named NPC starter
+        const auto* src=unique<CPhraseDialog>("hello_dialog");if(!src||!src->_xml)return {};
+        auto& xml=*src->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+        if(stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[0]||!registry_xml_installed(xml.m_xml_file_name))return {};
+        const auto node=xml.NavigateToNode(xml.GetRoot(),"dialog",src->pos_in_file);
+        if(!node||!metadata::same_text(xml.ReadAttrib(node,"id",nullptr),"hello_dialog")||xml.GetNodesNum(node,"init_func")!=1||
+           !metadata::same_text(xml.Read(node,"init_func",0,nullptr),"dialog_manager.init_hello_dialogs")||
+           !metadata::absent(xml,node,{"phrase_list","action","precondition","has_info","dont_has_info","give_info","disable_info","script_text"}))return {};
+        return stock_dynamic_hello::review(*g_actor,*npc);
+    };
+    const auto hello=registry_opening?std::optional<stock_dynamic_hello::View>{}:original_hello();
+    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening&&!hello)return {};
     const auto start=start_dialog();
     bool evacuation_greeting_complete=false;
     std::string passive_opening;
@@ -1742,6 +1759,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // NPC-start graph, after both actual contact/owner and canonical info
     // rechecks. Ordinary actor menu topics have no injected introduction.
     if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=registry_opening->second;}
+    else if(hello){const auto current=original_hello();if(!current||!(*current==*hello))return {};result->hello=hello;}
     else if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
     else if(start){
         const auto key=sd::opening_text_key(result->frame);if(!key)return {};
@@ -2692,6 +2710,7 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         const auto live_begin=[&]{return managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::begin&&
             original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease);};
         if(!opening.empty()&&!live_begin())return {};
+        if(inspected->hello&&!live_begin())return {};
         if(const auto* automatic=sd::automatic_evacuation(inspected->frame)){
             // The original supplied start contains a stock automatic
             // effect, not a clickable quest choice. Only this authenticated
@@ -2723,6 +2742,32 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
         if(!offer)return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+        if(inspected->hello){
+            // Preview/reinspection never speaks, touches RNG or changes Lua.
+            // Every possible choice must fit before a live accepted Begin
+            // can publish the one cache effect and consume the stock draws.
+            const auto& hello=*inspected->hello;std::vector<std::string> labels;
+            native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},{}};
+            for(const auto& choice:offer->options)preview.options.push_back(choice.label);
+            for(const auto& choice:hello.lines){
+                const auto text=StringTable().translate(choice.key.c_str());
+                auto line=dialogue_view::opening_label(text.c_str(),dialogue_hud::russian());
+                preview.npc_reply=line;
+                if(!text.c_str()||text==choice.key.c_str()||!valid_dialogue_label(line,native_guest_dialogue::opening_text_max)||
+                   !native_guest_dialogue::valid(preview)){visit.clear();return {Status::stale,{},{},{},{}};}
+                labels.push_back(std::move(line));
+            }
+            auto* target=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(bound.npc));
+            const std::function<bool()> current=[&]{return live_begin()&&exclusive.clean()&&g_actor==inspected->story&&
+                target&&target==bound.contact&&Level().Objects.net_Find(bound.npc)==target&&
+                tq::valid(bound)&&managed_conversations().bound(visit,bound)&&!managed_conversations().occupied(bound,&visit);};
+            if(labels.size()!=3||!current()||!stock_dynamic_hello::review(*g_actor,*target,true,&hello,&current)){
+                visit.clear();return {Status::stale,{},{},{},{}};
+            }
+            (void)Random.randI(1); // stock TalkMenu auto-speaks the one actor dummy
+            auto selected=std::move(labels[Random.randI(0,static_cast<int>(labels.size()))]);
+            return {Status::offered,std::move(offer),inspected->npc,{},std::move(selected),exact};
+        }
         if(!opening.empty()){
             native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},opening};
             for(const auto& choice:offer->options)preview.options.push_back(choice.label);
@@ -2759,8 +2804,12 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
         if(bound.script!=script_dialogue::Person::none){
+            // Preserve a terminal actor-only original answer as spoken,
+            // not an invented closing NPC line. Legacy registered effects
+            // still require their authored NPC response.
+            const bool member_terminal=step->quest&&sd::registry_terminal_member_effect(inspected->frame,*step->quest,step->selected);
             if(step->passive_close||step->resume||
-               (step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||step->npc_reply.empty()||
+               (step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal)||
                 !managed_visit||!original_request||!original_request->live(native_guest_motion::millis())||
                 !original_request->lease().body_lifetime().same(bound.lease)||!registry_task_sources_installed()))){
                 visit.clear();return {Status::stale,{},{},{},{}};

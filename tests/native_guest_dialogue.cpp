@@ -50,12 +50,26 @@ int main(){
         CHECK(nd::valid(event));event.committed=true;CHECK(nd::valid(event));
         event.contact.script=script_dialogue::Person::vano;CHECK(nd::valid(event));
         event.contact.script=script_dialogue::Person::beard;CHECK(nd::valid(event));event.speaker=1;CHECK(!nd::valid(event));
-        event.speaker=3;event.npc_reply.clear();CHECK(!nd::valid(event));
+        event.speaker=3;event.npc_reply.clear();CHECK(nd::valid(event));
+        const auto terminal_speech=nd::wire::encode(event);CHECK(!terminal_speech.empty());
+        const auto spoken=nd::wire::event(terminal_speech.data(),terminal_speech.size());
+        CHECK(spoken&&spoken->selected=="Ask"&&spoken->npc_reply.empty()&&spoken->committed&&spoken->speaker==3);
         speech.wallet.reset();speech.status=nd::Status::committed;speech.token=0;speech.options.clear();
         speech.contact.script=script_dialogue::Person::beard;CHECK(nd::valid(speech));
         CHECK(!nd::wire::encode(nd::Reply{ack,8,11,speech}).empty());
         auto forbidden= speech;forbidden.wallet=nd::WalletDelta{10,false};CHECK(!nd::valid(forbidden));
-        forbidden=speech;forbidden.npc_reply.clear();CHECK(!nd::valid(forbidden));
+        // Exact host-origin committed terminal member phrase may be the
+        // entire dialogue outcome; signed receipt retains the chosen text.
+        auto terminal=speech;terminal.npc_reply.clear();CHECK(nd::valid(terminal));
+        const auto terminal_bytes=nd::wire::encode(nd::Reply{ack,8,11,terminal});
+        const auto received=nd::wire::reply(terminal_bytes.data(),terminal_bytes.size());
+        CHECK(received&&received->value==terminal);
+        auto only_choice=first;only_choice.contact=terminal.contact;
+        const nd::Request member_request{ack,nd::Verb::choose,11,55,0};
+        CHECK(nd::follows_request(member_request,only_choice,terminal));
+        auto unsupported=terminal;unsupported.status=nd::Status::spoken;unsupported.token=99;unsupported.options={"Next"};
+        CHECK(!nd::valid(unsupported)); // continuing speech still requires an NPC reply
+        unsupported=terminal;unsupported.selected="Different";CHECK(!nd::follows_request(member_request,only_choice,unsupported));
         forbidden=speech;forbidden.contact.script=script_dialogue::Person::vano;CHECK(nd::valid(forbidden));
         forbidden.contact.script=script_dialogue::Person::kovalsky;CHECK(nd::valid(forbidden));
         forbidden.contact.script=script_dialogue::Person::registered;CHECK(nd::valid(forbidden));

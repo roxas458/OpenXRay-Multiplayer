@@ -6,6 +6,11 @@ def edits(engine,prior):
         a=old.encode().replace(b'\n',nl);r=new.encode().replace(b'\n',nl)
         if b.count(a)!=1:raise SystemExit('Unexpected typed stock metadata boundary '+n)
         out[p]=b.replace(a,r,1)
+    # Non-constructing inspection: never initialize a stock dynamic dialogue
+    # (and its Lua graph) on a mere network offer or stale click.
+    change('../xrServerEntities/shared_data.h','    static T* Instance()','    static const T* OXRMP_ExistingInstance() noexcept { return _self; }\n    static T* Instance()')
+    change('../xrServerEntities/shared_data.h','    // Access to data','    const SHARED_TYPE* OXRMP_FindShared(const KEY_TYPE& key) const { const auto it = _shared_tab.find(key); return it == _shared_tab.end() ? nullptr : it->second; }\n    // Access to data')
+    change('PhraseDialog.h','    virtual void Load(shared_str dialog_id);','    static const SPhraseDialogData* OXRMP_ExistingShared(const shared_str& key) { const auto* pool = CSharedObj<SPhraseDialogData,shared_str>::OXRMP_ExistingInstance(); return pool ? pool->OXRMP_FindShared(key) : nullptr; }\n    virtual void Load(shared_str dialog_id);')
     change('PhraseScript.h','    unsigned char OXRMP_ContextFlags() const noexcept','''    const auto& OXRMP_GiveInfos() const noexcept { return m_GiveInfo; }
     const auto& OXRMP_DisableInfos() const noexcept { return m_DisableInfo; }
     const auto& OXRMP_HasInfos() const noexcept { return m_HasInfo; }

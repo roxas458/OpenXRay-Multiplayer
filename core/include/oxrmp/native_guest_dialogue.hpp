@@ -63,8 +63,11 @@ inline bool opening_fits(const Outcome& o){
     return size<=opening_reply_limit;
 }
 inline bool valid(const Outcome& o){
+    // An authenticated host may commit an original member-terminal
+    // phrase whose graph has NO NPC reply. Do not invent a reply on wire;
+    // source/owner eligibility and the mutation receipt remain host-only.
     if(script_only(o.contact)&&(o.wallet||(o.status==Status::committed&&
-       (!script_dialogue::permits_commit(o.contact.script)||o.npc_reply.empty()))))return false;
+       !script_dialogue::permits_commit(o.contact.script))))return false;
     if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
     // The existing private receipt can also acknowledge a fully committed
     // original NPC credit before an authored member close. Fresh spoken
@@ -124,7 +127,7 @@ inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::vali
 struct Event{
     nr::Frame ack;std::uint32_t sequence{};std::uint64_t speaker{};Contact contact;std::string selected,npc_reply;bool committed{};
 };
-inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&(!script_only(e.contact)||(e.speaker!=1&&(!e.committed||(script_dialogue::permits_commit(e.contact.script)&&!e.npc_reply.empty()))))&&
+inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&(!script_only(e.contact)||(e.speaker!=1&&(!e.committed||script_dialogue::permits_commit(e.contact.script))))&&
     (e.speaker==1?(!e.committed&&e.npc_reply.empty()):true)&&valid_dialogue_label(e.selected,e.speaker==1?dialogue_observed_text_max:dialogue_label_max)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
 class Accepted final {
     friend class ::oxrmp::Endpoint;

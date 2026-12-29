@@ -364,6 +364,7 @@ CHECKS = (
     ("check_cop_registry_campaign_leads.py", ""),
     ("check_generic_registry_campaign_source.py", ""),
     ("check_registry_world_reads.py", ""),
+    ("check_stock_dynamic_hello.py", ""),
     ("check_typed_stock_test_bindings.py", ""),
     ("check_stock_terminal_talk_close.py", "positional"),
     ("check_stock_close_info_group.py", "positional"),

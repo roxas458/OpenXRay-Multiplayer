@@ -15,11 +15,11 @@ namespace oxrmp {class Endpoint;}
 namespace oxrmp::checkpoint_transfer {
 using Digest=checkpoint_digest::Digest;
 using Clock=std::chrono::steady_clock;
-// OCPG: recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
+// OCPH: original terminal member choices without synthetic NPC speech; recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
 // session's wire version. ENet's fragmented unreliable sequence is per
 // channel; unrelated completed snapshots must not retire each other's partial
 // fragments. Wishes and party snapshots only share opposite directions.
-constexpr std::uint32_t capability=0x4f435047u;
+constexpr std::uint32_t capability=0x4f435048u;
 constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,detail_channels=5,
     death_channel=8,props_channel=9,weather_channel=10,channel_count=11;
 static_assert(detail_channel+detail_channels==death_channel,"OD uses exactly the bounded presentation-page range");

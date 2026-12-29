@@ -10,7 +10,7 @@ for want in ['insertion=31200','named_insertion=30281','logic_line=798,named_log
              'matches(logic,source,digest)','source.substr(insertion,5)!=" then"','source.substr(named_insertion,5)!=" then"',
              'out.insert(insertion,fallback);out.insert(named_insertion,fallback)',
              " or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))",
-             'std::array<Rule,11>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
+             'std::array<Rule,22>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
              'jup_b202_logic','zat_b33_logic','zat_b22_stalker_medic_identified',
              'std::optional<Descriptor> describe(', 'std::string_view text(compact);Descriptor d;',
              'text.substr(0,n)!=safety.zone','text.substr(0,effect)!=(target_first?std::string_view{}:next)',
@@ -103,6 +103,53 @@ if args.private_input:
    if path=='jupiter/jup_b203_sr_zombied': value=zone+'|'+next_+'{'+checks+'}%'+sets+'%'
    assert len(entries[state])==count and entries[state][condition]==value,(path,state)
    assert not next_ or next_ in entries
+# Independently find all completely single-action original encounter rows.
+# Mixed UI/timer/teleport rows are not admitted. No retail data is copied.
+if args.private_input:
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  found=set()
+  for path in archive.namelist():
+   if not path.startswith('configs/scripts/') or not path.endswith('.ltx'):continue
+   raw=archive.read(path);parts=path.split('/')
+   if len(parts)!=4:continue
+   sections={};group=None
+   for line in raw.decode('cp1251').splitlines():
+    line=line.split(';',1)[0].strip()
+    if line.startswith('['):group=line[1:].split(']',1)[0];sections.setdefault(group,{})
+    elif group and '=' in line:
+     key,val=line.split('=',1);sections[group][key.strip()]=val.strip()
+   for section,entries in sections.items():
+    for key,val in entries.items():
+     if not re.fullmatch(r'on_actor_(inside|in_zone)\d*',key):continue
+     m=re.fullmatch(r'(?:(\w+)\s*\|\s*)?(?:\{([^}]*)\}\s*)?(sr_idle@\w+)?\s*%\+(\w+)\s+=create_squad\((\w+):(\w+)\)%',val)
+     if not m:continue
+     zone,checks,nxt,latch,sq,smart=m.groups();lvl=parts[2];owner=parts[3][:-4]
+     fields=[lvl,owner,zone or owner,'scripts'+chr(92)*2+lvl+chr(92)*2+parts[3],key,section,nxt or '']
+     anchor='{'+','.join('"'+x+'"' for x in fields)+','+str(len(entries))+',zone_'+lvl+',{"'+latch+'","'+sq+'","'+smart+'"}}'
+     assert anchor in s,anchor
+     assert nxt in sections if nxt else ('-'+latch) in checks.split()
+     descr=archive.read('configs/misc/squad_descr_'+lvl+'.ltx')
+     assert ('['+sq+']:online_offline_group') in descr.decode('cp1251')
+     for data in (raw,descr):
+      hh='{{'+','.join(f'0x{x:02x}' for x in hashlib.sha1(data).digest())+'}}'
+      assert hh in s
+     found.add((lvl,section,key))
+  assert len(found)==11 and {k[0] for k in found}=={'zaton','pripyat','labx8'},found
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  for name,spans in [('xr_effects',[(1422,1457,'function create_squad(')]),
+      ('story_objects',[(80,85,'function get_story_objects_registry(')]),
+      ('sim_board',[(427,432,'function get_sim_board('),(222,243,'function sim_board:create_squad('),
+       (259,295,'function sim_board:assign_squad_to_smart('),(321,344,'function sim_board:enter_smart('),
+       (347,383,'function sim_board:setup_squad_and_group(')])]:
+   lines=archive.read('scripts/'+name+'.script').decode('cp1251').splitlines()
+   for lo,hi,prefix in spans:assert lines[lo-1].startswith(prefix) and lines[hi-1].strip()=='end',(name,lo,hi)
+for evidence in ['spawn_effects_current(vm,row,rule.spawn)','plain(vm,fn,3)','field(vm,fn,"func","create_squad")',
+    'text(vm,-2,spawn.squad)&&text(vm,-1,spawn.smart)','actor.HasInfo(rule.spawn.latch)',
+    'obj->get_instance(registered_class<CSE_ALifeSmartZone>::id)','object==smart','!registered||smart->ID==UINT16_MAX',
+    'same_field(vm,lua_gettop(vm),"smrt",smart_obj)','raw_nil(vm,lua_gettop(vm),sq)','text(vm,-1,sq)',
+    'detail::spawn_ready(vm,*selected)&&still()','!ai().patrol_paths().path(patrol,true)']:
+ assert evidence in n,evidence
+assert 'lua_call(' not in n and 'alife().create(' not in n
 # Reference parser checks the allowed descriptor shape. The actual engine
 # still independently binds the current stock Lua row, not this oracle.
 def parse_descriptor(text,zone,next_):
@@ -138,4 +185,4 @@ assert admissible(['+stolen','-found'],['+found'],'',{'stolen'},True,True)
 assert not admissible(['+stolen','-found'],['+found'],'',{'stolen','found'},True,True)
 assert not admissible(['+stolen'],['+found'],'',set(),True,True)
 assert not admissible([],['+progress'],'next',set(),True,False)
-print('PASS: eleven original exact source-state trigger rules, named and direct zones, one stock flags-only condlist, current native guest cohort (source only)')
+print('PASS: 22 original source-state triggers: 11 flags-only rows and 11 exact latched stock squad actions, current native guest cohort (source only)')

@@ -11,7 +11,6 @@ using Rule=stock_task_party::RewardRule;
 using Context=stock_quest::Context;
 using Owner=guest_story::Scope;
 namespace tq=typed_stock_quest;
-#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace detail {
 namespace orig=ground_native::cop_supply;
 using orig::Bytes;
@@ -24,6 +23,19 @@ inline std::optional<std::string> mounted_current(const char* alias,const char* 
     if(!stock_task_party::matches(pin,text,crypto::xr_sha1::calculate(bytes,static_cast<u32>(pin.size))))return {};
     return std::string(text);
 }
+inline bool plain(lua_State* vm,int table,unsigned size){
+    if(!lua_istable(vm,table))return false;if(lua_getmetatable(vm,table)){lua_pop(vm,1);return false;}
+    unsigned seen=0;lua_pushnil(vm);while(lua_next(vm,table)){lua_pop(vm,1);if(++seen>size){lua_pop(vm,1);return false;}}return seen==size;
+}
+inline bool text(lua_State* vm,int at,std::string_view value){
+    std::size_t size=0;if(lua_type(vm,at)!=LUA_TSTRING)return false;const auto* actual=lua_tolstring(vm,at,&size);return actual&&value==std::string_view(actual,size);
+}
+inline bool field_text(lua_State* vm,int table,const char* name,std::string_view value){
+    if(!orig::raw_member(vm,table,name))return false;const bool ok=text(vm,lua_gettop(vm),value);lua_pop(vm,1);return ok;
+}
+} // read-only source utilities are also used by the prepared guest dialogue overlay
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace detail {
 struct Expected{Bytes reward,manager,helper;};
 inline std::optional<Expected> expected()noexcept{
     try{
@@ -51,16 +63,6 @@ inline std::optional<Expected> expected()noexcept{
         const auto h=compile("return function(victim,num,type)"+dialogs->substr(4828,5202-4828));
         if(!r||!m||!h)return {};return Expected{*r,*m,*h};
     }catch(...){return {};}
-}
-inline bool plain(lua_State* vm,int table,unsigned size){
-    if(!lua_istable(vm,table))return false;if(lua_getmetatable(vm,table)){lua_pop(vm,1);return false;}
-    unsigned seen=0;lua_pushnil(vm);while(lua_next(vm,table)){lua_pop(vm,1);if(++seen>size){lua_pop(vm,1);return false;}}return seen==size;
-}
-inline bool text(lua_State* vm,int at,std::string_view value){
-    std::size_t size=0;if(lua_type(vm,at)!=LUA_TSTRING)return false;const auto* actual=lua_tolstring(vm,at,&size);return actual&&value==std::string_view(actual,size);
-}
-inline bool field_text(lua_State* vm,int table,const char* name,std::string_view value){
-    if(!orig::raw_member(vm,table,name))return false;const bool ok=text(vm,lua_gettop(vm),value);lua_pop(vm,1);return ok;
 }
 inline bool row_at(lua_State* vm,int list,unsigned total,unsigned index,std::string_view section,unsigned checks,unsigned sets){
     if(!plain(vm,list,total)||!index||index>total)return false;lua_rawgeti(vm,list,int(index));const int row=lua_gettop(vm);

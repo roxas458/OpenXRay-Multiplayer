@@ -177,6 +177,21 @@ int main(){
         const auto choose=progress.choose(generic,initial->next->token,"2",now);
         CHECK(choose&&choose->quest&&choose->quest->give_info=="new_original_lead"&&choose->npc_reply=="Reply"&&!choose->next);
         CHECK(!progress.choose(generic,initial->next->token,"2",now));
+        // A stock actor-only terminal flag is a complete utterance,
+        // without any NPC alternative. Keep the actual choice and commit
+        // receipt but do not synthesize a reply to satisfy the transport.
+        auto only=generic;
+        only.graph.nodes={{"0","Report","Report",{},{},{},"new_original_lead",{},false}};
+        only.eligible={"0"};only.effects.clear();only.info_reads.erase("actual_outcome");
+        auto declared=effect;declared.phrase="0";declared.label="Report";declared.have.clear();
+        only.effects.emplace("0",declared);
+        CHECK(sd::valid(only)&&sd::registry_terminal_member_effect(only,declared,"Report"));
+        CHECK(!sd::registry_terminal_member_effect(only,declared,"Not the chosen phrase"));
+        CHECK(!sd::registry_terminal_member_effect(generic,effect,"Reply")); // effect is actually from NPC
+        sd::Session terminal;const auto choice=terminal.begin_topics({only},now);CHECK(choice&&terminal.selecting_topic());
+        const auto committed=terminal.choose(only,choice->token,only.graph.id,now);
+        CHECK(committed&&committed->quest&&committed->selected=="Report"&&committed->npc_reply.empty()&&!committed->next&&!committed->resume);
+        CHECK(!terminal.choose(only,choice->token,only.graph.id,now)); // exact rejected replay
         sd::Graph greeting{"unlisted_native_greeting","",0,{},{},{},{
             {"0","","",{},{},{},"",{"1"},false},
             {"1","","",{},{},{},"",{"2"},false},

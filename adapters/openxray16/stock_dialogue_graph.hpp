@@ -742,6 +742,15 @@ inline bool registry_source_frame(const Frame& f){
     }
     return reviewed_rows==f.reviewed.size()&&expected_effects==f.effects.size();
 }
+// A genuine final member utterance may itself give the original flag;
+// the mounted source has no NPC answer at all. The ordinary offer selects
+// that original node, and the same fresh transaction still has to commit.
+inline bool registry_terminal_member_effect(const Frame& f,const tq::Definition& effect,const std::string& selected){
+    if(!registry_source_frame(f)||!tq::registry_pure_effect(effect)||effect.dialogue!=f.graph.id)return false;
+    const auto* node=f.graph.get(effect.phrase);const auto speakers=roles(f.graph);const auto actual=f.effects.find(effect.phrase);
+    return node&&speakers&&speakers->at(node->id)&&f.eligible.count(node->id)&&node->next.empty()&&
+        node->label==selected&&actual!=f.effects.end()&&tq::same_visit_definition(actual->second,effect);
+}
 // Only an actor-initiated, wholly spoken inquiry unlocked by the canonical
 // campaign. Check the original graph, not merely an empty derived effect
 // list: an unimplemented item transfer is not a harmless conversation.

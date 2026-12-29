@@ -4,6 +4,8 @@
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "xrServerEntities/script_ini_file.h"
+#include "xrServerEntities/xrServer_Objects_ALife.h"
+#include "xrAICore/Navigation/PatrolPath/patrol_path_storage.h"
 #include <luabind/detail/class_rep.hpp>
 #include <luabind/detail/object_rep.hpp>
 #include <lua.hpp>
@@ -49,8 +51,23 @@ inline bool flags(lua_State* vm,int row,const char* key,const Flags& expected){
     }
     lua_pop(vm,1);return true;
 }
+// Independent verification of the full *parsed* stock effect sequence. No
+// guessed action, additional effect, alternative, extra parameter or result.
+inline bool spawn_effects_current(lua_State* vm,int row,const Spawn& spawn){
+    if(!raw(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),2))return false;
+    const int list=lua_gettop(vm);
+    lua_rawgeti(vm,list,1);const int first=lua_gettop(vm);
+    if(!plain(vm,first,2)||!field(vm,first,"name",spawn.latch)||!raw(vm,first,"required")||
+       !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
+    lua_rawgeti(vm,list,2);const int fn=lua_gettop(vm);
+    if(!plain(vm,fn,3)||!field(vm,fn,"func","create_squad")||!raw(vm,fn,"expected")||
+       !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||!raw(vm,fn,"params")||!plain(vm,lua_gettop(vm),2))return false;
+    const int params=lua_gettop(vm);lua_rawgeti(vm,params,1);lua_rawgeti(vm,params,2);
+    return text(vm,-2,spawn.squad)&&text(vm,-1,spawn.smart);
+}
 inline bool world_flags(const CActor& actor,const Rule& rule,const Descriptor& descriptor){
     for(const auto& f:descriptor.required)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)return false;
+    if(rule.spawn.latch&&actor.HasInfo(rule.spawn.latch))return false;
     bool changed=false;for(const auto& f:descriptor.give)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)changed=true;
     // Do not reapply a no-section-change pulse. A still-active exact
     // transition is valid even if another stock path already set its flags.
@@ -115,7 +132,101 @@ inline bool logic_current(lua_State* vm,const Rule& rule,const CScriptGameObject
     lua_rawgeti(vm,-1,native_id);const int storage=lua_gettop(vm);
     if(!field(vm,storage,"active_scheme","sr_idle")||!field(vm,storage,"active_section",rule.start)||!field(vm,storage,"ini_filename",rule.config)||
        !same_field(vm,storage,"sr_idle",st)||!raw(vm,st,"ini")||!same_field(vm,storage,"ini",lua_gettop(vm))||!actual_ini(vm,lua_gettop(vm),rule,result))return false;
-    return flags(vm,row,"infop_check",result.required)&&flags(vm,row,"infop_set",result.give);
+    return flags(vm,row,"infop_check",result.required)&&(rule.spawn.latch?spawn_effects_current(vm,row,rule.spawn):flags(vm,row,"infop_set",result.give));
+}
+// Read already-existing stock singleton upvalues. Never call getters (both
+// can allocate a new board/registry) or use Lua metamethods.
+inline int stock_instance(lua_State* vm,int at,int module,const char* name){
+    using namespace luabind::detail;
+    if(lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep)||
+       !raw(vm,module,name)||lua_type(vm,-1)!=LUA_TUSERDATA||lua_objlen(vm,-1)!=sizeof(class_rep))return 0;
+    const auto* cls=static_cast<class_rep*>(lua_touserdata(vm,-1));
+    if(!lua_getmetatable(vm,-1)||!raw(vm,lua_gettop(vm),"__luabind_classrep")||
+       !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return 0;
+    const auto* obj=get_instance(vm,at);
+    if(!obj||obj->crep()!=cls||cls->get_class_type()!=class_rep::lua_class||!cls->name()||std::strcmp(cls->name(),name))return 0;
+    lua_getfenv(vm,at);return lua_istable(vm,-1)?lua_gettop(vm):0;
+}
+inline bool raw_nil(lua_State* vm,int at,const char* name){
+    if(!raw(vm,at,name))return false;const bool nil=lua_isnil(vm,-1);lua_pop(vm,1);return nil;
+}
+inline bool board_method(lua_State* vm,int instance,int fields,int module,const char* key,const char* source,int lo,int hi){
+    using namespace luabind::detail;
+    if(!raw_nil(vm,fields,key))return false;
+    get_instance(vm,instance)->crep()->get_table(vm);
+    if(!raw(vm,lua_gettop(vm),key)||!lua_isfunction(vm,-1)||lua_iscfunction(vm,-1))return false;
+    const int fn=lua_gettop(vm);lua_getfenv(vm,fn);if(!lua_rawequal(vm,-1,module))return false;lua_pop(vm,1);
+    lua_Debug d{};if(!lua_getinfo(vm,">S",&d))return false;lua_pop(vm,1);
+    return d.source&&source==std::string_view(d.source)&&d.what&&!std::strcmp(d.what,"Lua")&&d.linedefined==lo&&d.lastlinedefined==hi;
+}
+inline bool spawn_ready(lua_State* vm,const Rule& rule){
+    using namespace luabind::detail;
+    const auto& recipe=rule.spawn;if(!recipe.latch)return true;
+    if(!lua_checkstack(vm,92)||!pSettings||!g_ai_space||!ai().get_alife()||!Level().Server||!g_actor||g_actor->HasInfo(recipe.latch))return false;
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    // Exact installed row descriptions, stock board and original effect, then
+    // verify the active (merged) system_ini and its canonical patrol anchor.
+    const SquadSource* descr=nullptr;for(const auto& src:squad_sources)if(std::string_view(rule.level)==src.level)descr=&src;
+    const auto* sq=recipe.squad;
+    if(!descr||!original_surge_task::cop_resource("$game_config$",descr->config,descr->pin)||
+       !original_surge_task::cop_resource("$game_scripts$","xr_effects.script",spawn_effects)||
+       !original_surge_task::cop_resource("$game_scripts$","sim_board.script",original_surge_task::cop::cover_inputs[2].pin)||
+       !original_surge_task::cop_resource("$game_scripts$","story_objects.script",original_surge_task::cop::cover_inputs[6].pin)||
+       !managed_shelter_native::cop_cover_callback("xr_effects","create_squad","xr_effects.script",1422,1457)||
+       !managed_shelter_native::cop_cover_callback("sim_board","get_sim_board","sim_board.script",427,432)||
+       !managed_shelter_native::cop_cover_callback("story_objects","get_story_objects_registry","story_objects.script",80,85)||
+       !pSettings->section_exist(sq)||!pSettings->line_exist(sq,"npc")||!pSettings->line_exist(sq,"story_id")||
+       !pSettings->line_exist(sq,"target_smart")||!pSettings->line_exist(sq,"spawn_point"))return false;
+    const auto* id=pSettings->r_string(sq,"story_id");const auto* target=pSettings->r_string(sq,"target_smart");const auto* patrol=pSettings->r_string(sq,"spawn_point");
+    if(!id||std::strcmp(id,sq)||!target||std::strcmp(target,recipe.smart)||!patrol||!*patrol||!ai().patrol_paths().path(patrol,true))return false;
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    if(!raw(vm,globals,"sim_board"))return false;const int module=lua_gettop(vm);
+    if(!raw(vm,module,"squad_ltx")||lua_type(vm,-1)!=LUA_TUSERDATA||lua_objlen(vm,-1)!=sizeof(object_rep))return false;
+    const auto* ini=get_instance(vm,lua_gettop(vm));const auto* ic=ini?ini->crep():nullptr;
+    if(!ic||ic->get_class_type()!=class_rep::cpp_class||!ic->name()||std::strcmp(ic->name(),"ini_file")||
+       static_cast<const CInifile*>(static_cast<CScriptIniFile*>(ini->get_instance(registered_class<CScriptIniFile>::id).first))!=pSettings)return false;
+    if(!raw(vm,module,"get_sim_board"))return false;const int getter=lua_gettop(vm);
+    const auto* up=lua_getupvalue(vm,getter,1);if(!up||std::strcmp(up,"board")||lua_getupvalue(vm,getter,2))return false;
+    const int board=lua_gettop(vm);const int fields=stock_instance(vm,board,module,"sim_board");if(!fields)return false;
+    string_path fixed{};if(!FS.update_path(fixed,"$game_scripts$","sim_board.script",false))return false;
+    const auto source=std::string("@")+fixed;
+    if(!board_method(vm,board,fields,module,"create_squad",source.c_str(),222,243)||
+       !board_method(vm,board,fields,module,"assign_squad_to_smart",source.c_str(),259,295)||
+       !board_method(vm,board,fields,module,"enter_smart",source.c_str(),321,344)||
+       !board_method(vm,board,fields,module,"setup_squad_and_group",source.c_str(),347,383)||
+       !raw(vm,fields,"smarts_by_names")||!raw(vm,lua_gettop(vm),recipe.smart))return false;
+    const int smart_obj=lua_gettop(vm);
+    if(!raw(vm,globals,"smart_terrain")||!stock_instance(vm,smart_obj,lua_gettop(vm),"se_smart_terrain"))return false;
+    // Match to the actual live CSE by its native canonical ID, graph and
+    // story name, not just a similarly named loaded server-side Lua object.
+    const auto* obj=get_instance(vm,smart_obj);
+    auto* smart=static_cast<CSE_ALifeSmartZone*>(obj->get_instance(registered_class<CSE_ALifeSmartZone>::id).first);
+    // A stale Lua wrapper is not a native lifetime guarantee. Match addresses
+    // against the simulator first, and reject an already spawned native group
+    // even during an incomplete story-registry reload.
+    if(!smart)return false;
+    const auto& objects=ai().alife().objects().objects();if(objects.size()>65534)return false;
+    bool registered=false;
+    for(const auto& [key,object]:objects){
+        if(!object||object->ID!=key)return false;
+        if(object==smart)registered=true;
+        if(object->s_name.c_str()&&!std::strcmp(object->s_name.c_str(),sq))return false;
+    }
+    if(!registered||smart->ID==UINT16_MAX||!smart->name_replace()||std::strcmp(smart->name_replace(),recipe.smart)||
+       !smart->m_bALifeControl||ai().alife().objects().object(smart->ID,true)!=smart||
+       !ai().get_game_graph()||!ai().game_graph().valid_vertex_id(smart->m_tGraphID)||
+       ai().game_graph().vertex(smart->m_tGraphID)->level_id()!=ai().alife().graph().level().level_id())return false;
+    if(!raw(vm,fields,"smarts")||!lua_istable(vm,-1))return false;
+    lua_rawgeti(vm,-1,smart->ID);
+    if(!same_field(vm,lua_gettop(vm),"smrt",smart_obj)||!raw(vm,lua_gettop(vm),"squads")||!lua_istable(vm,-1))return false;
+    if(!raw(vm,globals,"story_objects"))return false;const int story=lua_gettop(vm);
+    if(!raw(vm,story,"get_story_objects_registry"))return false;const int sg=lua_gettop(vm);
+    up=lua_getupvalue(vm,sg,1);if(!up||std::strcmp(up,"story_obj_registry")||lua_getupvalue(vm,sg,2))return false;
+    const int reg=stock_instance(vm,lua_gettop(vm),story,"story_objects_registry");
+    if(!reg||!raw(vm,reg,"id_by_story_id")||!raw_nil(vm,lua_gettop(vm),sq)||!raw(vm,reg,"story_id_by_id")||!lua_istable(vm,-1))return false;
+    const int reverse=lua_gettop(vm);lua_pushnil(vm);unsigned count=0;
+    while(lua_next(vm,reverse)){if(++count>8192||text(vm,-1,sq))return false;lua_pop(vm,1);}
+    return !g_actor->HasInfo(recipe.latch);
 }
 inline bool zone_current(CSpaceRestrictor& zone,const Rule& rule,const char* name){
     return stock_task_party::detail::zone_current(zone,stock_task_party::Rule{"",rule.level,name});
@@ -198,7 +309,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         // Returning true permits the original currently executing stock
         // predicate to continue with its exact existing actor0 and condlist.
         // It is the stock script that gives the flag and switches state.
-        return still()&&physics_world()->StepsNum()==step;
+        return detail::spawn_ready(vm,*selected)&&still()&&physics_world()->StepsNum()==step;
     }catch(...){return false;}
 #else
     (void)script_zone;(void)script_actor;return false;
