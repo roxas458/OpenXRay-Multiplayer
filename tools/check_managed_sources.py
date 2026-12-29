@@ -73,6 +73,7 @@ CHECKS = (
     ("check_native_party_menu_actions.py", ""),
     ("check_native_coop_submenu.py", "positional"),
     ("check_coop_modal_layout.py", "positional"),
+    ("check_remote_ip_approval_menu.py", ""),
     ("check_vanilla_campaign_catalog.py", ""),
     ("check_live_host_menu.py", "positional"),
     ("check_dropin_menu_failure_containment.py", ""),

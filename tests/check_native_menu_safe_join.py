@@ -12,7 +12,7 @@ def ordered(text, *tokens):
 control = between(menu, "void remote_controls(){", "void paste_remote_invitation()")
 assert "const bool cold_guest" in control
 assert "cold_guest&&(!probe_controls_||remote_endpoint(cfg))" in control
-assert "remote_status(remote_join_menu::text(remote_shown_,ru_))" in control
+assert "remote_status(remote_ip_menu::optional_invite(ru_))" in control
 submit = between(menu, "void submit(Role role)", "void refresh_stats()")
 ordered(submit, "if(role==Role::client&&remote_panel_==1)", "start_remote_guest();return;",
     "if(role==Role::client&&remote_panel_==2)return;",
@@ -20,7 +20,7 @@ ordered(submit, "if(role==Role::client&&remote_panel_==1)", "start_remote_guest(
     "runtime::shutdown();", "menu_session::select_cold_host(next)", "else menu_session::select(next)")
 guest = between(menu, "void stop_remote_guest(){", "void remote_controls(){")
 assert "remote_shown_=remote_flow_.result()" in guest
-ordered(guest, 'if(remote_panel_==1){', 'world_assets_->SetText(remote_join_menu::invite_empty(ru_))', 'map_assets_->SetText("")')
+ordered(guest, 'if(remote_panel_==1){', 'world_assets_->SetText(remote_ip_menu::optional_invite(ru_))', 'map_assets_->SetText("")')
 tick = between(menu, "void tick_remote(){", "void revoke_surface()")
 ordered(tick, "remote_controls();", "if(remote_panel_==1)", "!remote_endpoint(cfg)", "stop_remote_guest()", "Result::changed")
 assert 'else map_assets_->SetText("");' in between(tick, "if(state==remote_join_menu::Result::transferring)", "else if(remote_panel_==2)")

@@ -18,7 +18,9 @@
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "remote_join_probe.hpp"
 #include "remote_join_menu_text.hpp"
+#include "remote_ip_approval_menu.hpp"
 #define OXRMP_MENU_REMOTE_PREFLIGHT 1
+#define OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS 1
 #endif
 #include "ui/UIDialogWnd.h"
 #include "xrUICore/Buttons/UI3tButton.h"
@@ -57,6 +59,17 @@ class Dialog final: public CUIDialogWnd {
     CUI3tButton *remote_button_=nullptr,*invite_button_=nullptr,*local_surface_button_=nullptr,*saved_member_button_=nullptr;
     std::array<CUI3tButton*,bootstrap::max_managed_guests> saved_choice_buttons_{};
     std::vector<personal::Guid> displayed_saved_members_;
+    CUI3tButton *admission_accept_=nullptr,*admission_reject_=nullptr,*admission_mode_=nullptr;
+    CUIStatic* admission_label_=nullptr;
+    std::optional<remote_ip_menu::Presented> displayed_ip_request_;
+    bool remote_ip_approval_{},invalid_pasted_invite_{};
+    bool displayed_auto_approval_{},displayed_auto_armed_{};
+    lifetime::Mark auto_listener_;
+    std::chrono::steady_clock::time_point auto_until_{};
+    bool auto_armed(const lifetime::Mark& mark)const noexcept{
+        return auto_listener_.same(mark)&&std::chrono::steady_clock::now()<auto_until_;
+    }
+    void clear_auto_request()noexcept{auto_listener_={};auto_until_={};displayed_auto_armed_=false;}
 
     remote_join_menu::Probe remote_probe_;
     remote_join_menu::Flow<remote_join_menu::Probe> remote_flow_{remote_probe_};
@@ -199,13 +212,14 @@ class Dialog final: public CUIDialogWnd {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
     void stop_remote_guest(){
         remote_load_wait_=false;remote_flow_.cancel();remote_invite_.clear();remote_address_.clear();remote_port_=0;
+        remote_ip_approval_=invalid_pasted_invite_=false;
         displayed_saved_members_.clear();
         for(auto* row:saved_choice_buttons_)if(row){row->Show(false);row->Enable(false);}
         // The cancellation status is written by its caller. Do not have the
         // next idle tick overwrite it or leave old transfer progress visible.
         remote_shown_=remote_flow_.result();
         if(remote_panel_==1){
-            world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+            world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
             map_assets_->SetText("");
         }
     }
@@ -215,6 +229,77 @@ class Dialog final: public CUIDialogWnd {
         // enumeration here; explicit Start and the socket prove the path.
         return menu_session::parse_checkpoint_draft(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
             std::string_view(cfg.address).substr(0,4)!="127.";
+    }
+    void init_admission_controls(){
+        admission_label_=label(0,0,1,1,"",0xffe9cf95);admission_label_->SetTextComplexMode(true);admission_label_->Show(false);
+        admission_accept_=button(0,0,1,remote_ip_menu::accept(ru_));
+        admission_reject_=button(0,0,1,remote_ip_menu::decline(ru_));
+        admission_mode_=button(0,0,1,remote_ip_menu::confirm_on(ru_));
+        admission_mode_->Show(false);admission_mode_->Enable(false);
+        admission_accept_->Show(false);admission_accept_->Enable(false);
+        admission_reject_->Show(false);admission_reject_->Enable(false);
+    }
+    void update_admission_controls(unsigned panel){
+        auto previous=displayed_ip_request_;displayed_ip_request_.reset();
+        const bool listener=panel==2&&displayed_host_state_==remote_join_menu::HostState::offering&&displayed_listener_.alive();
+        const auto& transfer=remote_join_menu::host_transfer();
+        displayed_auto_approval_=listener&&transfer.ip_auto_approval();
+        displayed_auto_armed_=listener&&!displayed_auto_approval_&&!displayed_close_&&auto_armed(displayed_listener_);
+        if(!displayed_auto_armed_)clear_auto_request();
+        admission_mode_->Show(listener);admission_mode_->Enable(listener&&!displayed_close_);
+        admission_mode_->SetText(displayed_auto_approval_?remote_ip_menu::confirm_off(ru_):
+            displayed_auto_armed_?remote_ip_menu::arm_auto(ru_):remote_ip_menu::confirm_on(ru_));
+        if(listener&&!displayed_auto_approval_){
+            const auto pending=transfer.pending_ip_joins();
+            // Preserve the currently displayed request while it is still
+            // present. A newly queued guest cannot replace an already
+            // painted button's target. Both IP and fingerprint must be safe.
+            for(const auto& item:pending){
+                remote_ip_menu::Presented row{item.id,item.address,item.code};if(!row.valid())continue;
+                if(!displayed_ip_request_)displayed_ip_request_=row;
+                if(previous&&*previous==row){displayed_ip_request_=row;break;}
+            }
+            if(displayed_ip_request_)admission_label_->SetText(remote_ip_menu::host_line(ru_,*displayed_ip_request_,static_cast<unsigned>(pending.size())).c_str());
+        }
+        const bool showing=bool(displayed_ip_request_),actionable=showing&&!displayed_close_&&!displayed_auto_armed_;
+        admission_label_->Show(showing);
+        if(!showing)admission_label_->SetText("");
+        admission_accept_->Show(showing);admission_accept_->Enable(actionable);
+        admission_reject_->Show(showing);admission_reject_->Enable(actionable);
+    }
+    void resolve_admission(const std::optional<remote_ip_menu::Presented>& shown,const lifetime::Mark& listener,bool accept){
+        // Refresh happened before this call. Compare the exact prior row,
+        // listener lifetime and current host view to reject stale clicks.
+        if(remote_panel_!=2||displayed_host_state_!=remote_join_menu::HostState::offering||displayed_close_||displayed_auto_approval_||displayed_auto_armed_||
+           !shown||!displayed_ip_request_||!(*shown==*displayed_ip_request_)||!listener.alive()||!listener.same(displayed_listener_)){
+            remote_status(remote_ip_menu::stale(ru_));return;
+        }
+        auto& host=remote_join_menu::host_transfer();
+        const bool ok=accept?host.approve_ip_join(shown->id,true):host.decline_ip_join(shown->id,true);
+        remote_status(!ok?remote_ip_menu::approval_failed(ru_):accept?remote_ip_menu::approved(ru_):remote_ip_menu::declined(ru_));
+        remote_controls();
+    }
+    void change_auto_approval(bool shown_auto,bool shown_armed,const lifetime::Mark& listener){
+        // Changing approval policy is a separate explicit host action and
+        // never inherits consent from opening a listener, dismissing the
+        // menu, reconnecting, or clicking on a previously shown request.
+        if(remote_panel_!=2||displayed_host_state_!=remote_join_menu::HostState::offering||displayed_close_||
+           !listener.alive()||!listener.same(displayed_listener_)||shown_auto!=displayed_auto_approval_||shown_armed!=displayed_auto_armed_){
+            remote_status(remote_ip_menu::stale(ru_));return;
+        }
+        if(!shown_auto&&!shown_armed){
+            auto_listener_=listener;auto_until_=std::chrono::steady_clock::now()+std::chrono::seconds(8);
+            remote_status(remote_ip_menu::auto_warning(ru_));remote_controls();return;
+        }
+        clear_auto_request();
+        const bool enabled=!shown_auto;
+        auto& host=remote_join_menu::host_transfer();
+        const bool ok=host.set_ip_auto_approval(enabled,true)&&host.ip_auto_approval()==enabled;
+        remote_status(ok?(enabled?remote_ip_menu::auto_on(ru_):remote_ip_menu::auto_off(ru_)):remote_ip_menu::auto_failed(ru_));
+        remote_controls();
+    }
+    const char* fresh_guest_label()const noexcept{
+        return remote_invite_.complete()?remote_ip_menu::connect_invite(ru_):remote_ip_menu::connect_ip(ru_);
     }
     void remote_controls(){
         unsigned panel=0;menu_session::Settings cfg;
@@ -228,21 +313,21 @@ class Dialog final: public CUIDialogWnd {
             else if(g_pGameLevel&&(entry_==Entry::create||entry_==Entry::continue_campaign)&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
-            stop_remote_guest();clear_close_request();
+            stop_remote_guest();clear_close_request();clear_auto_request();
             if(panel)stop_probe();
             remote_panel_=panel;
             host_shown_=remote_join_menu::HostState::off;
             if(local_surface_button_)local_surface_button_->Show(panel==0);
             join_->Enable(panel!=2);
-            join_->SetText(panel==1?remote_join_menu::check_label(ru_):
+            join_->SetText(panel==1?fresh_guest_label():
                 probe_controls_?dropin_menu::probe_label(ru_):menu_text::client(ru_));
             latency_->Show(!probe_controls_&&!panel);
             if(!panel&&!probe_controls_){world_assets_->SetText(menu_text::localhost(ru_));map_assets_->SetText(menu_text::lan(ru_));help_->SetText(menu_text::world(ru_));}
             else if(panel==1){
-                world_assets_->SetText(remote_join_menu::invite_empty(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));
-                remote_status(remote_join_menu::text(remote_shown_,ru_));
+                world_assets_->SetText(remote_ip_menu::optional_invite(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));
+                remote_status(remote_ip_menu::optional_invite(ru_));
             }
-            else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::host_controls_hint(ru_));}
+            else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_ip_menu::host_hint(ru_));}
         }
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
         invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
@@ -263,20 +348,28 @@ class Dialog final: public CUIDialogWnd {
             const bool cancelling=remote_load_wait_||remote_flow_.busy();
             displayed_guest_action_=cancelling?GuestAction::cancel:verified?GuestAction::open_map:GuestAction::join;
             remote_button_->SetText(cancelling?remote_join_menu::cancel_join_label(ru_):
-                verified?remote_join_menu::open_map_label(ru_):remote_join_menu::check_label(ru_));
+                verified?remote_join_menu::open_map_label(ru_):fresh_guest_label());
             join_->SetText(cancelling?remote_join_menu::cancel_join_label(ru_):
-                verified?remote_join_menu::open_map_short(ru_):remote_join_menu::check_label(ru_));
-            const bool can_open=remote_load_wait_||!verified||static_surface::remote_map_available();
+                verified?remote_join_menu::open_map_short(ru_):fresh_guest_label());
+            const bool can_open=(remote_load_wait_||!verified||static_surface::remote_map_available())&&(!invalid_pasted_invite_||cancelling||verified);
             remote_button_->Enable(can_open);join_->Enable(can_open);
             if(verified&&!can_open)help_->SetText(remote_join_menu::map_renderer_needed(ru_));
             else help_->SetText(remote_join_menu::guest_hint(ru_));
-            invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):remote_join_menu::paste_label(ru_));
+            invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):
+                (remote_invite_.complete()||invalid_pasted_invite_)?remote_ip_menu::clear_invite(ru_):remote_join_menu::paste_label(ru_));
             invite_button_->Show(!choosing);invite_button_->Enable(!choosing&&!remote_load_wait_&&!remote_flow_.busy());
             if(choosing){
                 world_assets_->SetText(remote_join_menu::choose_saved_label(ru_));
                 map_assets_->SetText("");help_->SetText(remote_join_menu::choose_saved_hint(ru_));
                 remote_status(remote_join_menu::choose_saved_label(ru_));
             }else if(previously_choosing)world_assets_->SetText(remote_join_menu::choose_saved_confirmed(ru_));
+            if(remote_ip_approval_&&remote_probe_.waiting_ip_approval()){
+                const auto code=remote_ip_menu::display_code(remote_probe_.pairing_code());
+                if(!code.empty()){
+                    world_assets_->SetText((std::string(remote_ip_menu::code_prefix(ru_))+code).c_str());
+                    help_->SetText(remote_ip_menu::no_secret_entry(ru_));
+                }
+            }
         }else if(panel==2){
             const auto state=remote_join_menu::host_transfer().state();
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume;
@@ -300,6 +393,7 @@ class Dialog final: public CUIDialogWnd {
             invite_button_->SetText(remote_join_menu::copy_label(ru_,transfer.invitation_index(),transfer.offered_invites()).c_str());
             invite_button_->Enable(state==remote_join_menu::HostState::offering&&transfer.offered_invites()!=0);
         }
+        update_admission_controls(panel);
     }
     void paste_remote_invitation(){
         if(remote_load_wait_||remote_flow_.busy())return;
@@ -309,6 +403,11 @@ class Dialog final: public CUIDialogWnd {
             else remote_status(remote_join_menu::remember_failed(ru_));
             return;
         }
+        if(remote_invite_.complete()||invalid_pasted_invite_){
+            remote_invite_.clear();invalid_pasted_invite_=false;
+            world_assets_->SetText(remote_ip_menu::optional_invite(ru_));remote_status(remote_ip_menu::optional_invite(ru_));
+            remote_controls();return;
+        }
         remote_invite_.clear();
         // This is the explicit Paste button; never read the clipboard from
         // a frame tick or put its contents into an engine edit/log/settings.
@@ -317,12 +416,14 @@ class Dialog final: public CUIDialogWnd {
             if(n==remote_join_menu::invite_chars)remote_invite_.append(std::string_view(code,n));
             volatile char* wipe=code;for(std::size_t i=0;i<n;++i)wipe[i]=0;SDL_free(code);
         }
+        invalid_pasted_invite_=!remote_invite_.complete();
         world_assets_->SetText(remote_invite_.complete()?remote_join_menu::invite_valid(ru_):remote_join_menu::invite_bad(ru_));
+        remote_controls();
     }
     void start_remote_guest(bool saved=false){
         static_surface::cancel_rejoin(); // an explicit fresh guest selection supersedes automatic title retry
         if(remote_panel_!=1||(saved&&(remote_load_wait_||remote_flow_.busy()||remote_flow_.verified_only())))return;
-        if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
+        if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));remote_status(remote_ip_menu::optional_invite(ru_));return;}
         menu_session::Settings cfg;
         if(!remote_endpoint(cfg)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
         if(!checkpoint_guest_ipv4(cfg.address)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
@@ -339,17 +440,22 @@ class Dialog final: public CUIDialogWnd {
             remote_load_wait_=exact&&remote_probe_.reserve_verified_scene(true);
             map_assets_->SetText("");release_edit();
             if(!remote_load_wait_){
-                stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+                stop_remote_guest();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
                 remote_status(remote_join_menu::map_refused(ru_));
             }else remote_status(remote_join_menu::map_reserving(ru_));
             // The title retains this one owner until the signed reservation
             // arrives. No ordinary menu session or stock start is issued.
             return;
         }
+        // An explicitly invalid pasted credential must not silently become
+        // a different authorization mode. The player can clear it first.
+        if(!saved&&invalid_pasted_invite_){remote_status(remote_join_menu::invite_bad(ru_));return;}
+        const bool ip_approval=!saved&&!remote_invite_.complete();
         stop_probe();release_edit();remote_address_=cfg.address;remote_port_=cfg.port;
-        remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_,saved},remote_invite_,dropin_menu::time_ms());
-        remote_shown_=remote_flow_.result();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
-        remote_status(remote_join_menu::text(remote_shown_,ru_));
+        remote_ip_approval_=ip_approval;invalid_pasted_invite_=false;
+        remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_,saved,ip_approval},remote_invite_,dropin_menu::time_ms());
+        remote_shown_=remote_flow_.result();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
+        remote_status(ip_approval&&remote_flow_.busy()?remote_ip_menu::request_sent(ru_):remote_join_menu::text(remote_shown_,ru_));
     }
     void remote_host_button(){
         auto& host=remote_join_menu::host_transfer();
@@ -358,7 +464,7 @@ class Dialog final: public CUIDialogWnd {
             const auto mark=host.menu_listener_mark();
             if(!mark.same(displayed_listener_))return;
             if(!close_armed(mark)){
-                close_listener_=mark;close_until_=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                clear_auto_request();close_listener_=mark;close_until_=std::chrono::steady_clock::now()+std::chrono::seconds(5);
                 help_->SetText(remote_join_menu::close_hint(ru_));remote_controls();return;
             }
             clear_close_request();host.stop();remote_controls();return;
@@ -400,12 +506,30 @@ class Dialog final: public CUIDialogWnd {
             if(remote_load_wait_){
                 const auto queued=remote_probe_.poll_verified_scene();
                 if(queued==remote_join_menu::SceneQueueStatus::waiting)return;
-                stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+                stop_remote_guest();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
                 remote_status(queued==remote_join_menu::SceneQueueStatus::queued?remote_join_menu::map_queued(ru_):remote_join_menu::map_refused(ru_));
                 return;
             }
             remote_flow_.tick(dropin_menu::time_ms());const auto state=remote_flow_.result();
-            if(state!=remote_shown_){remote_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
+            if(state!=remote_shown_){
+                remote_shown_=state;
+                if(remote_ip_approval_&&(state==remote_join_menu::Result::auth_failed||state==remote_join_menu::Result::offline))remote_status(remote_ip_menu::join_failed(ru_));
+                else if(remote_ip_approval_&&state==remote_join_menu::Result::timeout)remote_status(remote_ip_menu::join_timeout(ru_));
+                else remote_status(remote_join_menu::text(state,ru_));
+            }
+            if(remote_ip_approval_&&remote_flow_.busy()&&remote_probe_.waiting_ip_approval()){
+                const auto code=remote_ip_menu::display_code(remote_probe_.pairing_code());
+                if(!code.empty()){
+                    world_assets_->SetText((std::string(remote_ip_menu::code_prefix(ru_))+code).c_str());
+                    help_->SetText(remote_ip_menu::no_secret_entry(ru_));
+                    remote_status(remote_ip_menu::waiting(ru_));
+                }
+            }else if(remote_ip_approval_){
+                // The fingerprint is not an approval receipt: remove it
+                // once authentication advances or the request terminates.
+                world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
+                if(!remote_flow_.busy())remote_ip_approval_=false;
+            }
             if(state==remote_join_menu::Result::transferring){
                 const auto total=remote_flow_.total();
                 if(total){const auto percent=100*remote_flow_.received()/total;map_assets_->SetText((std::to_string(percent)+"%").c_str());}
@@ -417,10 +541,14 @@ class Dialog final: public CUIDialogWnd {
             const auto waiting=host.waiting_for_native_owner();
             // The profile/invitation buttons occupy map_assets_'s row.
             if(close_armed(host.menu_listener_mark()))help_->SetText(remote_join_menu::close_hint(ru_));
+            else if(displayed_auto_armed_)help_->SetText(remote_ip_menu::auto_warning(ru_));
+            else if(displayed_ip_request_)help_->SetText(remote_ip_menu::compare(ru_));
             else if(state==remote_join_menu::HostState::offering&&waiting)
                 help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3"+
                     remote_join_menu::profiles_prepared(ru_)+std::to_string(host.prepared_member_sources())+"/3").c_str());
-            else help_->SetText(remote_join_menu::host_controls_hint(ru_));
+            else if(state==remote_join_menu::HostState::offering)
+                help_->SetText((std::string(displayed_auto_approval_?remote_ip_menu::automatic_slots(ru_):remote_ip_menu::assigned_slots(ru_))+std::to_string(host.offered_invites())+"/"+std::to_string(host.guest_slots())).c_str());
+            else help_->SetText(remote_ip_menu::host_hint(ru_));
         }
     }
 #endif
@@ -645,13 +773,14 @@ public:
         }
         remote_button_->Show(false);remote_button_->Enable(false);
         invite_button_->Show(false);invite_button_->Enable(false);
+        init_admission_controls();
 #endif
     }
     void set_entry(Entry entry) noexcept{entry_=entry;}
     void Show(bool value) override {
         if(!value) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-            stop_remote_guest();clear_close_request();remote_panel_=~0u;
+            stop_remote_guest();clear_close_request();remote_panel_=~0u;displayed_ip_request_.reset();clear_auto_request();
 #endif
             stop_probe();release_edit(); restore_root();
         }
@@ -715,7 +844,13 @@ public:
             const auto presented_listener=displayed_listener_;
             const bool presented_close=displayed_close_;
             const auto presented_guest=displayed_guest_action_;
+            const auto presented_ip_request=displayed_ip_request_;
+            const bool presented_auto=displayed_auto_approval_,presented_auto_armed=displayed_auto_armed_;
             remote_controls();
+            if(from==admission_mode_){change_auto_approval(presented_auto,presented_auto_armed,presented_listener);return;}
+            if(from==admission_accept_||from==admission_reject_){
+                resolve_admission(presented_ip_request,presented_listener,from==admission_accept_);return;
+            }
             // The same native widget means different things after an asynchronous
             // preflight or host restart. Never execute a newly painted action
             // in response to a click on the previous caption.

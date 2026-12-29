@@ -16,7 +16,7 @@ for b in ("join_", "remote_button_"):
     assert b+"->SetText(cancelling?remote_join_menu::cancel_join_label" in controls
 assert "if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();" in menu
 assert "HostState::offering&&listener_life_?listener_life_->mark():lifetime::Mark{}" in host
-for t in ("close_session_label","confirm_close_label","cancel_resume_label","cancel_setup_label","close_hint","host_controls_hint","cancel_join_label"):
+for t in ("close_session_label","confirm_close_label","cancel_resume_label","cancel_setup_label","close_hint","cancel_join_label"):
     assert "OXRMP_REMOTE_TEXT("+t in text and t+"(ru_)" in menu
 handler=region(menu,"void remote_host_button()", "void copy_remote_invitation()")
 order(handler,"HostState::offering", "mark.same(displayed_listener_)", "if(!close_armed(mark))",
@@ -29,7 +29,7 @@ order(click,"const auto presented_panel=", "const auto presented_listener=", "re
 assert 'stop_remote_guest();clear_close_request();remote_panel_=~0u;' in menu
 tick=region(menu,"void tick_remote()", "void revoke_surface()")
 order(tick,"const auto waiting=host.waiting_for_native_owner()", "if(close_armed(", "remote_join_menu::close_hint(ru_)",
-      "help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))", "host_controls_hint(ru_)")
+      "displayed_auto_armed_", "remote_ip_menu::auto_warning(ru_)", "displayed_ip_request_", "remote_ip_menu::compare(ru_)", "help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))", "remote_ip_menu::assigned_slots(ru_)", "remote_ip_menu::host_hint(ru_)")
 assert "map_assets_->SetText((std::string(remote_join_menu::maps_waiting" not in tick
 # Inspecting options or submitting invalid fields is not consent to stop the host.
 draft=region(menu,"if(from==mode_&&entry_==Entry::settings)", "if(from==shared_")

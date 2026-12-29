@@ -789,7 +789,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('checkpoint_file.hpp','checkpoint_hooks.hpp','arrival_writer_hooks.hpp','native_arrival_writer.hpp','checkpoint_options.hpp','checkpoint_runtime.inc','checkpoint_transport.hpp','checkpoint_transport.inc','handoff_save_chunks.hpp')
     required+=('peer_nickname.hpp','peer_aim.hpp','peer_label_native.hpp','peer_name_edit.hpp','peer_identity_native.hpp','peer_identity_transport.hpp','peer_identity_transport.inc')
     required+=('personal_native.hpp','personal_native_body.inc','remote_authority_policy.hpp')
-    required+=('coop_menu.hpp','coop_menu_layout.hpp','coop_menu_widgets.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
+    required+=('coop_menu.hpp','coop_menu_layout.hpp','coop_menu_widgets.hpp','remote_ip_approval_menu.hpp','menu_entry.hpp','menu_text.hpp','menu_session.hpp','menu_session.inc')
     required+=('ground_loot_hooks.hpp','host_ground_source.hpp','item_script_policy.hpp','ground_save_gate.hpp','ground_loot_native.inc','cop_world_supply_script.hpp','cop_medusa_script.hpp','cop_box_script.hpp','ground_loot_render.hpp','ground_loot_tracking.hpp','ground_target.hpp','ground_target_native.hpp','ground_loot_spatial.hpp','ground_loot_transport.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
