@@ -12,6 +12,13 @@ def edits(engine,prior):
     radio_header=engine/'src/xrGame/RadioactiveZone.h'
     mosquito=engine/'src/xrGame/MosquitoBald.cpp'
     header=engine/'src/xrGame/MosquitoBald.h'
+    # Witness the real Lua-native-derived CSE type at the same stock TUs
+    # that instantiate each Luabind wrapper. No network, script or class
+    # layout change; only an exact RTTI query on an already borrowed row.
+    server=engine/'src/xrServerEntities'
+    zone_classes=server/'xrServer_Objects_ALife_Monsters.h'
+    anom_script=server/'xrServer_Objects_ALife_Monsters_script.cpp'
+    visual_script=server/'xrServer_Objects_ALife_Monsters_script3.cpp'
     def patch(path,changes):
         data=prior.get(path,path.read_bytes());nl=b'\r\n' if b'\r\n' in data else b'\n'
         for old,new in changes:
@@ -144,6 +151,29 @@ def edits(engine,prior):
     }
 }'''
     return {
+        zone_classes:patch(zone_classes,[(b'class CSE_ALifeCreatureAbstract : public CSE_ALifeDynamicObjectVisual',b"""// Exact existing Luabind-derived native server class observations.
+#define OXRMP_ZONE_WRAPPER_WITNESS_PRESENT 1
+namespace oxrmp::managed_zone_stock {
+bool OXRMP_ManagedAnomalyScriptWrapper(const CSE_ALifeAnomalousZone&) noexcept;
+bool OXRMP_ManagedVisualZoneScriptWrapper(const CSE_ALifeAnomalousZone&) noexcept;
+}
+class CSE_ALifeCreatureAbstract : public CSE_ALifeDynamicObjectVisual""")]),
+        anom_script:patch(anom_script,[(b'#include "xrServer_script_macroses.h"',b'#include "xrServer_script_macroses.h"\n#include <typeinfo>'),
+            (b'void CSE_ALifeAnomalousZone::script_register(lua_State* luaState)',b"""namespace oxrmp::managed_zone_stock {
+bool OXRMP_ManagedAnomalyScriptWrapper(const CSE_ALifeAnomalousZone& entity) noexcept
+{
+    return typeid(entity)==typeid(CWrapperAbstractDynamicALife<CSE_ALifeAnomalousZone>);
+}
+}
+void CSE_ALifeAnomalousZone::script_register(lua_State* luaState)""")]),
+        visual_script:patch(visual_script,[(b'#include "xrServer_script_macroses.h"',b'#include "xrServer_script_macroses.h"\n#include <typeinfo>'),
+            (b'void CSE_ALifeZoneVisual::script_register(lua_State* luaState)',b"""namespace oxrmp::managed_zone_stock {
+bool OXRMP_ManagedVisualZoneScriptWrapper(const CSE_ALifeAnomalousZone& entity) noexcept
+{
+    return typeid(entity)==typeid(CWrapperAbstractDynamicALife<CSE_ALifeZoneVisual>);
+}
+}
+void CSE_ALifeZoneVisual::script_register(lua_State* luaState)""")]),
         gravi_header:patch(gravi_header,[(b'#include "ai/monsters/telekinesis.h"',b'#include "ai/monsters/telekinesis.h"\nclass CActor;'),
             (b'    virtual void Affect(SZoneObjectInfo* O);',b'''    virtual void Affect(SZoneObjectInfo* O);
     bool OXRMP_ManagedGravityPlan(CActor&,Fvector&,float&,float&,bool&);
@@ -213,6 +243,7 @@ bool CBaseGraviZone::OXRMP_ManagedGravityPlan(CActor& actor,Fvector& value,float
 
 bool CMincer::BlowoutState()''')]),
         zone_header:patch(zone_header,[(b'#include "xrEngine/Feel_Touch.h"',b'#include "xrEngine/Feel_Touch.h"\n#include "managed_zone_hooks.hpp"'),
+            (b'    virtual void shedule_Update(u32 dt);',b'    virtual void shedule_Update(u32 dt);\n    float shedule_Scale() const override;'),
             (b'    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }',b'''    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }
     // Read-only actual stock geometry/phase/recipe shared by exact supported
     // concrete classes, called only after independent host CSE/role proof.
@@ -301,6 +332,15 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
     float power = Power(O->object->Position().distance_to(pos), nearest_shape_radius(O));''',b'''    Fvector dir = {0, 0, 0};
     float power = OXRMP_FieldPower(*O->object,nearest_shape_radius(O));''')]),
         zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\n#include "CharacterPhysicsSupport.h"\n#include "PHMovementControl.h"\n#include "xrPhysics/IPHWorld.h"\n#include <algorithm>\n#include <cmath>'),
+            (b'// called as usual\nvoid CCustomZone::shedule_Update(u32 dt)',b"""float CCustomZone::shedule_Scale() const
+{
+    return oxrmp::managed_zone_native::schedule_scale(*this,inherited::shedule_Scale());
+}
+
+// called as usual
+void CCustomZone::shedule_Update(u32 dt)"""),
+            (b'if (cam_distance > FASTMODE_DISTANCE && !m_zone_flags.test(eAlwaysFastmode))',
+             b'if (cam_distance > FASTMODE_DISTANCE && !m_zone_flags.test(eAlwaysFastmode) &&\n            !oxrmp::managed_zone_native::fast_near(*this, FASTMODE_DISTANCE))'),
             (b'bool CCustomZone::feel_touch_contact(IGameObject* O)',b'''bool CCustomZone::OXRMP_ManagedActivationReady(bool allow_secondary)
 {
     // Do not awaken moving, scripted, one-shot or artefact-spawning

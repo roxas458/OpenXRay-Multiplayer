@@ -16,6 +16,7 @@
 #include "remote_native_optic.hpp"
 #include "remote_native_scope_mask.hpp"
 #include "remote_native_vital_hud.hpp"
+#include "remote_native_minimap.hpp"
 #include "remote_held_pm_display.hpp"
 #include "managed_party_radar_display.hpp"
 #include "managed_view_input.hpp"

@@ -210,6 +210,28 @@ int main(){
     auto future=overwritten;future.sequence=112;CHECK(rm::classify_ack(future,latest_issue.frame.scope,latest_issue.frame.solved,101,111,105,retained,latest_issue.at).kind==rm::AckDisposition::invalid);
     CHECK(!rm::ack_fresh(ack_receive,ack_epoch,ack_receive)&&rm::ack_fresh(ack_receive,ack_epoch+std::chrono::milliseconds(400),ack_receive)&&
           !rm::ack_fresh(ack_receive,ack_receive,ack_epoch));
+    // Long active native HOST socket only: a real confirmed receipt may
+    // survive one bounded asymmetric reliable HOL gap after the immutable
+    // reader's generic timeout. It must NOT become fresh move/action proof.
+    const auto old_issue=ack_epoch+std::chrono::seconds(3),old_arrival=old_issue+std::chrono::milliseconds(100);
+    auto old_grant=grant;auto old_ack=old_grant;old_ack.op=nr::Op::acknowledge;
+    const rm::ConfirmedAck old_confirmed{old_ack,old_issue,old_arrival};
+    const auto gap=old_issue+std::chrono::milliseconds(900),expiry=old_issue+std::chrono::milliseconds(checkpoint_transfer::proof_ms);
+    CHECK(rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,gap)&&
+          !rm::ack_fresh(gap,old_issue,old_arrival));
+    CHECK(rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,expiry-std::chrono::milliseconds(1))&&
+          !rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,expiry));
+    CHECK(!rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,old_issue));
+    CHECK(!rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival+std::chrono::milliseconds(1),gap));
+    auto wrong_retained=old_confirmed;++wrong_retained.ack.scope.identity.birth;
+    CHECK(!rm::retain_confirmed_transport(wrong_retained,old_grant,old_issue,old_arrival,gap));
+    wrong_retained=old_confirmed;++wrong_retained.ack.solved.role;
+    CHECK(!rm::retain_confirmed_transport(wrong_retained,old_grant,old_issue,old_arrival,gap));
+    wrong_retained=old_confirmed;++wrong_retained.ack.scope.identity.member[0];
+    CHECK(!rm::retain_confirmed_transport(wrong_retained,old_grant,old_issue,old_arrival,gap));
+    wrong_retained=old_confirmed;wrong_retained.received=old_issue+rm::source_ttl;
+    CHECK(!rm::retain_confirmed_transport(wrong_retained,old_grant,old_issue,wrong_retained.received,gap));
+
 
     const bootstrap::Token checkpoint{90,71,3,7};
     ns::Sample solved{{{120,0,350},0,1000},0,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,

@@ -7,7 +7,7 @@ p=argparse.ArgumentParser();p.add_argument('--private-input',type=Path);args=p.p
 r=lambda n:(ROOT/n).read_text()
 g=r('adapters/openxray16/stock_dialogue_graph.hpp');n=r('adapters/openxray16/typed_stock_native.inc');party=r('adapters/openxray16/stock_dialogue_party.hpp')
 for want in ['pure_staged_replies(const Graph& g,const Node& n)', 'reply->next.empty()', '!reply->have.empty()', '!reply->lacks.empty()', '!reply->conditions.empty()', 'info_effect(*reply)||!reply->action.empty()',
-             'stageable(const tq::Definition& d)', '!d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement', 'if(!valid(f)||!f.resumed_gives.empty()||f.universal||(f.farewell&&!f.farewell->seed))return {}',
+             'stageable(const tq::Definition& d)', '!d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement', 'if(!valid(f)||!f.resumed_gives.empty()||f.universal||f.inquiry||(f.farewell&&!f.farewell->seed))return {}',
              'proof=f.info_reads.find(id)', 'proof==f.info_reads.end()||!proof->second', 'next.origin!=next_', '!(before.graph==fresh.graph)', 'reply->next!=next.successors', 'pure_staged_npc(const Graph& g,const Node& n)', 'npc_after(before,*selected)!=reply',
              'giving!=reply||info_effect(*selected)', 'money_staged_npc_close(const Graph& g,const Node& n)', 'strip_dormant_leaves', 'close->finalizer', 'money_close_effect(before.graph,*giving,effect->second)', '!(*expected==fresh.bags)', 'before.effects.find(next.effect)', 'stageable(closing->second)',
              'reactive_member_reply(const Graph& g,const Node& n)', 'cold->next==warm->next', 'npc_after(fresh,*fresh_selected)!=fresh_reply', 'result.next=choices(f,warm->next)', 'std::move(gives),true}',
@@ -19,6 +19,8 @@ for want in ['bool(resume_graph)!=bool(resumed_gives)', '!sd::stageable_topic(*r
              'managed_conversations().bound(visit,next->frame.scope)', '!managed_conversations().occupied(next->frame.scope,&visit)', 'visit.resume(inspected->frame,next->frame,*step->resume,Clock::now())',
              'managed_conversations().invalidate_after_write()', 'if(step->resume->reactive)', 'npc_wallet_close=s->managed&&!roles->at(n.id)', 'exact,wallet}', 'reactive_passive=s->managed&&warm']:
  assert want in n,want
+assert 'if(stock_quest_inquiry::find(g.id))return false' in g
+assert 'if(f.inquiry)return stock_inquiry_frame(f)' in g
 start=n.index('const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);')
 assert start<n.index('if(step->resume){',start)<n.index('visit.finish_terminal(inspected->frame',start)<n.index('return {Status::committed',start)<n.index('visit.resume(inspected->frame',start)<n.index('visit.clear();return {Status::committed',n.index('visit.resume(inspected->frame',start))
 assert 'for(auto& slot:slots_)slot.session.clear();' in party

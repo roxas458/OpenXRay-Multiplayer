@@ -48,6 +48,60 @@ int main(){
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
     {
+        namespace qi=stock_quest_inquiry;
+        const auto* smart_rule=qi::terrain_rule("dialogs.squad_not_in_smart_b6");
+        const auto* base_rule=qi::terrain_rule("dialogs.squad_in_smart_jup_b25");
+        CHECK(smart_rule&&base_rule&&!qi::terrain_pass(*smart_rule,std::nullopt));
+        const stock_universal::Smart assigned{&npc,&story,52,"jup_b41"};
+        CHECK(qi::terrain_pass(*smart_rule,assigned)==false&&qi::terrain_pass(*base_rule,assigned)==false);
+        const stock_universal::Smart none{&npc,nullptr,UINT16_MAX,{}};
+        CHECK(qi::terrain_pass(*smart_rule,none)==true&&qi::terrain_pass(*base_rule,none)==false);
+        auto frame=f;frame.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        frame.scope.script=script_dialogue::Person::registered;frame.scope.story=UINT32_MAX;frame.scope.registry_identity=47;
+        frame.registry_source="gameplay\\dialogs.xml";frame.effects.clear();frame.eligible={"0","1","98"};
+        const std::string topic="about_quests_dialog_bandit";
+        frame.graph={topic,"",0,{},{},{"dialogs.npc_bandit"},{}};
+        const auto append=[&](std::string id,sd::Strings next={},sd::Strings pre={},std::string action={}){
+            frame.graph.nodes.push_back({id,topic+"_"+id,id,{},{},std::move(pre),"",std::move(next),false,std::move(action)});
+        };
+        append("0",{"1"});append("1",qi::original_choices());append("98");
+        qi::Cache cache{&npc,&client,&bag,&body,nullptr,nullptr,{}};
+        for(const auto& id:qi::original_choices()){
+            if(id=="98")continue;
+            sd::Strings replies{id+"1",id+"2"};if(id=="2")replies.push_back("23");if(id=="3")replies.push_back("33");
+            append(id,replies,{std::string(qi::disabled)},std::string(qi::disable));
+            for(const auto& r:replies)append(r);
+            cache.states.emplace(id,std::make_pair(-1,-1));
+        }
+        // Two additional direct replies bring the pure fixture to the
+        // exact original bandit graph size. Test the transport projection,
+        // not an assertion that the synthetic fixture is the retail XML.
+        CHECK(frame.graph.nodes.size()==71&&sd::inquiry_roles(frame.graph)&&qi::valid(cache));
+        frame.inquiry=qi::Read{&story,cache,{{"2",{"21","22","23"}}}};
+        frame.eligible.insert("2");frame.eligible.insert("21");frame.eligible.insert("22");frame.eligible.insert("23");
+        CHECK(sd::stock_inquiry_frame(frame)&&sd::valid(frame)&&!sd::registry_source_topic(frame.graph));
+        auto on_terrain=frame;
+        for(auto& node:on_terrain.graph.nodes)if(node.id=="2")node.conditions.push_back("dialogs.squad_not_in_smart_b6");
+        on_terrain.inquiry->terrain=none;CHECK(sd::valid(on_terrain));
+        on_terrain.inquiry->terrain=assigned;CHECK(!sd::valid(on_terrain));
+        on_terrain.inquiry->terrain.reset();CHECK(!sd::valid(on_terrain));
+
+        auto unsupported=frame;unsupported.inquiry.reset();CHECK(!sd::valid(unsupported));
+        auto mutated=frame;mutated.graph.nodes.back().action="arbitrary.effect";CHECK(!sd::valid(mutated));
+        auto effect=frame;for(auto& node:effect.graph.nodes)if(node.id=="21")node.info="story_effect";
+        CHECK(!sd::valid(effect)); // can't omit a real eligible effect or speak it without its transaction.
+        auto masked=frame;masked.inquiry->cache.quest_owner=&story;masked.inquiry->cache.states["2"].second=1;
+        CHECK(!sd::valid(masked));
+        sd::Session session;auto opened=session.begin_topics({frame},now);CHECK(opened);
+        auto root_reply=session.choose(frame,opened->token,topic,now);
+        CHECK(root_reply&&root_reply->next&&root_reply->next->options.size()==2&&root_reply->npc_reply=="1");
+        CHECK(!session.choose(masked,root_reply->next->token,"2",now));
+        sd::Session fresh;opened=fresh.begin_topics({frame},now);CHECK(opened);
+        root_reply=fresh.choose(frame,opened->token,topic,now);CHECK(root_reply&&root_reply->next);
+        auto finish=fresh.choose(frame,root_reply->next->token,"2",now);
+        CHECK(finish&&finish->inquiry_choice==std::optional<std::string>("2")&&!finish->quest&&!finish->next&&!fresh.active());
+    }
+    {
         namespace uni=stock_universal;
         uni::Row row{"100","dm_job_test","stalker",{"zaton"},{{"requires",true},{"closed",false}}};
         CHECK(uni::priority(row,"stalker","zaton",{{"requires",true},{"closed",false}})==3);
@@ -1715,6 +1769,46 @@ int main(){
             CHECK(end&&end->quest&&end->quest->give_info==(has?c::gas_task:c::lair_done)&&
                   end->quest->story_additions.front().flag==(has?c::lair_done:c::gas_task)&&!s.active());
         }
+        // The same original object predicate can belong to distinct stock
+        // owners/locations. Check the original give speaker and full guards,
+        // actual canonical host object identity, and no cross-topic lookup.
+        unsigned lead_count=0;int lead_object=0;
+        for(const auto& r:c::rules)if(!r.grant.empty()){
+            ++lead_count;const std::string topic(r.topic),give(r.grant),speaker=r.member_gives?"0":"1";
+            CHECK(c::find(r.callback,r.topic,"")==&r&&!c::find(r.callback,r.topic,"1"));
+            CHECK(!c::find(r.callback)); // this callback has other exact owners
+            auto lead=narrative_frame;lead.scope.managed=tq::ManagedVisit{1,2,3,&body};
+            lead.scope.story=UINT32_MAX;lead.scope.script=script_dialogue::Person::registered;lead.scope.registry_identity=47;
+            lead.registry_source="gameplay\\dialogs_"+std::string(r.level)+".xml";
+            std::vector<std::string> have,lacks;
+            if(!r.required.empty())have.emplace_back(r.required);
+            if(!r.excluded.empty())lacks.emplace_back(r.excluded);
+            lacks.push_back(give);
+            lead.graph={topic,"",0,have,lacks,{std::string(r.callback)}, {
+                {"0",topic+"_0","Question",{},{},{},r.member_gives?give:"",{"1"},false},
+                {"1",topic+"_1","Answer",{},{},{},r.member_gives?"":give,{},false}}};
+            auto d=flag;d.dialogue=topic;d.phrase=speaker;d.give_info=give;d.label=r.member_gives?"Question":"Answer";
+            d.source_identity={"fixture","fixture","pure_original_info",give,"0"};
+            d.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};d.passive_roots=std::vector<tq::PassiveRoot>{};
+            lead.effects={{speaker,d}};lead.bags.host.items={{24,&lead_object,1.f}};
+            lead.eligible={"0","1"};lead.info_reads={{give,false}};
+            if(!r.required.empty())lead.info_reads[std::string(r.required)]=true;
+            if(!r.excluded.empty())lead.info_reads[std::string(r.excluded)]=false;
+            lead.reviewed={{"",{{"stock_campaign_custody:"+std::to_string(lead.scope.npc)+":24:",true}}}};
+            CHECK(sd::registry_source_topic(lead.graph)&&sd::registry_source_frame(lead)&&sd::valid(lead));
+            sd::Session visit;const auto initial=visit.begin_topics({lead},now);CHECK(initial);
+            const auto sealed=visit.choose(lead,initial->token,topic,now);
+            CHECK(sealed&&sealed->quest&&sealed->quest->give_info==give&&sealed->quest->phrase==speaker&&!sealed->next&&!visit.active());
+            CHECK(!visit.choose(lead,initial->token,topic,now));
+            auto bad=lead;bad.bags.host.items.clear();CHECK(!sd::valid(bad));
+            bad=lead;bad.reviewed[""][0].shape="stock_campaign_custody:42:none:";CHECK(!sd::valid(bad));
+            bad=lead;bad.info_reads[give]=true;CHECK(!sd::valid(bad));
+            bad=lead;bad.registry_source=r.level=="zaton"?"gameplay\\dialogs_jupiter.xml":"gameplay\\dialogs_zaton.xml";CHECK(!sd::valid(bad));
+            bad=lead;std::swap(bad.graph.nodes[0].info,bad.graph.nodes[1].info);CHECK(!sd::roles(bad.graph));
+            if(!r.excluded.empty()){bad=lead;bad.info_reads[std::string(r.excluded)]=true;CHECK(!sd::valid(bad));}
+            if(!r.required.empty()){bad=lead;bad.info_reads[std::string(r.required)]=false;CHECK(!sd::valid(bad));}
+        }
+        CHECK(lead_count==7);
         auto bad=lair;bad.graph.nodes.back().action="mod.fake";CHECK(!sd::roles(bad.graph));
         bad=lair;bad.graph.nodes[3].info=c::gas_task;CHECK(!sd::roles(bad.graph));
     }

@@ -32,6 +32,19 @@ inline bool ack_fresh(Clock::time_point now,Clock::time_point issued,Clock::time
 // order. A newer ACK of this same role cannot retroactively invalidate a
 // still-fresh old exact wish, or turn an issued-only ordinal into proof.
 struct ConfirmedAck{nr::Frame ack;Clock::time_point issued,received;};
+// Host transport lifetime only, after the generic checkpoint reader
+// deadline. A previously confirmed exact OR receipt may survive a bounded
+// asymmetric retransmission gap while the actual local owner/body and
+// signed native heartbeat stay current. Original issue/receipt clocks are
+// immutable; no old sample regains the shorter gameplay authority TTL.
+inline bool retain_confirmed_transport(const ConfirmedAck& receipt,const nr::Frame& issued,
+        Clock::time_point issued_at,Clock::time_point arrived_at,Clock::time_point now)noexcept{
+    const auto grace=std::chrono::milliseconds(checkpoint_transfer::proof_ms);
+    return nr::valid(issued)&&issued.op==nr::Op::grant&&nr::valid(receipt.ack)&&receipt.ack.op==nr::Op::acknowledge&&
+        receipt.ack.sequence==issued.sequence&&receipt.ack.solved==issued.solved&&nm::exact_scope(receipt.ack.scope,issued.scope)&&
+        receipt.issued==issued_at&&receipt.received==arrived_at&&ack_fresh(arrived_at,issued_at,arrived_at)&&
+        now>=issued_at&&now>=arrived_at&&now-issued_at<grace&&now-arrived_at<grace;
+}
 using ConfirmedAcks=std::array<std::optional<ConfirmedAck>,active_feedback_receipts>;
 inline bool confirmed_wish(const ConfirmedAcks& confirmed,const nm::Frame& wish,Clock::time_point now)noexcept{
     const auto& receipt=confirmed[wish.ack_sequence%confirmed.size()];

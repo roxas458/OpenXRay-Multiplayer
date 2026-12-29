@@ -40,7 +40,8 @@ actual_paths=Counter(decode_cpp_path(m[1],m[2]) for m in literals if (m[1] or m[
 expected_paths=Counter({
  'misc/quest_items.ltx':3,'misc/items.ltx':2,'dynamics/equipments/quest/safe_container.ogf':1,
  'scripts/zaton/zat_b12_item_spawner.ltx':1,'scripts/zaton/zat_b12_conteiner.ltx':1,
- 'scripts/zaton/zat_b12_quest_line.ltx':1,'scripts/zaton/zat_b22_stalker_medic.ltx':1,'scripts/jupiter/jup_b47_merc.ltx':1})
+ 'scripts/zaton/zat_b12_quest_line.ltx':1,'scripts/zaton/zat_b22_stalker_medic.ltx':1,'scripts/jupiter/jup_b47_merc.ltx':1,
+ **{('scripts/labx8/'+f+'.ltx'):1 for f in ('lx8_scentific_room','lx8_sr_lab_x10','lx8_sr_pressure_room_x7','lx8_sr_service_floor_x18','lx8_sr_service_instruction','lx8_sr_staff_room_x16','lx8_sr_counter')}})
 assert actual_paths==expected_paths,(actual_paths,expected_paths)
 # Decode the actual compiled literal's path and every embedded pin value.
 # The same original physical config may be pinned by multiple independent
@@ -77,6 +78,7 @@ ordered(source,'pending_box(const Pending&','same_scene(p)','entity!=expected.en
 ordered(source,'void box_taken(CInventoryBox&', 'pending_box(*p,entity)', 'p->source.item!=item', 'item->H_Parent()', 'p->box_callback=true')
 ordered(source,'active()=p;', 'source->box','box->set_in_use(true)', '::move_item_from_to(source->box->id,g_actor->ID(),source->id)')
 ordered(source,'Result observe(', 'pending_box(p,box_entity)', 'entity->ID_Parent!=p.source.box->id','Result::pending', '!p.box_callback','child_roster(*box,*box_entity)', 'remaining!=p.source.box->remaining', 'parents!=1', 'box->set_in_use(false)', 'return Result::delivered;')
+assert 'x8_count==o.x8_count' in offer
 assert 'box==o.box' in offer and 'stock_quest_pickup::box_locked(box)' in read(A+'ground_loot_native.inc')
 patch=read('tools/patch_ground_loot.py')
 ordered(patch,'Actor()->callback(GameObject::eInvBoxItemTake)', 'oxrmp::stock_quest_pickup::box_taken(*this,GO)')
@@ -139,6 +141,20 @@ ordered((stock/'ui/UIActorMenuDeadBodySearch.cpp').read_text(encoding='utf-8-sig
 ordered((stock/'Inventory.cpp').read_text(encoding='utf-8-sig'),'bool CInventory::DropItem','m_all.erase','m_pInventory = NULL','OnItemDrop','H_SetParent(0, dont_create_shell)')
 ordered((stock/'ai/stalker/ai_stalker_events.cpp').read_text(encoding='utf-8-sig'),'case GE_TRADE_SELL','dont_create_shell','on_ownership_reject(O, dont_create_shell)','inventory().DropItem')
 ordered((stock/'InventoryBox.cpp').read_text(encoding='utf-8-sig'),'case GE_TRADE_SELL:', 'm_items.erase(it)','H_SetParent(NULL', 'if (m_in_use)','eInvBoxItemTake')
+# X8's original target is deliberately nil or the exit-lift, not the
+# individual notes. Preserve the existing actual ownership pipeline and
+# require live original per-doc restrictor and settled counter before and
+# after each transfer, so a second guest cannot skip the sequential count.
+ordered(source,'bool pinned_x8_sources()', 'pinned_quest_item_sources()', 'original_surge_host_ready()', 'party_rollback::recovery_required()', 'x8_counter.name,x8_counter.pin', 'stock_task_party::dependencies', 'x8_rules', 'actor_has_item', 'counter_equal', 'inc_counter')
+assert 'native_travel_preflight_blocked()' not in source
+ordered(source,'int x8_live_read(', 'orig::module(vm,"db")', 'z::wrapper', '"storage"', '"pstor"', '"lx8_documents"', 'lua_tonumber(vm,-1)!=p->amount', '"ini_filename"', 'zone_current', '"active_section"', '"sr_idle"', 'const CInifile* ini', 'path_key', '"on_info"', '"condlist"', '"actor_has_item"', 'p->selected->item', 'exact_shape(vm,action,effects)', 'docs==1&&counter==1')
+ordered(source,'std::optional<unsigned> x8_progress(', 'pinned_x8_sources()', 'lx8_doc_', 'has&&gap', 'inventory().m_all', 'count>1', 'bool(g_actor->HasInfo(document.item))!=(count!=0)', 'carried!=flags', 'selected!=after', 'lua_cpcall(vm,x8_live_read', 'return flags;')
+ordered(source,'const CGameTask* x8_task(', 'exact_active_root("pri_a19_lab_x8_investigation")', 'eTaskTypeStoryline', 'IsQuestItem()', 'bind_physic_object.init', 'objects().objects()', 'e!=&entity||++copies!=1', 'copies==1?task:nullptr')
+ordered(source,'aimed(CActor& guest)', 'task_target(id,*entity)', 'x8_rule(section)', 'x8_task(*document,*obj,*entity)', 'x8_progress(*document,false)', 'x8_count', 'original_passive_pda(*obj,*entity)')
+ordered(source,'Result observe(', 'parents!=1', 'p.source.x8_count', 'x8_task(*document,*item,*entity)', 'root->m_ReceiveTime!=p.source.received', 'x8_progress(*document,true)', 'Result::pending', '*progress<=*p.source.x8_count','pending.reset();return Result::delivered;')
+# Pinned API signatures: const CInifile base and canonical restrictor lookup.
+assert 'public CInifile' in (a.engine/'src/xrServerEntities/script_ini_file.h').read_text(encoding='utf-8-sig')
+assert 'const CInifile* ini=static_cast<const CScriptIniFile*>' in source
 # Original metadata demonstrates this is a family, not a bespoke quest.
 if a.configs:
  with zipfile.ZipFile(a.configs) as z:
@@ -203,6 +219,23 @@ if a.configs:
   jupiter=z.read('configs/misc/tm_jupiter.ltx').decode('cp1251')
   merc_task=re.search(r'(?ms)^\[jup_b47_jupiter_products\][^\n]*\n(.*?)(?=^\[|\Z)',jupiter)[1]
   assert 'jup_b47_products_info_complite' in merc_task
+  # Source-authored one-to-one item and restrictor association, plus the
+  # counter's complete six sequential branches. Do not copy retail bodies.
+  rows=re.findall(r'\{"([a-z0-9_]+)","(sr_idle@(?:wait|start))",R"\((scripts\\labx8\\[^)]+)\)"',source)
+  assert len(rows)==6 and len({row[0] for row in rows})==6
+  for item,stage,name in rows:
+   data=z.read('configs/'+name.replace('\\','/')).decode('cp1251')
+   body=re.search(r'(?ms)^\['+stage+r'\][^\n]*\n(.*?)(?=^\[|\Z)',data)[1]
+   assert '=actor_has_item('+item+')' in body and '=inc_counter(lx8_documents)' in body and 'sr_idle@nil' in body
+   section,meta=re.search(r'(?ms)^\['+item+r'\](:device_pda)[^\n]*\n(.*?)(?=^\[|\Z)',quest).groups()
+   assert fields(meta,'quest_item')[1].strip()=='true' and fields(meta,'can_trade')[1].strip()=='false'
+  counter=z.read('configs/scripts/labx8/lx8_sr_counter.ltx').decode('cp1251')
+  for n in range(1,7):assert '=counter_equal(lx8_documents:'+str(n)+')' in counter and '+lx8_doc_'+str(n) in counter
+  assert 'create_squad(lx8_controller_squad:lx8_smart_terrain)' in counter
+  pripyat=z.read('configs/misc/tm_pripyat.ltx').decode('cp1251')
+  x8=re.search(r'(?ms)^\[pri_a19_lab_x8_investigation\][^\n]*\n(.*?)(?=^\[|\Z)',pripyat)[1]
+  assert fields(x8,'storyline')[1].strip()=='true' and '{=actor_on_level(labx8) -lx8_doc_1} nil' in fields(x8,'target')[1]
+  assert '{!actor_on_level(labx8) +lx8_doc_1} complete' in fields(x8,'condlist_0')[1]
 if a.scripts:
  with zipfile.ZipFile(a.scripts) as z:
   assert re.search(rb'cs_register\s*\(\s*object_factory\s*,\s*"CPda"\s*,\s*"se_item.se_pda"\s*,\s*"S_PDA"\s*,\s*"obj_pda_s"\s*\)',z.read('scripts/class_registrator.script'))

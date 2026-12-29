@@ -203,6 +203,23 @@ class Handoff {
         std::optional<personal::State> next_source{after_source},next_target{after_target};
         source.captured_=std::move(next_source);target.captured_=std::move(next_target);return true;
     }
+    // Actual public stock whole-box debit completed and the registry has
+    // independently re-read every native bag and the new actor0 Take.
+    // Close the former ammo continuity baseline; normal movement/capture
+    // must not later permit the removed whole box to reappear.
+    bool note_host_ammo_credit(lifetime::Mark owner,const personal::Item& row,
+            const remote_native_bag::Image& before,const personal::State& audited){
+        if(!owns(owner)||!base_||!remote_native_gift::public_ammo_row(row)||
+           !remote_native_bag::valid(before)||before.hand==row.id||before.outfit==row.id||before.detector==row.id||before.belt==row.id||
+           audited.money!=std::optional<std::uint32_t>{before.money}||audited.hand!=before.hand||
+           audited.outfit!=before.outfit||audited.detector!=before.detector||audited.belt!=before.belt)return false;
+        auto expected=before.rows;const auto at=std::find_if(expected.begin(),expected.end(),[&](const auto& old){return old.id==row.id;});
+        if(at==expected.end()||!(*at==row))return false;
+        expected.erase(at);
+        if(!remote_native_bag::matches_captured_rows(expected,audited.items)||
+           !gift_condition_continuity(audited)||!snapshot_live(*base_,owner,audited))return false;
+        captured_=audited;return true;
+    }
     std::optional<pending_inventory::Members> carried(const Source& durable,const personal::State& audited)const{
         auto rows=durable.group.empty()?pending_inventory::Members{durable.member}:durable.group;
         for(auto& row:rows)if(resident_inventory::same(row.key,durable.member.key)){

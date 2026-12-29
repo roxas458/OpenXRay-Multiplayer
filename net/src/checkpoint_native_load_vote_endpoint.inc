@@ -20,10 +20,12 @@ bool Endpoint::begin_checkpoint_native_load_vote(const bootstrap::BaselineId& ta
 }
 std::optional<remote_native_load_vote::State> Endpoint::checkpoint_native_load_vote_state(std::uint64_t ticket)const{
     namespace rv=remote_native_load_vote;
-    try{p_->checkpoint_load_vote_refresh(Clock::now());const auto& vote=p_->checkpoint_load_vote;
+    try{const auto now=Clock::now();p_->checkpoint_load_vote_refresh(now);const auto& vote=p_->checkpoint_load_vote;
         if(!vote||vote->ballot.ticket()!=ticket)return {};
-        auto state=vote->ballot.report();if(state.phase==rv::Phase::unanimous&&!p_->checkpoint_load_vote_states_queued(*vote))state.phase=rv::Phase::voting;
-        return state; // all yes may be counted, but not executable before complete delivery queue
+        auto state=vote->ballot.report();
+        if(state.phase==rv::Phase::unanimous&&(!p_->checkpoint_load_vote_roster_current(*vote,now)||!p_->checkpoint_load_vote_states_queued(*vote)))
+            state.phase=rv::Phase::voting;
+        return state; // all yes may be counted, but not executable without fresh exact cohort and complete delivery queue
     }catch(...){return {};}
 }
 bool Endpoint::cancel_checkpoint_native_load_vote(std::uint64_t ticket){

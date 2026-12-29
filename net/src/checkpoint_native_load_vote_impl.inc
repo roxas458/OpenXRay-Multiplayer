@@ -1,4 +1,4 @@
-std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort(Clock::time_point now)const{
+std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true)const{
     namespace nr=native_guest_role;
     if(!checkpoint_attached_current()||!checkpoint_source_current()||!checkpoint_listener||!host||
        !members.empty()||!probes.empty()||checkpoint_peers.empty()||checkpoint_peers.size()>bootstrap::max_managed_guests)return {};
@@ -10,7 +10,7 @@ std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort
         auto* peer=&checkpoint_listener->peers[n];if(peer->state==ENET_PEER_STATE_DISCONNECTED)continue;
         if(peer->state!=ENET_PEER_STATE_CONNECTED)return {};
         const auto found=checkpoint_peers.find(peer);if(found==checkpoint_peers.end())return {};
-        const auto& row=found->second;const auto ack=checkpoint_dialogue_host_ack(row,now);const auto* grant=checkpoint_host_grant(row);
+        const auto& row=found->second;const auto ack=checkpoint_dialogue_host_ack(row,now,require_fresh);const auto* grant=checkpoint_host_grant(row);
         if(!ack||!grant||!row.selected||!row.control.lane||!row.pending_link||!row.pending_link->armed||
            row.native.phase!=CheckpointNativePhase::active||!row.native.current(now)||!row.confirmed||
            row.native.owner.same(checkpoint_source->native)||row.native.owner.same(checkpoint_attachment->owner))return {};
@@ -26,7 +26,7 @@ std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort
     if(out.size()!=checkpoint_peers.size())return {};
     std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.member.player()<b.member.player();});return out;
 }
-bool checkpoint_load_vote_roster_current(const CheckpointHostLoadVote& vote,Clock::time_point now)const{
+bool checkpoint_load_vote_roster_current(const CheckpointHostLoadVote& vote,Clock::time_point now,bool require_fresh=true)const{
     if(!checkpoint_source_current()||!checkpoint_attachment||!checkpoint_listener||!host||!vote.pin.alive()||
        !vote.attachment.same(checkpoint_attachment->owner)||!vote.source.same(checkpoint_source->native)||
        !(vote.current==checkpoint_source->base)||vote.campaign!=checkpoint_source->campaign||vote.world!=ground_generation||
@@ -37,7 +37,7 @@ bool checkpoint_load_vote_roster_current(const CheckpointHostLoadVote& vote,Cloc
     for(std::size_t n=0;n<checkpoint_listener->peerCount;++n){
         auto* peer=&checkpoint_listener->peers[n];if(peer->state==ENET_PEER_STATE_DISCONNECTED)continue;
         if(peer->state!=ENET_PEER_STATE_CONNECTED)return false;
-        const auto row=checkpoint_peers.find(peer);if(row==checkpoint_peers.end()||!checkpoint_dialogue_host_ack(row->second,now))return false;
+        const auto row=checkpoint_peers.find(peer);if(row==checkpoint_peers.end()||!checkpoint_dialogue_host_ack(row->second,now,require_fresh))return false;
         const auto index=checkpoint_load_vote_member(row->second,vote);if(!index||seen[*index])return false;
         seen[*index]=true;++count;
     }return count==vote.members.size();
@@ -56,7 +56,16 @@ bool checkpoint_load_vote_controls_clear(Clock::time_point now,bool require_rece
 void checkpoint_load_vote_refresh(Clock::time_point now)noexcept{
     if(!checkpoint_load_vote)return;auto& vote=*checkpoint_load_vote;vote.ballot.expire(now);
     if(!vote.ballot.blocked())return;
-    try{if(checkpoint_load_vote_roster_current(vote,now)&&checkpoint_load_vote_controls_clear(now,false))return;}catch(...){}
+    try{
+        // Missing fresh ACK alone does not remove a still-exact actual
+        // admitted member. Keep only the already-started ballot within its
+        // ORIGINAL deadline and mutation fence. Do not retain an invalid
+        // source/link/role, new socket, changed roster or actual custody.
+        const bool exact=checkpoint_load_vote_roster_current(vote,now,false);
+        const bool consumed=vote.ballot.consumed();
+        const bool fresh=consumed&&exact&&checkpoint_load_vote_roster_current(vote,now);
+        if(remote_native_load_vote::cohort_continuity(exact,fresh,consumed)&&checkpoint_load_vote_controls_clear(now,false))return;
+    }catch(...){}
     (void)vote.ballot.cancel(vote.ballot.ticket());
 }
 std::optional<std::size_t> checkpoint_load_vote_member(const CheckpointPeer& row,const CheckpointHostLoadVote& vote)const{
@@ -156,6 +165,10 @@ bool flush_checkpoint_load_vote(ENetPeer* peer,CheckpointPeer& row,const remote_
     if(!checkpoint_load_vote)return true;const auto& vote=*checkpoint_load_vote;
     const auto member=checkpoint_load_vote_member(row,vote);const auto ack=checkpoint_dialogue_host_ack(row,now);
     if(!member||!ack||!row.selected)return true;auto& transport=row.control.load_vote;const auto state=vote.ballot.report(*member);
+    // Never queue a new unanimous receipt while any exact voter lacks
+    // its fresh actual role proof. Pending consent may wait; neither a
+    // packet nor a retained old ACK can authorize the common stock load.
+    if(state.phase==rv::Phase::unanimous&&!checkpoint_load_vote_roster_current(vote,now))return true;
     if(transport.last&&*transport.last==state&&(!rv::active(state.phase)||
        (now>=transport.sent_at&&now-transport.sent_at<rv::pulse_period)))return true; // terminal notice once; do not keep a stale UI prompt alive
     if(transport.sent==UINT64_MAX)return false;

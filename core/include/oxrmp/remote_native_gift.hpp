@@ -35,6 +35,16 @@ inline bool private_stock_row(const personal::Item& row)noexcept{
     return personal::ammo_kind(row.kind)&&row.count&&row.count<=64&&row.condition==1000&&!row.condition_bits&&!row.rounds&&
         !row.native_weapon&&bool(row.native_ammo)==(row.kind==personal::Kind::ammo)&&native_weapon::private_cartridge_index(personal::ammo_type(row));
 }
+// Public actor0 conversion is a separate original factory/Take receipt.
+// Only the exact previously observed whole stock reserve box uses it.
+inline bool public_ammo_row(const personal::Item& row)noexcept{
+    return personal::ammo_kind(row.kind)&&private_stock_row(row);
+}
+// Source may use historical starter-box identity; public actor0 has the
+// canonical native box type. Quantity and pristine metadata remain exact.
+inline bool matches_public_ammo(const personal::Item& wanted,const personal::Item& actual)noexcept{
+    return public_ammo_row(wanted)&&public_ammo_row(actual)&&personal::ammo_type(wanted)==personal::ammo_type(actual)&&wanted.count==actual.count;
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(!rb::valid(image)||row==image.rows.end())return false;
@@ -45,14 +55,14 @@ inline bool selectable(const rb::Image& image,std::uint16_t logical){
         (jacket?personal::condition_value(*row).has_value():(row->condition==1000&&!row->condition_bits))&&!row->rounds)&&
         row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
 }
-// Exact same prior OH image. Host public conversion supports supplies
-// only; neither a detector nor a script-backed artefact may fall through
-// to the S_FOOD factory. A private gift has a different native owner proof.
+// Exact same prior OH image. Public conversion supports one stock supply
+// or a whole original reserve box; passive gear and firearms still require
+// distinct native public lifecycle proofs. Private gift moves the same child.
 inline bool selectable_for(const rb::Image& image,std::uint16_t logical,const Target& target){
     if(!valid(target)||!selectable(image,logical))return false;
     if(target.slot!=1)return true;
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return row!=image.rows.end()&&ordinary_supply(row->kind);
+    return row!=image.rows.end()&&(ordinary_supply(row->kind)||public_ammo_row(*row));
 }
 struct Frame{
     Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{},reply_to{};

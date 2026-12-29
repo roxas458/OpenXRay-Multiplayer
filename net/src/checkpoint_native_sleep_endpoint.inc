@@ -21,7 +21,15 @@ std::optional<native_party_sleep::Vote> Endpoint::checkpoint_native_sleep_vote(c
     try{
         const auto now=Clock::now();p_->checkpoint_sleep_refresh(now);const auto& sleep=p_->checkpoint_sleep;
         if(!sleep||sleep->ticket!=ticket)return {};
-        for(std::size_t n=0;n<sleep->members.size();++n)if(sleep->members[n].lease.same_lifetime(lease))return sleep->ballots[n].current(now);
+        for(std::size_t n=0;n<sleep->members.size();++n)if(sleep->members[n].lease.same_lifetime(lease)){
+            auto vote=sleep->ballots[n].current(now);
+            // Host-only readiness view: an already accepted exact choice
+            // remains stored, but cannot open the next native UI boundary
+            // until every original member has a fresh role proof again.
+            if(vote==native_party_sleep::Vote::consented&&!p_->checkpoint_sleep_roster_current(*sleep,now))
+                vote=native_party_sleep::Vote::pending;
+            return vote;
+        }
     }catch(...){}
     return {};
 }

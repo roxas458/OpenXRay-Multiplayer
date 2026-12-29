@@ -158,3 +158,127 @@ assert 'r->source.id==id&&r->lease.same_lifetime(owner)' in source
 assert 'forget_radio(p.source.id,p.lease)' in source and 'forget_radio(source->id,hint.lease)' in source
 print('MANAGED_NATIVE_ZONE_PARTY_SOURCE_OK exact once-per-stock-source independent selected-owner delivery and field clocks, bounded all-member capture')
 print('PINNED_MANAGED_HAIRS_SOURCE_OK (actual stock wake speed, original visual anomaly phase/primary calculation, exact native body)')
+
+# Retail aliases are NOT the direct C++ CSE types used by the dedicated
+# server fallback. Their pinned Lua base exports each instantiate the
+# exact native-derived dynamic ALife wrapper. Rejecting that wrapper
+# silently disabled the actual stock CoP anomaly lanes.
+import re, hashlib, zipfile
+server=pin/'src/xrServerEntities'
+classes=server/'xrServer_Objects_ALife_Monsters.h'
+anom_script=server/'xrServer_Objects_ALife_Monsters_script.cpp'
+visual_script=server/'xrServer_Objects_ALife_Monsters_script3.cpp'
+macros=(server/'xrServer_script_macroses.h').read_text(encoding='utf-8-sig')
+exports=(pin/'src/xrScriptEngine/ScriptExportMacros.hpp').read_text(encoding='utf-8-sig')
+assert 'struct CWrapperAbstractDynamicALife : public T, public luabind::wrap_base' in macros
+for n in (1,2):
+    block=macros.split('#define luabind_class_dynamic_alife'+str(n),1)[1].split('#define ',1)[0]
+    assert 'DEFINE_LUABIND_CLASS_WRAPPER_'+str(n)+'(a, CWrapperAbstractDynamicALife<a>' in block
+    assert 'wrapper>(name)' in exports.split('#define DEFINE_LUABIND_CLASS_WRAPPER_'+str(n),1)[1].split('#define ',1)[0]
+assert 'luabind_class_dynamic_alife1(CSE_ALifeAnomalousZone, "cse_anomalous_zone", CSE_ALifeCustomZone)' in anom_script.read_text()
+assert 'luabind_class_dynamic_alife2(CSE_ALifeZoneVisual, "cse_zone_visual", CSE_ALifeAnomalousZone, CSE_Visual)' in visual_script.read_text()
+assert 'OXRMP_ZONE_WRAPPER_WITNESS_PRESENT' in result[classes].decode()
+for path,name,cls in ((anom_script,'OXRMP_ManagedAnomalyScriptWrapper','CSE_ALifeAnomalousZone'),
+                      (visual_script,'OXRMP_ManagedVisualZoneScriptWrapper','CSE_ALifeZoneVisual')):
+    generated=result[path].decode()
+    assert 'bool '+name+'(const CSE_ALifeAnomalousZone& entity) noexcept' in generated
+    assert 'return typeid(entity)==typeid(CWrapperAbstractDynamicALife<'+cls+'>);' in generated
+    assert generated.count('void '+cls+'::script_register(lua_State* luaState)')==1
+    assert 'bool '+name+'(const CSE_ALifeAnomalousZone&) noexcept;' in result[classes].decode()
+for target in ('CMakeLists.txt','xrGame.vcxproj'):
+    contents=(pin/'src/xrGame'/target).read_text()
+    assert anom_script.name in contents and visual_script.name in contents
+for path,client in (('MosquitoBald_script.cpp','CMosquitoBald'),('HairsZone_script.cpp','CHairsZone'),
+                    ('mincer_script.cpp','CMincer'),('mincer_script.cpp','CRadioactiveZone')):
+    assert 'class_<'+client+', CGameObject>("'+client+'")' in (pin/'src/xrGame'/path).read_text()
+scope=closed.split('inline bool retail_zone_pair(',1)[1].split('inline bool pulse(',1)[0]
+for guard in ('g_object_factory','pSettings->r_clsid','OXRMP_MatchesScriptPair','retail_zone_source_current()',
+              'OXRMP_ManagedVisualZoneScriptWrapper(entity)','OXRMP_ManagedAnomalyScriptWrapper(entity)',
+              'typeid(entity)==typeid(CSE_ALifeZoneVisual)','typeid(entity)==typeid(CSE_ALifeAnomalousZone)'):
+    assert guard in scope,guard
+assert 'dynamic_cast<const CSE_ALifeAnomalousZone*>' not in scope
+pairs=re.findall(r'retail_zone_pair\(zone,entity,"([^"]+)","([^"]+)","([^"]+)",(true|false)\)',scope)
+assert len(pairs)==5 and len(set(pairs))==5
+for cls,client,srv,script in (('ZS_MBALD','CMosquitoBald','se_zones.se_zone_anom','zone_mbald_s'),
+    ('ZS_BFUZZ','CHairsZone','se_zones.se_zone_visual','zone_bfuzz_s'),
+    ('ZS_RADIO','CRadioactiveZone','se_zones.se_zone_anom','zone_radio_s'),
+    ('ZS_MINCE','CMincer','se_zones.se_zone_anom','zone_mincer_s'),
+    ('ZS_GALAN','CMincer','se_zones.se_zone_anom','zone_galant_s')):
+    assert 'case xray::make_clsid("'+cls+'")' in scope
+    assert (client,srv,script,'true' if cls=='ZS_BFUZZ' else 'false') in pairs
+    assert scope.index('case xray::make_clsid("'+cls+'")') < scope.index('"'+script+'"')
+memo=closed.split('inline bool retail_zone_source_current()',1)[1].split('inline bool retail_zone_pair',1)[0]
+for guard in ('FS.m_Flags.test(CLocatorAPI::flNeedRescan)','xr_FS.get()','Device.dwFrame','native_load_serial()',
+              'GEnv.ScriptEngine->lua()','cop_resource("$game_scripts$","se_zones.script",retail_zone_source)'):
+    assert guard in memo,guard
+if len(sys.argv)>2:
+    assert len(sys.argv)==4 and sys.argv[2]=='--scripts'
+    with zipfile.ZipFile(sys.argv[3]) as archive:
+        retail_script=archive.read('scripts/se_zones.script')
+        pin_literal=closed.split('cop::Pin retail_zone_source{',1)[1].split('};',1)[0]
+        size=int(pin_literal.split(',',1)[0]);sha_bytes=bytes(int(v,16) for v in re.findall(r'0x([0-9a-f]{2})(?=[,}])',pin_literal))
+        stamp=int(re.search(r'UINT64_C\(0x([0-9a-f]+)\)',pin_literal)[1],16)
+        actual_stamp=0xcbf29ce484222325
+        for byte in retail_script:actual_stamp=((actual_stamp^byte)*1099511628211)&((1<<64)-1)
+        assert len(retail_script)==size==5963 and hashlib.sha1(retail_script).digest()==sha_bytes and stamp==actual_stamp
+        assert hashlib.sha1(retail_script).hexdigest()=='10a616226d309c4994ee1a78e1b0d042614a8076'
+        assert b'class "se_zone_anom" (cse_anomalous_zone)' in retail_script and b'class "se_zone_visual" (cse_zone_visual)' in retail_script
+        registration=archive.read('scripts/class_registrator.script').decode('cp1251')
+        for cls,client,srv,script in (('ZS_MBALD','CMosquitoBald','se_zones.se_zone_anom','zone_mbald_s'),
+            ('ZS_BFUZZ','CHairsZone','se_zones.se_zone_visual','zone_bfuzz_s'),
+            ('ZS_RADIO','CRadioactiveZone','se_zones.se_zone_anom','zone_radio_s'),
+            ('ZS_MINCE','CMincer','se_zones.se_zone_anom','zone_mincer_s'),
+            ('ZS_GALAN','CMincer','se_zones.se_zone_anom','zone_galant_s')):
+            assert re.search(r'^\s*cs_register\s*\(object_factory,\s*"'+client+r'",\s*"'+re.escape(srv)+r'",\s*"'+cls+r'",\s*"'+script+r'"\)',registration,re.M),cls
+print('PINNED_RETAIL_COP_ZONE_WRAPPER_SOURCE_OK exact Lua-derived native registered CSE, five original classes, no arbitrary derived entity')
+
+# The stock zone scheduler and actual fast/slow border must also see a
+# current acknowledged guest near the same native shape. Otherwise a
+# remote guest's radio contact clock expired between host-camera-only
+# schedule passes. Keep stock dt, phase, contact and rendering callbacks.
+stock_zone=(pin/'src/xrGame'/'CustomZone.cpp').read_text(encoding='utf-8-sig')
+stock_sched=(pin/'src/xrEngine'/'xrSheduler.cpp').read_text(encoding='utf-8-sig')
+stock_game_object=(pin/'src/xrGame'/'GameObject.h').read_text(encoding='utf-8-sig')
+assert 'Device.vCameraPosition.distance_to(Position()) / 200.f' in stock_game_object
+assert '#define FASTMODE_DISTANCE (50.f)' in stock_zone
+assert 'const u32 dwMin = _max(u32(30), schedulerData.t_min);' in stock_sched
+assert 'u32 dwMax = (1000 + schedulerData.t_max) / 2;' in stock_sched
+assert 'item.Object->shedule_Scale()' in stock_sched and 'item.Object->shedule_Update(' in stock_sched
+assert 'float shedule_Scale() const override;' in result[pin/'src/xrGame/CustomZone.h'].decode()
+assert 'float CCustomZone::shedule_Scale() const' in zone
+assert 'managed_zone_native::schedule_scale(*this,inherited::shedule_Scale())' in zone
+border=zone.split('// check "fast-mode" border',1)[1].split('UpdateOnOffState();',1)[0]
+assert 'cam_distance > FASTMODE_DISTANCE && !m_zone_flags.test(eAlwaysFastmode) &&' in border
+assert '!oxrmp::managed_zone_native::fast_near(*this, FASTMODE_DISTANCE)' in border
+assert border.index('fast_near(')<border.index('o_switch_2_slow()')<border.index('o_switch_2_fast()')<border.index('UpdateWorkload(dt)')
+for start,end in (('void CCustomZone::UpdateWorkload(u32 dt)','void CCustomZone::UpdateCL()'),
+                  ('bool CCustomZone::AlwaysTheCrow()','void CCustomZone::CalcDistanceTo('),
+                  ('void CCustomZone::o_switch_2_fast()','void CCustomZone::save(')):
+    assert stock_zone.split(start,1)[1].split(end,1)[0]==zone.replace('\r\n','\n').split(start,1)[1].split(end,1)[0],start
+near=source.split('std::optional<float> guest_boundary_distance(',1)[1].split('std::optional<Source> proof(',1)[0]
+for guard in ('managed_alife_proximity::owner_view','view->fresh(view->scope,Clock::now())','view->era!=era',
+              'GetCForm()->getSphere()','zone.XFORM().transform_tiny','distance_to(view->positions[n])',
+              'std::max(0.f','owned_shape(zone)','source->shape.bounds','source->shape.world',
+              'managed_alife_proximity::scope(ai().alife())','managed_alife_proximity::era().load',
+              'zone.OXRMP_ManagedActivationReady(*kind==managed_zone_stock::Family::common)'):
+    assert guard in near,guard
+paced=source.split('float schedule_scale(const CCustomZone& zone,float stock)',1)[1].split('bool active_contact(',1)[0]
+assert 'guest_boundary_distance(' in paced and '200.f' in paced and 'bool fast_near(' in paced
+for forbidden in ('SwitchZoneState','UpdateWorkload','record_managed_zone','feel_touch_new','setEnabled','m_zone_flags','CreateHit'):
+    assert forbidden not in near and forbidden not in paced,forbidden
+# Distance predicate specification (not a runtime scheduling test). Stock
+# camera wins when closer, a valid guest at sphere edge uses min interval,
+# stale or unauthenticated/unsupported shape cannot alter anything.
+def scale(stock,distances,radius,valid):
+    if not valid or not distances:return stock
+    best=max(0.,min(distances)-radius)/200
+    return best if best<stock and best<1 else stock
+assert scale(2.,[220,100,21],22,True)==0
+assert scale(.02,[150,151,152],10,True)==.02
+assert scale(2.,[5],100,False)==2.
+assert scale(2.,[260],20,True)==2.
+# Original clamped scheduler at scale 0 uses 30ms with default stock bounds,
+# far-away scale >=1 uses 1000ms, longer than the existing exact field clock.
+assert 30+(1000-30)*scale(2.,[20],25,True)==30
+assert min(1000,30+(1000-30)*2.)>300
+print('PINNED_GUEST_NEAR_ZONE_SCHEDULING_SOURCE_OK original phase/dt/fast-mode, actual same-level acknowledged cohort pacing')

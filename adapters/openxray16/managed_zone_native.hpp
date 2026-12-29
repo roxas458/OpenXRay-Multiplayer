@@ -6,6 +6,8 @@
 #include "runtime_api.hpp"
 #include "checkpoint_hooks.hpp"
 #include "managed_zone_stock_native.hpp"
+#include "managed_alife_switch_native.hpp"
+#include <limits>
 #include "managed_zone_damage.hpp"
 #include "managed_gigant_stomp_native.hpp"
 #include "CharacterPhysicsSupport.h"
@@ -74,6 +76,43 @@ std::optional<Source> owned_shape(CCustomZone& zone){
     const auto shape=managed_zone_stock::geometry(zone,*entity);if(!shape)return {};
     const auto rev=destroy_revision.load(std::memory_order_relaxed);if(!rev||rev==UINT64_MAX)return {};
     return Source{zone.ID(),addr(&zone),addr(entity),rev,zone.spawn_time(),{},*shape};
+}
+// Scheduler-only proximity to the real stock zone bound. No contact,
+// damage, phase, speed or power inference is made here. Retain the stock
+// transform/shape and exact canonical owner proof after the cheap distance
+// preflight, and keep the original camera result on all uncertainties.
+std::optional<float> guest_boundary_distance(CCustomZone& zone,float limit){
+    const auto view=managed_alife_proximity::owner_view;
+    if(!view||!std::isfinite(limit)||limit<0.f)return {};
+    const auto era=managed_alife_proximity::era().load(std::memory_order_acquire);
+    if(view->era!=era||!view->fresh(view->scope,Clock::now())||!zone.IsEnabled()||
+       !zone.Local()||!zone.is_spawned()||!zone.getReady()||zone.getDestroy()||zone.H_Parent()||!zone.GetCForm())return {};
+    const auto kind=managed_zone_stock::family(zone);
+    if(!kind)return {};
+    const auto bounds=managed_zone_stock::sphere_value(zone.GetCForm()->getSphere());
+    const auto world=managed_zone_stock::matrix_value(zone.XFORM());
+    if(!managed_zone_geometry::valid_sphere(bounds)||!managed_zone_geometry::valid_matrix(world))return {};
+    Fvector center{};
+    zone.XFORM().transform_tiny(center,zone.GetCForm()->getSphere().P);
+    if(!_valid(center))return {};
+    float best=std::numeric_limits<float>::max();
+    for(std::size_t n=0;n<view->count;++n){
+        const auto dist=center.distance_to(view->positions[n])-bounds[3];
+        if(!std::isfinite(dist))return {};
+        best=std::min(best,std::max(0.f,dist));
+    }
+    // No expensive canonical/shape query when no solved guest can change
+    // the stock result. Inside the bound, use the normal shortest stock
+    // schedule interval; radius is NOT used to grant actual contact.
+    if(best>limit||!allowed()||!g_ai_space||!g_ai_space->get_alife()||
+       !(view->scope==managed_alife_proximity::scope(ai().alife()))||
+       !zone.OXRMP_ManagedActivationReady(*kind==managed_zone_stock::Family::common))return {};
+    const auto source=owned_shape(zone);
+    if(!source||source->shape.bounds!=bounds||source->shape.world!=world||
+       view->era!=managed_alife_proximity::era().load(std::memory_order_acquire)||
+       !view->fresh(view->scope,Clock::now())||!allowed()||!g_ai_space||!g_ai_space->get_alife()||
+       !(view->scope==managed_alife_proximity::scope(ai().alife())))return {};
+    return best;
 }
 std::optional<Source> proof(CCustomZone& zone,bool secondary){
     if(!secondary&&zone.ZoneState()!=CCustomZone::eZoneStateBlowout)return {};
@@ -371,6 +410,33 @@ static bool observe_active_contact(CCustomZone& zone,bool awaken_hairs,bool radi
 #else
     (void)zone;(void)awaken_hairs;(void)radio;return false;
 #endif
+}
+float schedule_scale(const CCustomZone& zone,float stock)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // The pinned CGameObject scheduler divides camera distance by 200 and
+    // clamps at scale 1. Keep that value unless an exact closer guest can
+    // shorten its existing interval. Only read through this const stock
+    // object; the bridge's query uses legacy nonconst native getters.
+    if(!std::isfinite(stock)||stock<=0.f)return stock;
+    try{
+        const auto guest_distance=guest_boundary_distance(const_cast<CCustomZone&>(zone),std::min(stock,1.f)*200.f);
+        if(guest_distance){
+            const auto scale=*guest_distance/200.f;
+            if(scale<stock&&scale<1.f)return scale;
+        }
+    }catch(...){}
+#else
+    (void)zone;
+#endif
+    return stock;
+}
+bool fast_near(CCustomZone& zone,float stock_limit)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{return bool(guest_boundary_distance(zone,stock_limit));}catch(...){}
+#else
+    (void)zone;(void)stock_limit;
+#endif
+    return false;
 }
 bool active_contact(CCustomZone& zone) noexcept{return observe_active_contact(zone,false);}
 bool radioactive_contact(CCustomZone& zone) noexcept{

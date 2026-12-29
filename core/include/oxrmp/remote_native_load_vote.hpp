@@ -55,6 +55,13 @@ inline bool confirmed_answer(const remote_native_motion::ConfirmedAcks& confirme
         row->ack.solved==answer.solved&&native_guest_motion::exact_scope(row->ack.scope,answer.scope)&&
         remote_native_motion::ack_fresh(now,row->issued,row->received);
 }
+// Waiting for an already-started unanimous decision is not authority to
+// execute it. A brief OR acknowledgement gap may retain only the complete
+// exact native/socket/member cohort. An irreversible consumed load or
+// executing stock sleep still requires all original owners' fresh proofs.
+inline bool cohort_continuity(bool exact,bool all_fresh,bool irreversible)noexcept{
+    return exact&&(!irreversible||all_fresh);
+}
 // Pure bounded decision machine. Transport must independently prove the
 // complete distinct live native cohort before every decision/consumption.
 // This type has no filesystem or stock load capability.

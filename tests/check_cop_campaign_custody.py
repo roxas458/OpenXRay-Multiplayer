@@ -7,16 +7,34 @@ root=Path(__file__).resolve().parents[1];src=root/'adapters/openxray16'
 rules=(src/'stock_campaign_custody_rules.hpp').read_text();native=(src/'stock_campaign_custody_native.hpp').read_text();typed=(src/'typed_stock_native.inc').read_text()
 assert all(x in native for x in ('mounted_slice(file,r.begin,r.end)','orig::resolve(vm,fn,r.delegate.data())','binding::exact_object','inv.GetItemFromInventory(section.data())!=exact','obj.H_Parent()!=&actor','if(exact)return {}'))
 assert 'r.profile==profile.c_str()' in native and 'TransferItem' not in native and 'GiveInfoPortion' not in native
-assert 'stock->topic!=stock_topic||stock->node!=stock_phrase||!canonical_contact' in typed
+assert 'stock_campaign_custody::find(callback,stock_topic,stock_phrase)' in typed
+assert 'if(!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {}' in typed
 assert 'stock_campaign_custody::topic(frame.graph.id))predicate_contact=contact_match->object' in typed
 g=(src/'stock_dialogue_graph.hpp').read_text();assert '!campaign_custody_shape(g)' in g and '!campaign_custody_frame(f)' in g and 'present->shape!=absent->shape' in g
+# The original callback is reused by different NPCs. Never resolve a repeated
+# function name without the exact mounted dialogue and actual phrase.
+assert 'find(callback,f.graph.id,phrase)' in g and 'find(callback,g.id,phrase)' in g
+leads=[
+    ('jupiter','jup_a6_stalker_medik_jup_b217_pda_sell','jup_a6_stalker_medik','stalker','jup_b207_actor_has_dealers_pda','jup_b207_medic_to_owl','1',[],[]),
+    ('jupiter','jup_a6_stalker_barmen_jup_b217_pda_sell','jup_a6_stalker_barmen','stalker','jup_b207_actor_has_dealers_pda','jup_b207_barmen_to_freedom','1',[],[]),
+    ('jupiter','jup_b217_stalker_tech_jup_b207_pda_sell','jup_b217_stalker_tech','stalker','jup_b207_actor_has_dealers_pda','jup_b207_nitro_to_duty','1',[],[]),
+    ('jupiter','jup_a6_stalker_barmen_about_halfartefact_jup_b1','jup_a6_stalker_barmen','stalker','if_actor_has_jup_b1_art','jup_a6_stalker_barmen_about_halfartefact_jup_b1_asked','1',[],[]),
+    ('zaton','zat_a2_stalker_barmen_b30_about_halfart_jup_b1','zat_a2_stalker_barmen','stalker','if_actor_has_jup_b1_art','zat_a2_stalker_barmen_b30_about_halfart_jup_b1_dialog_done','0',[],[]),
+    ('jupiter','jup_b6_scientist_tech_b33_about_snags_container','jup_b6_scientist_tech','ecolog','zat_b33_aractor_has_habar','jup_b6_scientist_tech_b33_about_snags_container','1',[],[]),
+    ('jupiter','jup_b217_stalker_tech_b33_open_package_dialog','jup_b217_stalker_tech','stalker','zat_b33_aractor_has_habar','jup_b217_stalker_tech_b33_open_package_dialog','0',['zat_b33_find_package'],['zat_b33_package_returned']),
+]
+for level,topic,profile,faction,callback,grant,speaker,required,absent in leads:
+    assert topic in rules and grant in rules and callback in rules
 expected={
     'actor_has_gas':(2,53707,53759,'zat_b57_gas'),
     'actor_has_not_gas':(2,53820,53883,'actor_has_gas'),
     'jup_b10_actor_has_ufo_memory':(1,46907,46966,'jup_b10_ufo_memory'),
     'if_actor_has_jup_b9_blackbox':(1,34461,34517,'jup_b9_blackbox'),
     'zat_b44_actor_has_not_pda_global':(2,49975,50086,'zat_b39_joker_pda'),
-    'jup_b47_actor_has_hauss_rifle_docs':(1,45375,45440,'zat_a23_gauss_rifle_docs')}
+    'jup_b47_actor_has_hauss_rifle_docs':(1,45375,45440,'zat_a23_gauss_rifle_docs'),
+    'jup_b207_actor_has_dealers_pda':(1,21316,21381,'device_pda_zat_b5_dealer'),
+    'if_actor_has_jup_b1_art':(1,23121,23182,'jup_b1_half_artifact'),
+    'zat_b33_aractor_has_habar':(2,16474,16537,'zat_b33_safe_container')}
 for name,(f,begin,end,term) in expected.items():assert re.search(r'\.'+name+r'".*?,'+str(f)+','+str(begin)+','+str(end)+',',rules)
 if args.private_input:
     with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
@@ -62,4 +80,19 @@ if args.private_input:
         assert t.findtext('dont_has_info')=='jup_b47_gauss_rifle_docs_readed'
         reply=t.find('phrase_list/phrase[@id="1"]')
         assert reply.findtext('give_info')=='jup_b47_gauss_rifle_docs_readed' and reply.findtext('action')=='dialogs_jupiter.jup_b47_gauss_rifle_revard'
-print('PASS: Beard, Kardan and original physicist actor-zero custody and stock flag routes (source only).')
+        for level,topic,profile,faction,callback,grant,speaker,required,absent in leads:
+            raw=archive.read('configs/gameplay/character_desc_'+level+'.xml').decode('cp1251')
+            owner=ET.fromstring(re.search(r'<specific_character id="'+profile+r'"[^>]*>.*?</specific_character>',raw,re.S)[0])
+            assert owner.findtext('community')==faction and topic in [x.text for x in owner.findall('actor_dialog')]
+            source=ET.fromstring(archive.read('configs/gameplay/dialogs_'+level+'.xml').decode('cp1251'))
+            real=source.find('dialog[@id="'+topic+'"]')
+            assert real.findtext('precondition').endswith('.'+callback)
+            assert [v.text for v in real.findall('has_info')]==required
+            assert [v.text for v in real.findall('dont_has_info')]==absent+[grant]
+            nodes={v.get('id'):v for v in real.findall('phrase_list/phrase')}
+            assert set(nodes)=={'0','1'} and nodes['0'].findtext('next')=='1' and not nodes['1'].findall('next')
+            for id,node in nodes.items():
+                assert node.findtext('text')==topic+'_'+id and not node.findall('action')
+                assert [v.text for v in node.findall('give_info')]==([grant] if id==speaker else [])
+        print('PRIVATE_COP_CUSTODY_LEADS_OK',len(leads),'exact source speaker/section/flag routes')
+print('PASS: exact stock actor-zero custody, contextual predicates, and original flag routes (source only).')

@@ -550,11 +550,18 @@ bool checkpoint_native_host_continuation(const ENetPeer* peer,const CheckpointPe
         const auto& lane=*row.control.lane;const auto& lease=*row.pending_link->armed;const auto& actor=row.pending_link->actor;
         if(!lane.lease.same_lifetime(lease)||!(*row.control.subscribed==lease.offer().token)||
            !checkpoint_actor_eligible(row,lease,&lane.member,now)||!actor.role_source||!actor.solved_source||!actor.role_sample||
-           !actor.role_source->same(lane.role)||!actor.solved_source->same(lane.body)||
-           !lane.acknowledged||now<lane.ack_at||now-lane.ack_at>=rm::source_ttl||
-           now<lane.acknowledged->at||now-lane.acknowledged->at>=rm::source_ttl)return false;
+           !actor.role_source->same(lane.role)||!actor.solved_source->same(lane.body)||!lane.acknowledged)return false;
         const auto current=checkpoint_actor_scope(row,now);const auto& ack=lane.acknowledged->frame;
-        return current&&nr::valid(ack)&&nr::follows(ack.scope,*current)&&nr::follows(ack.scope,lane.scope)&&
+        // The 20-minute reader deadline must not introduce a new abrupt
+        // 750ms disconnect rule for an already active native participant.
+        // Retain ONLY its last real host-confirmed exact OR within the
+        // existing short signed native proof window; current local native
+        // role/body/source/marks above are mandatory. The ordinary input,
+        // inventory/dialogue/vote/display predicates below still demand
+        // fresh 750ms receipts. This check never changes either clock.
+        const auto& confirmed=lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()];
+        return confirmed&&rm::retain_confirmed_transport(*confirmed,ack,lane.acknowledged->at,lane.ack_at,now)&&
+            current&&nr::valid(ack)&&nr::follows(ack.scope,*current)&&nr::follows(ack.scope,lane.scope)&&
             ack.solved.role==lane.solved.role&&ack.solved.role==actor.role_sample->role&&ack.solved.step<=lane.solved.step&&
             ack.solved.step<=actor.role_sample->step;
     }catch(...){return false;}

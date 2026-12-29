@@ -10,6 +10,9 @@
 #include "RadioactiveZone.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "xrServerEntities/clsid_game.h"
+#include "object_factory.h"
+#include "original_surge_task_adapter_native.hpp"
+#include "managed_scripted_emission.hpp"
 #include "xrScriptEngine/script_engine.hpp"
 #include <lua.hpp>
 #include <optional>
@@ -87,10 +90,66 @@ inline std::optional<Family> family(CCustomZone& zone){
        cop_field_section(zone.cNameSect().c_str(),zone.GetHitType()))return Family::radiation;
     return {};
 }
+// Only the original mounted CoP server zone binder is supported by this
+// compatibility lane. Pin metadata is derived from the privately supplied
+// archive; no game script body or new Lua code is distributed/loaded.
+inline constexpr original_surge_task::cop::Pin retail_zone_source{5963,
+    {{0x10,0xa6,0x16,0x22,0x6d,0x30,0x9c,0x49,0x94,0xee,0x1a,0x78,0xe1,0xb0,0xd0,0x42,0x61,0x4a,0x80,0x76}},
+    UINT64_C(0xfb36dd371caf5d15)};
+struct RetailPinFrame {
+    const void* fs{};const void* vm{};const void* scene{};
+    std::uint64_t load{};u32 frame{};std::optional<bool> exact;
+};
+inline thread_local RetailPinFrame retail_pin_frame;
+inline bool retail_zone_source_current()noexcept{
+    // One immutable mounted source check per same owner frame. Never cache
+    // a factory result, native registration, phase, geometry or receipt.
+    auto& memo=retail_pin_frame;
+    try{
+        if(!xr_FS||!GEnv.ScriptEngine||!g_pGameLevel||FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+            memo={};return false;
+        }
+        const auto* vm=GEnv.ScriptEngine->lua();const auto load=managed_scripted_emission::native_load_serial();
+        if(!vm||!load){memo={};return false;}
+        if(memo.fs!=xr_FS.get()||memo.vm!=vm||memo.scene!=g_pGameLevel||memo.frame!=Device.dwFrame||memo.load!=load)
+            memo={xr_FS.get(),vm,g_pGameLevel,load,Device.dwFrame,{}};
+        if(!memo.exact)memo.exact=original_surge_task::cop_resource("$game_scripts$","se_zones.script",retail_zone_source);
+        return *memo.exact&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan);
+    }catch(...){memo={};return false;}
+}
+inline bool retail_zone_pair(CCustomZone& zone,const CSE_ALifeAnomalousZone& entity,
+    const char* client,const char* server,const char* script,bool visual){
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT) && defined(OXRMP_ZONE_WRAPPER_WITNESS_PRESENT)
+    const auto* section=zone.cNameSect().c_str();
+    if(!g_object_factory||!pSettings||!section||!*section||!pSettings->section_exist(section)||
+       !pSettings->line_exist(section,"class")||pSettings->r_clsid(section,"class")!=zone.GetClassId()||
+       !g_object_factory->OXRMP_MatchesScriptPair(zone.GetClassId(),client,server,script))return false;
+    // The pinned script registrations explicitly use native-derived
+    // CWrapperAbstractDynamicALife<T>. The exact wrapper is NOT a generic
+    // CSE subclass match, nor the direct dedicated-server fallback type.
+    if(!(visual?OXRMP_ManagedVisualZoneScriptWrapper(entity):OXRMP_ManagedAnomalyScriptWrapper(entity)))return false;
+    return retail_zone_source_current();
+#else
+    (void)zone;(void)entity;(void)client;(void)server;(void)script;(void)visual;return false;
+#endif
+}
 inline bool entity_matches(CCustomZone& zone,const CSE_ALifeAnomalousZone& entity){
     const auto kind=family(zone);
-    return kind&&entity.m_tClassID==zone.GetClassId()&&
-        (*kind==Family::hairs?typeid(entity)==typeid(CSE_ALifeZoneVisual):typeid(entity)==typeid(CSE_ALifeAnomalousZone));
+    if(!kind||!(entity.m_tClassID==zone.GetClassId()))return false;
+    switch(zone.GetClassId()){
+    case xray::make_clsid("ZS_MBALD"):
+        return *kind==Family::common&&retail_zone_pair(zone,entity,"CMosquitoBald","se_zones.se_zone_anom","zone_mbald_s",false);
+    case xray::make_clsid("ZS_BFUZZ"):
+        return *kind==Family::hairs&&retail_zone_pair(zone,entity,"CHairsZone","se_zones.se_zone_visual","zone_bfuzz_s",true);
+    case xray::make_clsid("ZS_RADIO"):
+        return *kind==Family::radiation&&retail_zone_pair(zone,entity,"CRadioactiveZone","se_zones.se_zone_anom","zone_radio_s",false);
+    case xray::make_clsid("ZS_MINCE"):
+        return *kind==Family::gravity&&retail_zone_pair(zone,entity,"CMincer","se_zones.se_zone_anom","zone_mincer_s",false);
+    case xray::make_clsid("ZS_GALAN"):
+        return *kind==Family::gravity&&retail_zone_pair(zone,entity,"CMincer","se_zones.se_zone_anom","zone_galant_s",false);
+    default:
+        return *kind==Family::hairs?typeid(entity)==typeid(CSE_ALifeZoneVisual):typeid(entity)==typeid(CSE_ALifeAnomalousZone);
+    }
 }
 inline bool pulse(CCustomZone& zone,u32 frame,bool secondary,managed_zone_native::StockPulse& out){
     const auto kind=family(zone);if(!kind)return false;

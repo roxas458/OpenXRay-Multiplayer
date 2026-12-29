@@ -163,3 +163,63 @@ and no equipment/booster ambiguity are required, not arbitrary radiation
 zones, multiplayer custom scripts, screen effects or all anomaly shapes.
 The portable timing/receipt regression is included for the manual build;
 source checks do not claim a retail radioactive field playtest.
+
+## Real retail CoP server entity compatibility
+
+The ordinary CoP script factory's five original anomaly aliases
+(`ZS_MBALD`, `ZS_BFUZZ`, `ZS_RADIO`, `ZS_MINCE`, and `ZS_GALAN`)
+do **not** create the direct C++ CSE types used by the dedicated server
+fallback. The pinned game registers each original native C++ client and
+the `CWrapperAbstractDynamicALife<CSE_ALifeAnomalousZone>` or
+`CWrapperAbstractDynamicALife<CSE_ALifeZoneVisual>` native-derived Lua
+server type. A previous direct `typeid` check therefore refused all
+legitimate retail aliases before their real contact/phase could reach the
+managed guest receiver.
+
+Each exact original alias now requires its actual registered client/server
+pair, matching mounted section class, exact exported native wrapper RTTI
+and the original installed `se_zones.script` source pin. Only immutable source
+verification is shared during a single real owner frame; each canonical CSE,
+live shape, phase, stock contact and selected condition receiver is still
+revalidated. Direct C++ class families retain their exact prior type gate.
+No arbitrary derived/modded zone is admitted, no new script execution or
+synthetic damage is created, and no stock NPC/actor contact is altered.
+This repairs the entry to the previously implemented original common,
+hairs, field and gravity living-actor effects for retail CoP, rather than
+adding another guessed effect implementation.
+
+The source regression proves the actual pinned Luabind macro expansions,
+both script-export translation units in the game target, exact private
+retail factory pairs and original source digest when the owner's archive
+is supplied. Windows compilation and live two-to-four-player anomaly
+effects remain separate acceptance checks.
+
+## Stock zone pacing near a roaming guest
+
+An ordinary zone's scheduler previously used only the story actor camera
+distance (`distance / 200`) and its existing 30–1000 ms interval clamp; its
+fast/slow border was likewise camera-only at 50 m from the real bound.
+For a guest roaming separately on the same map, this could leave actual
+radiation contact observations farther apart than the protected receipt's
+existing 300 ms uncertainty limit, so no dose accrued.
+
+For the already-supported, exact canonical installed zone types only, the
+real stock scheduler may shorten its next interval using a current admitted
+native guest's distance to the original CCF bounding sphere. A guest inside
+the bound gets the original minimum schedule interval, not a new timer.
+The normal host camera result wins when shorter. The actual original
+fast/slow mode criterion may also retain fast mode using the same proven
+guest proximity and its unchanged stock distance; original
+`eAlwaysFastmode`, `o_switch_2_fast`/`o_switch_2_slow`, processing
+activation, stock phase decisions and elapsed `UpdateWorkload(dt)`
+remain unchanged. The cheap bound test does not grant contact; it is
+followed by canonical live CSE/shape/recipe validation, exact same-level
+owner cohort scope and age/era readback. Missing, stale, unsupported or
+foreign evidence restores the unmodified stock scheduling behavior.
+
+This does not extend the hit radius or invent contact/damage. The actual
+stock CCF/actor contact checks and existing per-owner receipt clocks still
+decide whether any original effect occurs; solo play is unchanged. The
+source regression checks the real scheduler clamp, exact fast-mode call
+order and byte-preserved stock phase/workload functions. Live remote effects
+and frame rate are not yet proven.

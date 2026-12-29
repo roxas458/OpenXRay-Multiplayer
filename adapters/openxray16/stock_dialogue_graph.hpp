@@ -2,6 +2,7 @@
 #include "stock_registry_xml_pins.hpp"
 #include "stock_registry_world_reads.hpp"
 #include "stock_universal_dialogue.hpp"
+#include "stock_quest_inquiry.hpp"
 #include "typed_stock_quest.hpp"
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
@@ -412,6 +413,15 @@ inline bool campaign_custody_shape(const Graph& g){
         line("0",{"1"})&&line("1",{"13","11","12"})&&line("12",{})&&
         line("11",{},c::lair_done,{c::gas_task},{"dialogs_zaton.actor_has_not_gas"})&&
         line("13",{"131"},{},{},{"dialogs_zaton.actor_has_gas"})&&line("131",{},c::gas_task,{c::lair_done});
+    if(const auto* lead=c::lead(g.id)){
+        std::vector<std::string> have,lacks;
+        if(!lead->required.empty())have.emplace_back(lead->required);
+        if(!lead->excluded.empty())lacks.emplace_back(lead->excluded);
+        lacks.emplace_back(lead->grant);
+        return g.nodes.size()==2&&g.conditions==std::vector<std::string>{std::string(lead->callback)}&&
+            g.have==have&&g.lacks==lacks&&line("0",{"1"},lead->member_gives?std::string(lead->grant):std::string{})&&
+            line("1",{},lead->member_gives?std::string{}:std::string(lead->grant));
+    }
     if(g.nodes.size()!=2||!line("0",{"1"}))return false;
     if(g.id==c::gauss_docs){
         const auto* reply=g.get("1");
@@ -606,7 +616,36 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
     };
     return visit(visit,*entry,false)&&parity.size()==g.nodes.size()?std::optional<std::map<std::string,bool>>(std::move(parity)):std::nullopt;
 }
+// Admit the complete actual stock source topology for independent native
+// inspection only. It is not a generic dialogue or arbitrary script lane.
+inline std::optional<std::map<std::string,bool>> inquiry_roles(const Graph& g){
+    namespace qi=stock_quest_inquiry;
+    const auto* topic=qi::find(g.id);if(!topic||g.nodes.size()!=topic->nodes||g.generic_npc_opening||g.priority||!g.caption.empty()||
+        !g.topic_action.empty()||!g.have.empty()||!g.lacks.empty()||g.conditions!=std::vector<std::string>{std::string(topic->predicate)})return {};
+    std::map<std::string,bool> rows;std::set<std::string> ids;
+    for(const auto& n:g.nodes){
+        if(!tq::id(n.id)||!ids.insert(n.id).second||n.text!=g.id+"_"+n.id||!valid_dialogue_label(n.label)||
+           !flags(n.have,n.lacks)||!condition_names(n.conditions)||n.finalizer||!n.disable.empty()||n.more_info.size()>=tq::story_give_limit||
+           (!n.info.empty()&&!tq::id(n.info))||(!n.more_info.empty()&&n.info.empty()))return {};
+        std::set<std::string> gives{n.info};for(const auto& x:n.more_info)if(!tq::id(x)||!gives.insert(x).second)return {};
+    }
+    const auto clean=[](const Node& n){return n.have.empty()&&n.lacks.empty()&&n.conditions.empty()&&!info_effect(n)&&n.action.empty();};
+    const auto* root=g.get("0");const auto* hub=g.get("1");const auto* exit=g.get("98");
+    if(!root||!hub||!exit||!clean(*root)||!clean(*hub)||!clean(*exit)||root->next!=std::vector<std::string>{"1"}||
+       hub->next!=qi::original_choices()||!exit->next.empty())return {};
+    rows.emplace("0",true);rows.emplace("1",false);rows.emplace("98",true);
+    for(const auto& id:hub->next){
+        if(id=="98")continue;
+        const auto* q=g.get(id);if(!q||!rows.emplace(id,true).second||std::string_view(q->action)!=qi::disable||info_effect(*q)||
+           std::count(q->conditions.begin(),q->conditions.end(),std::string(qi::disabled))!=1||q->next.empty()||q->next.size()>9)return {};
+        for(const auto& child:q->next){
+            const auto* r=g.get(child);if(!r||!rows.emplace(child,false).second||!r->next.empty()||!r->action.empty())return {};
+        }
+    }
+    return rows.size()==g.nodes.size()?std::optional<std::map<std::string,bool>>(std::move(rows)):std::nullopt;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
+    if(stock_quest_inquiry::find(g.id))return inquiry_roles(g);
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
@@ -671,8 +710,8 @@ inline bool registry_condition_name(const Graph& g,std::string_view phrase,std::
     }
     if(const auto* rule=stock_faction_dialogue::find(callback))
         return stock_faction_dialogue::allows(*rule,g.id,phrase,true);
-    if(const auto* rule=stock_campaign_custody::find(callback))
-        return rule->topic==g.id&&rule->node==phrase&&campaign_custody_shape(g);
+    if(stock_campaign_custody::find(callback,g.id,phrase))
+        return campaign_custody_shape(g);
     if(stock_party_recruitment::allowed(callback,g.id,phrase))return recruitment_topic_shape(g);
     return callback=="dialogs_jupiter.pri_a15_sokolov_actor_has_not_note"&&
         g.id=="pri_a15_sokolov_evacuation_point"&&phrase.empty()&&sokolov_evacuation_shape(g);
@@ -728,6 +767,7 @@ inline bool registry_source_topic(const Graph& g){
     // ALWAYS has dynamic script_text. A generic XML/frame must never
     // bypass its real stock rnd/translation proof.
     if(g.id=="actor_break_dialog"||g.id=="dm_universal_dialog")return false;
+    if(stock_quest_inquiry::find(g.id))return false; // only the native inquiry/cache witness can admit these original graphs
     if(simulation_skadovsk_topic(g))return true; // exact NPC-community callback only in these two stock graphs
     const auto allowed=[&](std::string_view phrase,const Strings& callbacks){
         return std::all_of(callbacks.begin(),callbacks.end(),[&](const auto& callback){return registry_condition_name(g,phrase,callback);});
@@ -789,6 +829,7 @@ struct Frame{
     std::string registry_source{};
     std::optional<stock_universal::Read> universal{}; // actual full stock resource and projected terminal questions
     std::optional<FarewellRead> farewell{}; // actual stock dynamic label seed; zero is internal preflight only
+    std::optional<stock_quest_inquiry::Read> inquiry{};
 };
 // Exact scoped evidence produced by native graph_predicate(). Owner ID,
 // inventory child identity and correlated complementary reads must match
@@ -828,7 +869,7 @@ struct RegistryContactReads {
             if(!held.second&&held.first->second!=value)return false;
             return stock_faction_dialogue::evaluate(*rule,value)==read.passed;
         }
-        if(const auto* rule=stock_campaign_custody::find(callback)){
+        if(const auto* rule=stock_campaign_custody::find(callback,f.graph.id,phrase)){
             const auto prefix="stock_campaign_custody:"+expected_npc+":";
             if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
             std::string_view row(read.shape);row.remove_prefix(prefix.size());
@@ -875,6 +916,8 @@ inline bool registry_source_frame(const Frame& f){
         f.graph.id==stock_faction_dialogue::topic(false))&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2])return false;
     if(const auto* rule=flag_closing_rule(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->level=="zaton"?1:2])return false;
+    if(const auto* lead=stock_campaign_custody::lead(f.graph.id))
+        if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[lead->level=="zaton"?1:2])return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
         bool all=true;
         for(const auto& id:required){const auto it=f.info_reads.find(id);if(it==f.info_reads.end())return {};all=all&&(it->second==expected);}
@@ -1151,7 +1194,55 @@ inline bool stock_universal_frame(const Frame& f){
     }
     const auto* leave=g.get(u.exit_id);return leave&&leave->text=="dm_universal_actor_exit"&&leave->label==u.exit_label&&leave->action.empty()&&leave->next.empty();
 }
+inline bool stock_inquiry_frame(const Frame& f){
+    namespace qi=stock_quest_inquiry;
+    if(!f.inquiry||!qi::valid(*f.inquiry)||!inquiry_roles(f.graph)||!f.scope.managed||!script_dialogue::is_generic(f.scope.script)||
+       !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
+       !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.bags.counterparty||f.farewell||f.universal||
+       stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[0]||
+       !f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty())return false;
+    // The local provider observes original native world predicates and
+    // canonical flags. Independently validate the exact complete set
+    // of eligible NPC alternatives for each displayed original question.
+    stock_registry_world::Snapshot world;
+    const auto flag=[&](std::string_view key)->std::optional<bool>{
+        const auto at=f.info_reads.find(std::string(key));return at==f.info_reads.end()?std::nullopt:std::optional<bool>(at->second);
+    };
+    const auto allowed=[&](const Node& n)->std::optional<bool>{
+        bool yes=true;
+        for(const auto& value:n.have){const auto v=flag(value);if(!v)return {};yes=yes&&*v;}
+        for(const auto& value:n.lacks){const auto v=flag(value);if(!v)return {};yes=yes&&!*v;}
+        const auto found=f.reviewed.find(n.id);
+        std::size_t k=0;
+        for(const auto& cb:n.conditions){
+            if(std::string_view(cb)==qi::disabled){yes=yes&&qi::available(f.inquiry->cache,n.id);continue;}
+            if(const auto* rule=qi::terrain_rule(cb)){const auto pass=qi::terrain_pass(*rule,f.inquiry->terrain);if(!pass)return {};yes=yes&&*pass;continue;}
+            if(!shared_world_condition_name(cb)||found==f.reviewed.end()||k>=found->second.size())return {};
+            const auto& read=found->second[k++];
+            if(!stock_registry_world::matches(world,cb,read.shape,read.passed,flag))return {};
+            yes=yes&&read.passed;
+        }
+        if(found!=f.reviewed.end()&&found->second.size()!=k)return {};
+        return yes;
+    };
+    std::set<std::string> exact{"0","1","98"};
+    for(const auto& q:f.inquiry->questions){
+        const auto* node=f.graph.get(q.id);if(!node)return false;const auto pass=allowed(*node);if(!pass||!*pass)return false;
+        if(!exact.insert(q.id).second)return false;
+        std::set<std::string> replies;
+        for(const auto& id:node->next){
+            const auto* reply=f.graph.get(id);if(!reply)return false;const auto permit=allowed(*reply);if(!permit)return false;
+            if(*permit){
+                if(info_effect(*reply)||!reply->action.empty()||!reply->next.empty()||!replies.insert(id).second||!exact.insert(id).second)return false;
+            }
+        }
+        if(replies!=std::set<std::string>(q.replies.begin(),q.replies.end()))return false;
+    }
+    return f.eligible==exact;
+}
 inline bool valid(const Frame& f){
+    if(f.inquiry)return stock_inquiry_frame(f);
+    if(stock_quest_inquiry::find(f.graph.id))return false;
     if(f.universal)return stock_universal_frame(f);
     if(registry_start_id(f.graph.id)||f.graph.generic_npc_opening)return false; // never a member option
     if(f.farewell){if(!stock_farewell_frame(f))return false;}
@@ -1285,14 +1376,14 @@ inline std::optional<std::string> opening_text_key(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||!(a.inquiry==b.inquiry)||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
 struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{},terminal{};};
-struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};std::optional<stock_universal::Category> universal_choice{};};
+struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};std::optional<stock_universal::Category> universal_choice{};std::optional<std::string> inquiry_choice{};};
 class Session final{
     using Time=tq::Clock::time_point;
     std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;std::vector<std::string> candidates_;Time until_{};
@@ -1408,7 +1499,7 @@ public:
     void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();candidates_.clear();until_={};}}
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
-        try{if(!valid(f)||!f.resumed_gives.empty()||f.universal||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
+        try{if(!valid(f)||!f.resumed_gives.empty()||f.universal||f.inquiry||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
             // An actual NPC starter speaks original phrase zero before its
             // first authored member alternatives. Never offer an NPC line
             // as if the member had said it.
@@ -1429,6 +1520,7 @@ public:
     // an NPC starter or a post-choice continuation. A verified effect on a
     // descendant does not imply the actor can reach it from the topic root.
     static bool reachable_topic_root(const Frame& f){
+        if(f.inquiry)return stock_inquiry_frame(f);
         if(f.universal)return stock_universal_frame(f);
         const auto* entry=f.graph.get("0");std::map<std::string,bool> memo;
         return entry&&viable(f,*entry,memo);
@@ -1570,6 +1662,19 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
+            if(f.inquiry){
+                if(chosen=="0"){
+                    if(next_==UINT64_MAX){clear();return {};}
+                    result.npc_reply=f.graph.get("1")->label;Offer next{++next_,{}};
+                    candidates_.clear();
+                    for(const auto& q:f.inquiry->questions){next.options.push_back({q.id,f.graph.get(q.id)->label});candidates_.push_back(q.id);}
+                    next.options.push_back({"98",f.graph.get("98")->label});candidates_.push_back("98");
+                    offer_=next;frame_=f;until_=now+std::chrono::seconds(20);result.next=std::move(next);return result;
+                }
+                if(chosen=="98"){clear();return result;}
+                for(const auto& q:f.inquiry->questions)if(chosen==q.id){result.inquiry_choice=q.id;clear();return result;}
+                clear();return {};
+            }
             if(f.universal){
                 const auto& u=*f.universal;
                 if(chosen=="0"){

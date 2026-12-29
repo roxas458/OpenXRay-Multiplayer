@@ -13,6 +13,8 @@
 #include "stock_quest_witness.hpp"
 #include "stock_story_life_native.hpp"
 #include "stock_task_party_script.hpp"
+#include "stock_story_zone_native.hpp"
+#include "stock_task_shared_effect_native.hpp"
 #include "original_surge_task_adapter_native.hpp"
 #include "private_route_hooks.hpp"
 #include "managed_scripted_emission.hpp"
@@ -442,6 +444,131 @@ bool pinned_quest_item_sources(){
     for(const auto& file:files)if(!original_surge_task::cop_resource("$game_config$",file.name,file.pin))return false;
     return true;
 }
+// The six original X8 documents have no individual task marker. Each
+// is consumed by a distinct stock sr_idle actor_has_item row; a seventh
+// stock state machine increments visible progress and unlocks the final room.
+// Admit only the original world object, while its own restrictor is still
+// waiting for it and the preceding document count is fully settled.
+struct X8Rule{const char* item;const char* waiting;const char* file;original_surge_task::cop::Pin pin;};
+constexpr X8Rule x8_rules[]{
+    {"pri_a19_american_experiment_info","sr_idle@wait",R"(scripts\labx8\lx8_scentific_room.ltx)",{426,{{0xaa,0xcf,0x5c,0xd2,0x47,0xaf,0xdc,0xa5,0x82,0x57,0xb1,0x18,0x14,0xaf,0xca,0x69,0x81,0x54,0x99,0xac}},UINT64_C(0x1ddcfc1be58eb30d)}},
+    {"pri_a19_lab_x10_info","sr_idle@start",R"(scripts\labx8\lx8_sr_lab_x10.ltx)",{182,{{0xd2,0x69,0x78,0xa9,0x4b,0xcd,0x2a,0x45,0x64,0x52,0x81,0xd1,0x3b,0x98,0x62,0xac,0xf3,0x7d,0x57,0x13}},UINT64_C(0xe3b42a8f2186bbe6)}},
+    {"pri_a19_lab_x7_info","sr_idle@start",R"(scripts\labx8\lx8_sr_pressure_room_x7.ltx)",{180,{{0xe8,0x79,0x78,0xc7,0x7c,0xd5,0xb6,0x2b,0x45,0xaa,0x8b,0x38,0x46,0x61,0x89,0x61,0x21,0x90,0x24,0x5b}},UINT64_C(0x29a93147be284570)}},
+    {"pri_a19_lab_x18_info","sr_idle@start",R"(scripts\labx8\lx8_sr_service_floor_x18.ltx)",{182,{{0x52,0xb5,0x31,0x6a,0x49,0xd1,0xc8,0xd1,0xf6,0x0e,0x2b,0x6d,0x41,0x01,0x9e,0x28,0xc9,0x7d,0x29,0x8f}},UINT64_C(0x438bf0e2f8219476)}},
+    {"lx8_service_instruction","sr_idle@start",R"(scripts\labx8\lx8_sr_service_instruction.ltx)",{163,{{0x51,0x68,0x6c,0x4b,0x5d,0x10,0xa3,0x1d,0x87,0x61,0x2e,0xdf,0xd4,0x16,0x74,0x83,0x2e,0x84,0x9a,0xc9}},UINT64_C(0x0941547620ad26a0)}},
+    {"pri_a19_lab_x16_info","sr_idle@start",R"(scripts\labx8\lx8_sr_staff_room_x16.ltx)",{182,{{0x55,0x13,0xf4,0x36,0x12,0xad,0x1a,0xa1,0x3b,0x86,0xdc,0xc6,0xea,0xa2,0x30,0x51,0xf0,0x0e,0xe5,0x75}},UINT64_C(0x19dbdc55af836326)}}
+};
+constexpr original_surge_task::cop::NamedPin x8_counter{R"(scripts\labx8\lx8_sr_counter.ltx)",{882,{{0x6d,0x7c,0x24,0xf6,0x7c,0x9f,0x7e,0x2f,0x64,0x77,0xfc,0x2c,0x75,0x96,0x9a,0x7b,0x91,0x6f,0x09,0xf3}},UINT64_C(0xb0085ba9fce47ebc)}};
+constexpr const char* x8_counter_stages[]{"sr_idle@one","sr_idle@two","sr_idle@three","sr_idle@four","sr_idle@five","sr_idle@six","sr_idle@controller"};
+const X8Rule* x8_rule(std::string_view item){for(const auto& row:x8_rules)if(item==row.item)return &row;return nullptr;}
+bool pinned_x8_sources(){
+    using original_surge_task::cop_resource;using managed_shelter_native::cop_cover_callback;
+    // Do not enter the travel/checkpoint owner here: this read also runs
+    // inside the active quest pickup, which intentionally fences writes.
+    if(!pinned_quest_item_sources()||!managed_shelter_native::original_surge_host_ready()||party_rollback::recovery_required()||
+       !cop_resource("$game_config$",x8_counter.name,x8_counter.pin)||
+       !cop_resource("$game_scripts$","sr_idle.script",stock_story_zone::idle)||
+       !cop_resource("$game_scripts$","xr_effects.script",original_surge_task::cop::Pin{92841,{{0xac,0x7e,0x43,0xd9,0xd2,0x90,0xe4,0xcd,0x3c,0x7a,0xf1,0x31,0xeb,0x66,0xb0,0xf8,0xf9,0xa9,0xaa,0x63}},UINT64_C(0x67fd981c414a29b0)}))return false;
+    for(const auto& dep:stock_task_party::dependencies)if(!cop_resource(dep.alias,dep.path,dep.pin))return false;
+    for(const auto& rule:x8_rules)if(!cop_resource("$game_config$",rule.file,rule.pin))return false;
+    return cop_cover_callback("xr_conditions","actor_has_item","xr_conditions.script",517,520)&&
+        cop_cover_callback("xr_conditions","counter_equal","xr_conditions.script",562,569)&&
+        cop_cover_callback("xr_effects","inc_counter","xr_effects.script",780,789)&&
+        cop_cover_callback("xr_logic","pstor_store","xr_logic.script",1256,1267)&&
+        cop_cover_callback("xr_logic","pstor_retrieve","xr_logic.script",1269,1283)&&
+        cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678);
+}
+struct X8Live{const X8Rule* selected{};unsigned amount{};bool after{};bool ok{};};
+// Read the actual stock restrictor instances, not just filenames in the
+// archive. Canonical native object, Lua wrapper, raw db rows and merged ini
+// must all agree. No Lua predicate/action is ever called by this observer.
+int x8_live_read(lua_State* vm){
+    namespace z=stock_story_zone::detail;namespace orig=ground_native::cop_supply;
+    try{
+        auto* p=static_cast<X8Live*>(lua_touserdata(vm,1));if(!p||!p->selected||p->amount>6||!lua_checkstack(vm,180)||!orig::module(vm,"db"))return 0;
+        const int db=lua_gettop(vm);if(!z::raw(vm,db,"actor")||!z::wrapper(vm,lua_gettop(vm),g_actor->OXRMP_ExistingLuaGameObject())||
+           !z::raw(vm,db,"storage")||!orig::plain(vm,lua_gettop(vm)))return 0;
+        const int storage=lua_gettop(vm);lua_rawgeti(vm,storage,0);const int actor=lua_gettop(vm);
+        if(!orig::plain(vm,actor)||!z::raw(vm,actor,"object")||!z::wrapper(vm,lua_gettop(vm),g_actor->OXRMP_ExistingLuaGameObject())||
+           !z::raw(vm,actor,"pstor")||!orig::plain(vm,lua_gettop(vm))||!z::raw(vm,lua_gettop(vm),"lx8_documents")||
+           lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=p->amount)return 0;
+        lua_settop(vm,storage);unsigned scanned=0,docs=0,counter=0;lua_pushnil(vm);
+        while(lua_next(vm,storage)){
+            const int row=lua_gettop(vm);if(++scanned>65535)return 0;
+            if(!lua_istable(vm,row)){lua_pop(vm,1);continue;}
+            if(!z::raw(vm,row,"ini_filename"))return 0;
+            const bool doc=z::text(vm,-1,p->selected->file),count=z::text(vm,-1,x8_counter.name);lua_pop(vm,1);
+            if(!doc&&!count){lua_pop(vm,1);continue;}
+            if(!orig::plain(vm,row)||lua_type(vm,row-1)!=LUA_TNUMBER)return 0;
+            const auto num=lua_tonumber(vm,row-1);if(!(num>0&&num<65535)||num!=unsigned(num))return 0;
+            auto* zone=dynamic_cast<CSpaceRestrictor*>(Level().Objects.net_Find(u16(num)));
+            const char* stage=doc?(p->after?"sr_idle@nil":p->selected->waiting):x8_counter_stages[p->amount];
+            // After the sixth document the genuine controller can already
+            // have died, and the original restrictor may have advanced again.
+            if(count&&p->after&&p->amount==6&&z::field(vm,row,"active_section","sr_idle@nil"))stage="sr_idle@nil";
+            if(!zone||!zone->cName().c_str()||!stock_task_party::detail::zone_current(*zone,{"","labx8",zone->cName().c_str()})||
+               !z::raw(vm,row,"object")||!z::wrapper(vm,lua_gettop(vm),zone->OXRMP_ExistingLuaGameObject())||
+               !z::field(vm,row,"active_scheme","sr_idle")||!z::field(vm,row,"active_section",stage)||!z::raw(vm,row,"sr_idle"))return 0;
+            const int st=lua_gettop(vm);if(!z::field(vm,st,"scheme","sr_idle")||!z::field(vm,st,"section",stage)||!z::raw(vm,st,"npc")||
+               !z::wrapper(vm,lua_gettop(vm),zone->OXRMP_ExistingLuaGameObject())||!z::raw(vm,st,"ini"))return 0;
+            const int ini_at=lua_gettop(vm);using namespace luabind::detail;
+            if(!z::same_field(vm,row,"ini",ini_at)||lua_type(vm,ini_at)!=LUA_TUSERDATA||lua_objlen(vm,ini_at)!=sizeof(object_rep))return 0;
+            const auto* obj=get_instance(vm,ini_at);const auto* cls=obj?obj->crep():nullptr;
+            if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return 0;
+            const CInifile* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
+            string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$",doc?p->selected->file:x8_counter.name,false)||
+               z::path_key(path)!=z::path_key(ini->fname())||!ini->section_exist(stage))return 0;
+            if(doc&&!p->after){
+                // The selected source's only action is the exact original
+                // item-presence gate and one increment, optionally one info.
+                if(!ini->line_exist(stage,"on_info")||!z::raw(vm,st,"logic")||!z::plain(vm,lua_gettop(vm),1))return 0;
+                lua_rawgeti(vm,-1,1);const int condition=lua_gettop(vm);
+                if(!z::plain(vm,condition,2)||!z::field(vm,condition,"name","on_info")||!z::raw(vm,condition,"condlist")||!z::plain(vm,lua_gettop(vm),1))return 0;
+                lua_rawgeti(vm,-1,1);const int action=lua_gettop(vm);
+                if(!z::plain(vm,action,3)||!z::field(vm,action,"section","sr_idle@nil")||!z::raw(vm,action,"infop_check")||!z::plain(vm,lua_gettop(vm),1))return 0;
+                lua_rawgeti(vm,-1,1);const int check=lua_gettop(vm);
+                if(!z::plain(vm,check,3)||!z::field(vm,check,"func","actor_has_item")||!z::raw(vm,check,"expected")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||
+                   !z::raw(vm,check,"params")||!z::plain(vm,lua_gettop(vm),1))return 0;
+                lua_rawgeti(vm,-1,1);if(!z::text(vm,-1,p->selected->item))return 0;
+                std::vector<stock_task_shared_effect::source::Effect> effects;
+                if(p->selected!=&x8_rules[4])effects.push_back({p->selected->item,{},true});
+                effects.push_back({"inc_counter",{"lx8_documents"},false});
+                if(!stock_task_shared_effect::exact_shape(vm,action,effects))return 0;
+            }
+            if(doc?++docs!=1:++counter!=1)return 0;lua_settop(vm,row-1);
+        }
+        p->ok=docs==1&&counter==1;
+    }catch(...){}
+    return 0;
+}
+std::optional<unsigned> x8_progress(const X8Rule& rule,bool after){
+    if(!g_actor||!g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"labx8")||
+       !g_actor->g_Alive()||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!pinned_x8_sources())return {};
+    unsigned flags=0,carried=0;bool gap=false,selected=false;
+    for(unsigned n=1;n<=6;++n){const auto name="lx8_doc_"+std::to_string(n);const bool has=g_actor->HasInfo(name.c_str());if(has&&gap)return {};if(has)++flags;else gap=true;}
+    for(const auto& document:x8_rules){
+        unsigned count=0;for(const auto* local:g_actor->inventory().m_all)if(local&&local->object().cNameSect().c_str()&&!std::strcmp(local->object().cNameSect().c_str(),document.item))++count;
+        if(count>1)return {};if(count)++carried;if(&rule==&document)selected=count!=0;
+        // Every ordinary authored document has its own persistent info;
+        // the service instruction only contributes to the shared counter.
+        if(&document!=&x8_rules[4]&&bool(g_actor->HasInfo(document.item))!=(count!=0))return {};
+    }
+    if(carried!=flags||selected!=after||(!after&&flags>=6))return {};
+    auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return {};
+    struct Restore{lua_State* vm;int top;bool running;~Restore(){lua_settop(vm,top);lua_gc(vm,running?LUA_GCRESTART:LUA_GCSTOP,0);}} guard{vm,lua_gettop(vm),lua_gc(vm,LUA_GCISRUNNING,0)!=0};
+    lua_gc(vm,LUA_GCSTOP,0);X8Live probe{&rule,flags,after};const auto rc=lua_cpcall(vm,x8_live_read,&probe);
+    if(rc||!probe.ok)return {};return flags;
+}
+const CGameTask* x8_task(const X8Rule& rule,CPda& item,const CSE_ALifeItemPDA& entity){
+    auto* task=exact_active_root("pri_a19_lab_x8_investigation");
+    if(!task||task->GetTaskType()!=eTaskTypeStoryline||item.GetClassId()!=xray::make_clsid("S_PDA   ")||!item.IsQuestItem()||
+       !entity.children.empty()||!pSettings->line_exist(rule.item,"script_binding")||std::strcmp(pSettings->r_string(rule.item,"script_binding"),"bind_physic_object.init"))return nullptr;
+    unsigned copies=0;for(const auto& row:ai().alife().objects().objects()){
+        const auto* e=row.second;if(!e||e->ID!=row.first)return nullptr;
+        if(e->s_name.c_str()&&!std::strcmp(e->s_name.c_str(),rule.item)){if(e!=&entity||++copies!=1)return nullptr;}
+    }
+    return copies==1?task:nullptr;
+}
 const CGameTask* named_corpse_task(const CorpseRule& rule,CAI_Stalker& corpse){
     namespace trace=stock_story_life_condition::contact_trace;
     if(!Level().name().c_str()||std::strcmp(Level().name().c_str(),rule.level)||
@@ -583,7 +710,12 @@ std::optional<Source> aimed(CActor& guest){
     // before dereferencing inventory via either of the stock lookup paths.
     for(const auto* row:inv.m_all)if(!row||row->object().ID()==id)return {};
     if(inv.GetItemFromInventory(section)||!inv.CanTakeItem(obj))return {};
-    const auto task=task_target(id,*entity);
+    auto task=task_target(id,*entity);std::optional<unsigned> x8_count;
+    if(const auto* document=x8_rule(section)){
+        const auto* root=x8_task(*document,*obj,*entity);if(!root||(task&&task->first!=root))return {};
+        x8_count=x8_progress(*document,false);if(!x8_count)return {};
+        task=std::make_pair(root,task?task->second:nullptr);
+    }
     if(!task||!task->first->m_ID.c_str()||(!obj->IsQuestItem()&&!package_lineage(*obj,*task->first))||
        !obj->OXRMP_StockQuestPickupUseCallback()||!original_passive_pda(*obj,*entity))return {};
     // The full canonical registry must agree that this is a single
@@ -592,7 +724,7 @@ std::optional<Source> aimed(CActor& guest){
     const auto& rows=ai().alife().objects().objects();if(rows.size()>UINT16_MAX)return {};
     for(const auto& row:rows){const auto* other=row.second;if(!other||other->ID!=row.first||
         std::find(other->children.begin(),other->children.end(),id)!=other->children.end())return {};}
-    return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(obj),host,entity,task->first,task->second,id,obj->spawn_time(),section,task->first->m_ID.c_str(),task->first->m_ReceiveTime,bool(obj->IsQuestItem())};
+    return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(obj),host,entity,task->first,task->second,id,obj->spawn_time(),section,task->first->m_ID.c_str(),task->first->m_ReceiveTime,bool(obj->IsQuestItem()),std::nullopt,std::nullopt,x8_count};
 }
 }
 bool checkpoint_blocked()noexcept{
@@ -757,6 +889,22 @@ Result observe(const lifetime::Mark& role)noexcept{
             const auto count=std::count(e->children.begin(),e->children.end(),p.source.id);
             if(count&&(count!=1||e!=host||++parents!=1))return fail();}
         if(parents!=1)return fail();
+        if(p.source.x8_count){
+            const auto* document=x8_rule(p.source.section);
+            const auto* root=document?x8_task(*document,*item,*entity):nullptr;
+            if(!root||root!=p.source.task||root->m_ReceiveTime!=p.source.received)return fail();
+            // Wait for the real original document rule + counter state and
+            // ordered info progression before a second guest may take another
+            // document or a checkpoint is allowed. No direct mutation.
+            const auto progress=x8_progress(*document,true);
+            if(!progress)return Result::pending;
+            // The canonical actor may legitimately collect another note
+            // after the selected original rule settles but before this owner
+            // frame polls. An exact later prefix is not a failed receipt:
+            // all carried originals, their flags, the actual counter and
+            // the selected rule's own terminal state have been witnessed.
+            if(*progress<=*p.source.x8_count)return fail();
+        }
         // Canonical stock item is now in actor0; original on-item-take
         // callbacks and subsequent original dialogue predicates own progress.
         if(box){box->set_in_use(false);if(box->in_use())return fail();}

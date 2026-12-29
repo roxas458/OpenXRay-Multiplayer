@@ -16,7 +16,7 @@ ordered(h,"native_guest_role","struct Frame","wire::codec::token_ok","f.checkpoi
 state=read("net/src/checkpoint_native_sleep_state.inc");assert "CheckpointLoadVoteMember" in state and "native_party_sleep::Ballot" in state
 n=read("net/src/checkpoint_native_sleep_impl.inc")
 ordered(n,"checkpoint_sleep_active()","ballots[n].blocked()","checkpoint_sleep_member","same_lifetime(lane.lease)","checkpoint_transfer::same",
-        "member.owner.same(row.native.owner)","checkpoint_sleep_roster_current","checkpoint_load_vote_cohort(now)","actual->size()!=sleep.members.size()",
+        "member.owner.same(row.native.owner)","checkpoint_sleep_roster_current","checkpoint_load_vote_cohort(now,require_fresh)","actual->size()!=sleep.members.size()",
         "a.lease.same_lifetime(b.lease)","a.owner.same(b.owner)")
 ordered(n,"checkpoint_sleep_answer_current","remote_native_load_vote::confirmed_answer(row.control.lane->confirmed_acks,answer,current,now)","service_checkpoint_sleep","event.channelID!=0",
         "grant->verify","packet->serial!=peer.received+1","checkpoint_sleep_answer_current","packet->state.ticket<sleep.ticket","sleep.ballots[*member].answer",
@@ -94,3 +94,17 @@ stale=server.split('if(!ack||!checkpoint_sleep_answer_current',1)[1].split('if(o
 assert 'checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale' in stale
 assert 'rs::matches_prompt(*peer.first_pending,*packet,offered)' in stale and '.answer(' not in stale
 assert 'checkpoint_dialogue_guest_ack(now,false,false)' in n
+
+# Never cancel a clean pre-clock proposal solely because a real existing
+# member's ACK crossed the short TTL. The native stock execution/wake path
+# and a stale received decision keep the original strict fences.
+ordered(n,'checkpoint_sleep_refresh(', 'Vote::executing)executing=true',
+        'checkpoint_sleep_roster_current(sleep,now,false)','executing&&exact&&checkpoint_sleep_roster_current(sleep,now)',
+        'cohort_continuity(exact,fresh,executing)','checkpoint_load_vote_controls_clear(now,false)',
+        'vote.expire(now,current)','checkpoint_sleep_cancel(sleep.ticket)')
+ordered(ep,'checkpoint_native_sleep_vote(', 'checkpoint_sleep_refresh(now)', 'lease.same_lifetime(lease)',
+        'sleep->ballots[n].current(now)', 'Vote::consented&&!p_->checkpoint_sleep_roster_current(*sleep,now)', 'vote=native_party_sleep::Vote::pending;',
+        'begin_checkpoint_native_sleep','checkpoint_sleep_roster_current(*sleep,now)','sleep->ballots[*member].current(now)!=ns::Vote::consented',
+        'ballot.begin','finish_checkpoint_native_sleep','checkpoint_sleep_roster_current(*sleep,now)','Vote::executing','ballot.finish(ticket,true)')
+assert 'cohort_continuity' not in stale
+print('REMOTE_NATIVE_SLEEP_ACK_GAP_SOURCE_OK pre-clock proposal retains only exact cohort, host readiness pending until every fresh ACK; executing clock remains strict')

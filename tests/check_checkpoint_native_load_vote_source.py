@@ -30,7 +30,7 @@ require(impl,'checkpoint_load_vote_cohort','!members.empty()||!probes.empty()','
 require(ep,'begin_checkpoint_native_load_vote','const lifetime::Mark& pin','!pin.alive()','pin.same(row.owner)',
         'vote.pin=pin','checkpoint_load_vote_cohort(now)','checkpoint_load_vote_controls_clear(now)',
         'vote.ballot.begin(ticket,target,vote.members.size(),now)','motion.suspend_through','checkpoint_load_vote_last_ticket=ticket',
-        'state.phase==rv::Phase::unanimous&&!p_->checkpoint_load_vote_states_queued(*vote)','state.phase=rv::Phase::voting',
+        'state.phase==rv::Phase::unanimous&&(!p_->checkpoint_load_vote_roster_current(*vote,now)||!p_->checkpoint_load_vote_states_queued(*vote))','state.phase=rv::Phase::voting',
         'vote->pin.alive()','p_->checkpoint_load_vote_roster_current(*vote,now)','p_->checkpoint_load_vote_states_queued(*vote)',
         'vote->ballot.consume(ticket,now)','checkpoint_native_guest_receipt()','owner.scene.same(receipt->install_lifetime())',
         'owner.socket.same(receipt->link_lifetime())','state.submitted!=rv::Choice::pending','state.submitted=choice')
@@ -70,3 +70,31 @@ stale=impl.split('if(!ack||!row.control.lane||!rv::confirmed_answer',1)[1].split
 require(stale,'checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale',
         'rv::matches_prompt(*peer.first_prompt,*packet,offered)','vote.ballot.cancel(offered.ticket)','peer.received=packet->serial;return true;')
 assert 'ballot.answer(' not in stale and 'checkpoint_dialogue_guest_ack(now,false,false)' in impl
+
+# Waiting OR gaps are not actual owner changes. A previously started ballot
+# may retain only its frozen exact socket/member/owner/pin cohort while the
+# original deadline and mutation barrier remain. Start, stale answer, new
+# unanimous delivery and actual local consumption still require fresh ACK.
+def ordered(s,*tokens):
+    n=0
+    for token in tokens:n=s.index(token,n)+len(token)
+require(core,'bool cohort_continuity(', 'return exact&&(!irreversible||all_fresh);')
+ordered(impl,'checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true)',
+        'checkpoint_dialogue_host_ack(row,now,require_fresh)', 'checkpoint_load_vote_roster_current(', 'vote.pin.alive()',
+        'checkpoint_dialogue_host_ack(row->second,now,require_fresh)','checkpoint_load_vote_member(row->second,vote)',
+        'checkpoint_load_vote_refresh(', 'vote.ballot.expire(now)', 'checkpoint_load_vote_roster_current(vote,now,false)',
+        'vote.ballot.consumed()', 'fresh=consumed&&exact&&checkpoint_load_vote_roster_current(vote,now)',
+        'cohort_continuity(exact,fresh,consumed)', 'checkpoint_load_vote_controls_clear(now,false)',
+        'vote.ballot.cancel(vote.ballot.ticket())')
+ordered(impl, 'bool flush_checkpoint_load_vote(', 'checkpoint_dialogue_host_ack(row,now)',
+        'state.phase==rv::Phase::unanimous&&!checkpoint_load_vote_roster_current(vote,now)', 'checkpoint_load_vote_send(')
+ordered(ep,'checkpoint_native_load_vote_state(', 'checkpoint_load_vote_refresh(now)', 'state.phase==rv::Phase::unanimous&&',
+        '!p_->checkpoint_load_vote_roster_current(*vote,now)', '!p_->checkpoint_load_vote_states_queued(*vote)', 'state.phase=rv::Phase::voting',
+        'bool Endpoint::commit_checkpoint_native_load_vote(', 'checkpoint_load_vote_roster_current(*vote,now)',
+        'checkpoint_load_vote_states_queued(*vote)', 'vote->ballot.consume(ticket,now)')
+assert 'cohort_continuity' not in stale # expired RECEIVED decision must still cancel, not use waiting-cohort retention
+fixture=read('tests/native_party_sleep.cpp')
+require(fixture,'waiting_load.begin(41,target,3,at)','rv::cohort_continuity(true,false,false)',
+        '!rv::cohort_continuity(true,false,true)', 'waiting_load.report().accepted==2',
+        'waiting_load.report().phase==rv::Phase::cancelled')
+print('REMOTE_LOAD_VOTE_ACK_GAP_SOURCE_OK existing exact cohort only, no stale decision, no deadline extension or executable unanimous proof without fresh all-peer ACKs')

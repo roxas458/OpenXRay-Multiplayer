@@ -23,7 +23,11 @@ ordered(wire,'remote_native_motion::ConfirmedAcks confirmed_acks','checkpoint_mo
         'if(input.ack_sequence<=floor)return true;','stage_before_ack(',
         'rm::classify_ack','rm::AckDisposition::fresh','lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]',
         'rm::ConfirmedAck{ack,issued->at,now}','lane.motion.confirm_ack')
-assert wire.count('lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]')==1
+assert wire.count('lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]=')==1
+# Host endurance may READ the exact previously confirmed record only.
+continuation=wire.split('bool checkpoint_native_host_continuation(',1)[1].split('bool checkpoint_motion_send(',1)[0]
+assert 'const auto& confirmed=lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]' in continuation
+assert 'lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]=' not in continuation and 'lane.ack_at=' not in continuation
 ordered(role,'take_native_guest_motion','checkpoint_motion_host_open(row,now)','checkpoint_load_vote_blocks(row)',
         'remote_native_motion::ack_fresh','lane.motion.take',
         'remote_native_motion::confirmed_wish(lane.confirmed_acks,sample->frame,now)','return nm::AcceptedWish')

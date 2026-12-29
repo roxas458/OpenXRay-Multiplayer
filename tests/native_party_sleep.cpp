@@ -111,6 +111,34 @@ int main(){
     CHECK(load_ballot.report().phase==rv::Phase::unanimous&&load_ballot.consume(22,at)&&!load_ballot.consume(22,at));
     CHECK(load_ballot.cancel(22)&&load_ballot.begin(23,target,1,at));current.ticket=23;current.target=target;
     CHECK(!load_ballot.answer(0,current,at+seconds(30))&&load_ballot.report().phase==rv::Phase::cancelled);
+    // Actual transport's before/after-execution continuity predicate.
+    // Two accepted votes must not be discarded because a third exact
+    // connected owner is waiting for its fresh OR ACK. No fake yes; the
+    // same transport still independently requires ALL fresh at consume.
+    rv::Ballot waiting_load;CHECK(waiting_load.begin(41,target,3,at));
+    const rv::State wait_yes{41,target,rv::Phase::voting,rv::Choice::yes,0,0};
+    CHECK(waiting_load.answer(0,wait_yes,at)&&waiting_load.answer(1,wait_yes,at));
+    CHECK(rv::cohort_continuity(true,false,false)&&!rv::cohort_continuity(false,true,false)&&
+          !rv::cohort_continuity(true,false,true)&&rv::cohort_continuity(true,true,true));
+    waiting_load.expire(at+milliseconds(900));
+    CHECK(waiting_load.blocked()&&waiting_load.report().accepted==2&&waiting_load.report(2).local==rv::Choice::pending&&
+          !waiting_load.consume(41,at+milliseconds(900)));
+    // Existing exact roster recovered before the original timeout: the
+    // third independently confirmed answer completes the old ticket once.
+    CHECK(waiting_load.answer(2,wait_yes,at+seconds(1))&&waiting_load.consume(41,at+seconds(1))&&
+          !waiting_load.consume(41,at+seconds(1)));
+    CHECK(waiting_load.cancel(41)&&waiting_load.begin(42,target,3,at+seconds(2)));
+    waiting_load.expire(at+seconds(32));
+    CHECK(waiting_load.report().phase==rv::Phase::cancelled&&!waiting_load.consume(42,at+seconds(32)));
+    // Separate group sleep remains proposal-only through the same OR
+    // gap. Expiry/role loss never becomes consent, and executing requires
+    // the original fresh native proof even after all three actual yes rows.
+    ns::Ballot waiting_sleep;
+    CHECK(waiting_sleep.request(42,8,at));
+    waiting_sleep.expire(at+milliseconds(900),rv::cohort_continuity(true,false,false));
+    CHECK(waiting_sleep.state().vote==ns::Vote::pending&&!waiting_sleep.begin(42,at+milliseconds(900)));
+    waiting_sleep.expire(at+seconds(1),rv::cohort_continuity(false,true,false));
+    CHECK(waiting_sleep.state().vote==ns::Vote::cancelled&&!waiting_sleep.begin(42,at+seconds(1)));
     const bootstrap::Token saved{90,71,3,7};
     rv::Frame vote_packet{rv::Op::state,saved,token,8,1,ack,{22,other_target,rv::Phase::unanimous,rv::Choice::yes,3,3}};vote_packet.tag.fill(0x5a);
     const auto signed_vote=rv::wire::encode(vote_packet);const auto decoded_vote=rv::wire::decode(signed_vote.data(),signed_vote.size());

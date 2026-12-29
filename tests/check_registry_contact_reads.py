@@ -10,15 +10,17 @@ def text(name):return (src/name).read_text(encoding='utf-8')
 g=text('stock_dialogue_graph.hpp');native=text('typed_stock_native.inc')
 lane=g.split('inline bool registry_condition_name(',1)[1].split('using InfoFlags=',1)[0]
 for evidence in ('campaign_custody_shape(g)', 'recruitment_topic_shape(g)', 'stock_party_recruitment::allowed(callback,g.id,phrase)',
-                 'sokolov_evacuation_shape(g)', 'rule->topic==g.id&&rule->node==phrase','!allowed(n.id,n.conditions)'):
+                 'sokolov_evacuation_shape(g)', 'stock_campaign_custody::find(callback,g.id,phrase)','!allowed(n.id,n.conditions)'):
     assert evidence in lane,evidence
 reads=g.split('struct RegistryContactReads {',1)[1].split('inline bool registry_source_frame(',1)[0]
 for evidence in ('f.bags.guest.wallet_settlement','tq::verified_supply_bag','tq::verified_money_at_least',
                  'f.bags.host.items.begin()', 'stock_registry_world::object_id(raw)','id==f.scope.npc||id==f.scope.actor',
                  'prior.first->second!=native', 'stock_party_recruitment::available', 'original_sokolov_evacuation_note:',
-                 'std::to_string(f.scope.npc)'):
+                 'std::to_string(f.scope.npc)','stock_campaign_custody::find(callback,f.graph.id,phrase)'):
     assert evidence in reads,evidence
 assert 'contact.matches(f,id,callbacks[i],read)' in g
+assert 'stock_campaign_custody::find(callback,stock_topic,stock_phrase)' in native
+assert 'r.callback==callback&&r.topic==topic&&r.node==phrase' in text('stock_campaign_custody_rules.hpp')
 for provider in ('stock_campaign_custody::review', 'stock_party_recruitment::review','stock_sokolov_note::absent','stock_actor_wallet_condition::review'):
     assert provider in native
 assert 'sd::same(*v->registry_frame,fresh->frame)' in native
@@ -29,7 +31,14 @@ if '--private-input' in sys.argv:
         'zat_b3_tech_buddies_apologies_both':{'dialogs_zaton.zat_b44_actor_has_not_pda_global'},
         'zat_b3_stalker_mechanic_ufo_memory_repair':{'dialogs_jupiter.jup_b10_actor_has_ufo_memory'},
         'zat_b3_stalker_mechanic_b207_about_dealer_pda':{'dialogs_jupiter.if_actor_has_jup_b9_blackbox'},
-        'pri_a15_sokolov_evacuation_point':{'dialogs_jupiter.pri_a15_sokolov_actor_has_not_note'},
+        'jup_a6_stalker_medik_jup_b217_pda_sell':{'dialogs_jupiter.jup_b207_actor_has_dealers_pda'},
+        'jup_a6_stalker_barmen_jup_b217_pda_sell':{'dialogs_jupiter.jup_b207_actor_has_dealers_pda'},
+        'jup_b217_stalker_tech_jup_b207_pda_sell':{'dialogs_jupiter.jup_b207_actor_has_dealers_pda'},
+        'jup_a6_stalker_barmen_about_halfartefact_jup_b1':{'dialogs_jupiter.if_actor_has_jup_b1_art'},
+        'zat_a2_stalker_barmen_b30_about_halfart_jup_b1':{'dialogs_jupiter.if_actor_has_jup_b1_art'},
+        'jup_b6_scientist_tech_b33_about_snags_container':{'dialogs_zaton.zat_b33_aractor_has_habar'},
+        'jup_b217_stalker_tech_b33_open_package_dialog':{'dialogs_zaton.zat_b33_aractor_has_habar'},
+        'pri_a15_sokolov_evacuation_point' :{'dialogs_jupiter.pri_a15_sokolov_actor_has_not_note'},
         'jup_a10_stalker_vano_pripyat_group':{'dialog_manager.precondition_is_phrase_disabled'},
         'jup_b4_monolith_squad_leader_pripyat_group':{'dialog_manager.precondition_is_phrase_disabled'},
     }

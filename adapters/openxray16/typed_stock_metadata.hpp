@@ -61,7 +61,8 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
        xml.GetNodesNum(node,"caption")>1)return {};
     auto have=sequence(xml,node,"has_info"),lacks=sequence(xml,node,"dont_has_info"),pre=sequence(xml,node,"precondition"),topic_actions=sequence(xml,node,"action");
     const auto list=xml.NavigateToNode(node,"phrase_list",0);if(!list||!have||!lacks||!pre||!topic_actions||topic_actions->size()>1||pre->size()>stock_dialogue::condition_limit)return {};
-    const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>stock_kovalsky::node_limit(dialog))return {};
+    const auto count=xml.GetNodesNum(list,"phrase");const auto* inquiry=stock_quest_inquiry::find(dialog);
+    if(!count||count>(inquiry?inquiry->nodes:stock_kovalsky::node_limit(dialog)))return {};
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),std::move(*pre),{},topic_actions->empty()?"":topic_actions->front()};
     out.generic_npc_opening=generic_npc_opening;

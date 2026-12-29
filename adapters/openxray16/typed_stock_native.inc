@@ -47,6 +47,7 @@ extern float cammera_into_collision_shift;
 #include "stock_dynamic_hello_native.hpp"
 #include "stock_farewell_native.hpp"
 #include "stock_universal_dialogue_native.hpp"
+#include "stock_quest_inquiry_native.hpp"
 #include "stock_actor_info_callback_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -1209,8 +1210,8 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
         }
-        if(const auto* stock=stock_campaign_custody::find(callback)){
-            if(stock->topic!=stock_topic||stock->node!=stock_phrase||!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
+        if(const auto* stock=stock_campaign_custody::find(callback,stock_topic,stock_phrase)){
+            if(!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
             const auto checked=stock_campaign_custody::review(GEnv.ScriptEngine->lua(),*stock,*g_actor,*canonical_contact);
             if(!checked||!stock_story_queue_idle(*g_actor))return {};
             identity=checked->identity;return checked->passed;
@@ -1483,6 +1484,85 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+        if(const auto* inquiry=stock_quest_inquiry::find(name.c_str())){
+            namespace qi=stock_quest_inquiry;
+            // Whole original static graph, not a per-quest replacement.
+            // Unsupported action/item predicates and any still-eligible
+            // original info-writing NPC reply exclude that question.
+            if(!contact_match->simulation||resume_graph||!script_read_window(*s)||!stock_story_queue_idle(*g_actor)||
+               stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[0]||
+               !registry_xml_installed(xml.m_xml_file_name))continue;
+            auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);if(!npc)continue;
+            const auto group=npc->CharacterInfo().Community().id();
+            if(!group.c_str()||std::string_view(group.c_str())!=inquiry->community)continue;
+            auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
+            if(!graph||!sd::inquiry_roles(*graph))continue;
+            // Original phrase_list loader has no dynamic init or callbacks.
+            CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
+            const auto checked=qi::native::review(*g_actor,*npc,*inquiry);
+            if(!checked.cache||!qi::valid(*checked.cache))continue;
+            bool labels_ok=true;for(auto& node:graph->nodes){
+                const auto label=stock_universal::native::label(node.text);if(!label){labels_ok=false;break;}node.label=*label;
+            }
+            if(!labels_ok)continue;
+            const auto* data=actual.get_sd();const auto* hub=data?data->m_PhraseGraph.vertex("1"):nullptr;
+            if(!hub)continue;
+            qi::Read read{data,*checked.cache,{},qi::native::terrain(*npc)};
+            sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{"0","1","98"},{},{},npc_label};
+            frame.registry_source=xml.m_xml_file_name;
+            for(const auto& edge:hub->edges()){
+                const auto* qid=edge.vertex_id().c_str();if(!qid||!qi::available(read.cache,qid))continue;
+                const auto* q=frame.graph.get(qid);if(!q)continue;
+                sd::InfoReads flags;sd::ReviewedConditions reviewed;
+                const auto permit=[&](const sd::Node& node)->std::optional<bool>{
+                    sd::Strings callbacks;bool terrain_ok=true;
+                    for(const auto& callback:node.conditions){
+                        if(std::string_view(callback)==qi::disabled){if(node.id!=q->id)return {};continue;}
+                        if(const auto* rule=qi::terrain_rule(callback)){
+                            const auto pass=qi::terrain_pass(*rule,read.terrain);if(!pass)return {};
+                            terrain_ok=terrain_ok&&*pass;continue;
+                        }
+                        if(!sd::shared_world_condition_name(callback))return {};
+                        callbacks.push_back(callback);
+                    }
+                    sd::PredicateReads evidence;
+                    const auto pass=graph_predicate(*known,flags,node.have,node.lacks,callbacks,member,*gb,wallet,community,evidence,contact_match->object,frame.graph.id,node.id);
+                    if(pass&&!evidence.empty())reviewed.emplace(node.id,std::move(evidence));
+                    return pass?std::optional<bool>(*pass&&terrain_ok):std::nullopt;
+                };
+                const auto allowed=permit(*q);if(!allowed||!*allowed)continue;
+                const auto* vertex=data->m_PhraseGraph.vertex(qid);if(!vertex)continue;
+                PHRASE_VECTOR replies;bool safe=true;
+                for(const auto& next:vertex->edges()){
+                    const auto* rid=next.vertex_id().c_str();const auto* reply=rid?frame.graph.get(rid):nullptr;
+                    const auto* actual_reply=rid?data->m_PhraseGraph.vertex(rid):nullptr;
+                    if(!reply||!actual_reply||!actual_reply->data()){safe=false;break;}
+                    const auto test=permit(*reply);if(!test){safe=false;break;}
+                    if(*test){
+                        if(sd::info_effect(*reply)||!reply->action.empty()||!reply->next.empty()){safe=false;break;}
+                        replies.push_back(actual_reply->data());
+                    }
+                }
+                if(!safe||replies.empty())continue;
+                std::sort(replies.begin(),replies.end(),[](const CPhrase* a,const CPhrase* b){return a->GoodwillLevel()>b->GoodwillLevel();});
+                qi::Question question;question.id=qid;
+                for(const auto* reply:replies)question.replies.emplace_back(reply->GetID().c_str());
+                // Keep one genuine exit row. The next original inquiry can
+                // expose remaining eligible questions after the selected
+                // stock disabled-phrase cell has been written.
+                if(read.questions.size()>=sd::topic_offer_limit-1)break;
+                for(const auto& [id,value]:flags){
+                    const auto inserted=frame.info_reads.emplace(id,value);if(!inserted.second&&inserted.first->second!=value){safe=false;break;}
+                }
+                if(!safe)break;
+                frame.reviewed.insert(reviewed.begin(),reviewed.end());
+                frame.eligible.insert(question.id);frame.eligible.insert(question.replies.begin(),question.replies.end());
+                read.questions.push_back(std::move(question));
+            }
+            frame.inquiry=std::move(read);
+            if(sd::valid(frame)&&(other_topics||topic))story_inquiries.push_back({std::move(frame),g_actor,{},npc_label,community});
+            continue; // never generic-execute any original inquiry action
+        }
         if(name=="dm_universal_dialog"&&contact_match->simulation&&script_read_window(*s)){
             if(resume_graph||!stock_story_queue_idle(*g_actor)||stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[0]||
                !registry_xml_installed(xml.m_xml_file_name))continue;
@@ -3081,6 +3161,39 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+        if(inspected->frame.inquiry){
+            namespace qi=stock_quest_inquiry;
+            const auto& frame=inspected->frame;const auto& proof=*frame.inquiry;
+            const auto* source=qi::find(frame.graph.id);
+            auto* npc=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(bound.npc));
+            const std::function<bool()> accepted=[&]{return managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&
+                original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner)&&
+                exclusive.clean()&&tq::valid(bound)&&g_actor==inspected->story&&npc&&npc==bound.contact&&Level().Objects.net_Find(bound.npc)==npc&&
+                CPhraseDialog::OXRMP_ExistingShared(frame.graph.id.c_str())==proof.graph&&
+                (!proof.terrain||(g_ai_space&&ai().get_alife()&&stock_universal::native::native_smart(*ai().get_alife(),*npc)==proof.terrain));};
+            if(!source||!accepted()||step->quest||step->passive_close||step->resume||step->universal_choice){visit.clear();return {Status::stale,{},{},{},{}};}
+            if(step->inquiry_choice){
+                if(step->next)return {Status::stale,{},{},{},{}};
+                const auto question=std::find_if(proof.questions.begin(),proof.questions.end(),[&](const auto& q){return q.id==*step->inquiry_choice;});
+                if(question==proof.questions.end()||question->replies.empty())return {Status::stale,{},{},{},{}};
+                const auto committed=qi::native::review(*g_actor,*npc,*source,&proof.cache,question->id,&accepted);
+                if(committed.fault){
+                    corrupt.store(true);oxrmp::native::invalidate_journal_observation();oxrmp::native::fence_dropin_base();
+                    return {Status::requires_recovery,{},{},{},{}};
+                }
+                if(!committed.committed)return {Status::stale,{},{},{},{}};
+                const auto* answer=frame.graph.get(question->replies[Random.randI(0,static_cast<int>(question->replies.size()))]);
+                // Every reply has been selected from the exact complete
+                // eligible stock list; failure after cache mutation is fenced.
+                if(!answer||!frame.eligible.count(answer->id)||sd::info_effect(*answer)){
+                    corrupt.store(true);oxrmp::native::invalidate_journal_observation();oxrmp::native::fence_dropin_base();
+                    return {Status::requires_recovery,{},{},{},{}};
+                }
+                return {Status::closed,{},inspected->npc,std::move(step->selected),answer->label,exact};
+            }
+            if(step->next)(void)Random.randI(1); // stock single authored NPC response to the actual question catalogue
+            return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        }
         if(inspected->frame.universal){
             auto* npc=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(bound.npc));
             const std::function<bool()> accepted=[&]{return managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&

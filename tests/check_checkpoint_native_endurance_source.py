@@ -28,7 +28,9 @@ require(host_current,'now-row.started>=ct::hard_timeout&&!checkpoint_native_host
         'peer->state!=ENET_PEER_STATE_CONNECTED')
 require(host,'checkpoint_source_current()','checkpoint_revoke()','checkpoint_host_row_current(peer,row,now)','checkpoint_drop(peer)')
 # The only deadline exception is a live installed real role on the same socket
-# and immutable selection, with exact current signed ACK/native source proof.
+# and immutable selection, with exact signed confirmed ACK/native source proof.
+# Host-only transport retention may bridge the original 750ms ACK TTL while
+# the independent actual native heartbeat/role/body remain live; no new input.
 guest=section('bool checkpoint_native_guest_continuation(','bool checkpoint_pending_link_open(')
 require(guest,'remote->host!=host','remote->state!=ENET_PEER_STATE_CONNECTED','checkpoint_phase!=ct::Phase::complete',
         'native.phase!=CheckpointNativePhase::active','!native.current(now)','!checkpoint_live->live()',
@@ -43,7 +45,8 @@ require(host_gate,'peer->host!=checkpoint_listener','peer->state!=ENET_PEER_STAT
         '!checkpoint_motion_host_open(row,now)','!checkpoint_pending_link_open(row,now)','!checkpoint_actor_row_open(row,now)',
         '!lane.lease.same_lifetime(lease)','!checkpoint_actor_eligible(row,lease,&lane.member,now)',
         'actor.role_source->same(lane.role)','actor.solved_source->same(lane.body)',
-        'now-lane.ack_at>=rm::source_ttl','now-lane.acknowledged->at>=rm::source_ttl',
+        'lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]',
+        'rm::retain_confirmed_transport(*confirmed,ack,lane.acknowledged->at,lane.ack_at,now)',
         'nr::follows(ack.scope,*current)','ack.solved.role==lane.solved.role')
 for src in (guest,host_gate):
     assert 'at.store' not in src and 'changed=' not in src and 'heartbeat=' not in src
@@ -92,3 +95,24 @@ assert attached.index('checkpoint_reap_expired_host_rows(Clock::now())')<attache
 standalone=(root/'net/src/endpoint.cpp').read_text().split('std::vector<Message> Endpoint::poll()',1)[1]
 assert standalone.index('if(p_->server)p_->checkpoint_reap_expired_host_rows(poll_at)')<standalone.index('enet_host_service(p_->host,&checkpoint_event')
 print('CHECKPOINT_NATIVE_ENDURANCE_SOURCE_OK long active native role only; exact socket/credential/receipt/role/ACK fences retained; pending deadlines unchanged')
+
+# The host can keep the previously verified real socket during an asymmetric
+# retransmission AFTER 20 minutes, but only within the existing proof age.
+# Retention is not an ACK renewal, input authorization or guest display TTL.
+motion=(root/'core/include/oxrmp/remote_native_motion.hpp').read_text()
+gate=motion.split('inline bool retain_confirmed_transport(',1)[1].split('using ConfirmedAcks',1)[0]
+require(gate,'checkpoint_transfer::proof_ms','receipt.ack.op==nr::Op::acknowledge','receipt.ack.sequence==issued.sequence',
+        'receipt.ack.solved==issued.solved','nm::exact_scope(receipt.ack.scope,issued.scope)',
+        'receipt.issued==issued_at&&receipt.received==arrived_at','ack_fresh(arrived_at,issued_at,arrived_at)',
+        'now>=issued_at&&now>=arrived_at&&now-issued_at<grace&&now-arrived_at<grace')
+assert wire.count('retain_confirmed_transport(')==1 and 'retain_confirmed_transport' not in guest
+host_input=section('bool checkpoint_motion_host_frame(','bool checkpoint_motion_guest_frame(')
+require(host_input,'rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at)','rm::confirmed_wish','lane.motion.push')
+for path in ('checkpoint_native_inventory_impl.inc','checkpoint_native_dialogue_impl.inc','checkpoint_native_load_vote_impl.inc',
+             'checkpoint_native_sleep_impl.inc','checkpoint_native_scene_impl.inc'):
+    assert 'retain_confirmed_transport' not in (root/'net/src'/path).read_text()
+fixture=(root/'tests/native_guest_motion_input.cpp').read_text()
+require(fixture,'retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,gap)',
+        '!rm::ack_fresh(gap,old_issue,old_arrival)', '!rm::retain_confirmed_transport(old_confirmed,old_grant,old_issue,old_arrival,expiry)',
+        '++wrong_retained.ack.scope.identity.birth','++wrong_retained.ack.solved.role','++wrong_retained.ack.scope.identity.member[0]')
+print('CHECKPOINT_LONG_HOST_OR_ACK_GAP_SOURCE_OK existing confirmed role socket only within original proof deadline; unchanged 750ms actual gameplay and guest freshness')

@@ -13,6 +13,11 @@ PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
 MARKER=r'  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />'
 NS={"m":"http://schemas.microsoft.com/developer/msbuild/2003"}
 
+def adapter_include_roots(root=ROOT):
+    # Shared actual MSBuild include-root contract used by composed source
+    # audit as well as native Windows project generation.
+    return [root/p for p in ("adapters/openxray16","core/include","net/include")]
+
 def clean_project(project):
     text=project.read_text(encoding="utf-8-sig")
     if text.count(MARKER)!=1 or "OXRMP native integration" in text:
@@ -105,7 +110,7 @@ def main():
     names=["oxrmp_net.lib","oxrmp_core.lib","enet.lib"]
     if not all((libs/n).is_file() for n in names):
         raise SystemExit("Build OXRMP Release static libraries in "+str(libs)+" first")
-    inc=[ROOT/p for p in ("adapters/openxray16","core/include","net/include")]
+    inc=adapter_include_roots()
     game_defines=contact_kit.GAME_DEFINES+(contact_kit.BODY_DEFINE,contact_kit.CONTACT_DEFINE) if contact else DEFINES if fixture else ()
     physics_defines=contact_kit.PHYSICS_DEFINES+(contact_kit.CONTACT_DEFINE,) if contact else PHYSICS_DEFINES
     updated=fragment(text,inc,[libs/n for n in names],game_defines,fixture)

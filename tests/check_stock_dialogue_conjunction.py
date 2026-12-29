@@ -32,7 +32,17 @@ assert 'stock_script_shape::review(GEnv.ScriptEngine->lua(),callback' in section
 assert 'verified_money_at_least(stamped,wallet' in section
 assert 'sd::info_predicate(known,reads,source.id,source.expects_present())' in section
 assert 'return member->count(*checked->required)!=0;' in section
-assert native.count('graph_predicate(*known,')==4
+inquiry=native.split('if(const auto* inquiry=stock_quest_inquiry::find(name.c_str()))',1)[1].split('if(name=="dm_universal_dialog"',1)[0]
+assert inquiry.count('graph_predicate(*known,')==1
+assert 'graph_predicate(*known,flags,node.have,node.lacks,callbacks' in inquiry
+assert 'if(!sd::shared_world_condition_name(callback))return {}' in inquiry
+assert 'const auto test=permit(*reply);if(!test){safe=false;break;}' in inquiry
+assert 'if(sd::info_effect(*reply)||!reply->action.empty()||!reply->next.empty())' in inquiry
+assert 'continue; // never generic-execute any original inquiry action' in inquiry
+assert native.count('graph_predicate(*known,')-inquiry.count('graph_predicate(*known,')==4
+assert 'if(f.inquiry)return stock_inquiry_frame(f)' in model
+assert 'stock_registry_world::matches(world,cb,read.shape,read.passed,flag)' in model
+
 assert 'frame.graph.conditions,member,*gb,wallet' in native and 'n.conditions,member,*gb,wallet' in native
 assert 'graph->conditions,member,before.bags.guest,wallet' in native and 'n.conditions,member,before.bags.guest,wallet' in native
 assert 'reviewed!=p.visit.reviewed' in native

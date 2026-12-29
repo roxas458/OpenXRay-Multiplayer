@@ -7,7 +7,7 @@
 #include "object_factory.h"
 #include <set>
 
-// Exact original mounted CoP public S_FOOD supply creation and actor item-take
+// Exact original mounted CoP public S_FOOD / AMMO_S creation and actor item-take
 // admission. Only private source hashes, byte offsets and actual loaded
 // prototype witnesses. No game script body or asset is redistributed.
 // No original Lua callback is invoked to test eligibility.
@@ -18,7 +18,7 @@ inline constexpr Pin inputs[]={
     {"utils.script",22087,UINT64_C(0xf91d80eac3ead2e9),{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,0x29,0x39,0x7e,0x33,0xbe,0x42,0xdd,0x3a,0x5c,0x03,0xe2}}},
     {"bind_stalker.script",19492,UINT64_C(0xb0750cee449de13d),{{0x79,0x17,0x76,0xde,0x47,0x4f,0x3f,0x94,0x54,0x0f,0xf2,0xe5,0x80,0x50,0x18,0x7c,0x2e,0xc8,0x76,0xe7}}}
 };
-enum Leaf : unsigned{ctor,registration,story_check,treasure_register,treasure_take,actor_take,clsid_get,artefact_check,cfg_string,printf_empty,leaf_count};
+enum Leaf : unsigned{ctor,registration,story_check,treasure_register,treasure_take,actor_take,clsid_get,artefact_check,cfg_string,ammo_ctor,ammo_registration,printf_empty,leaf_count};
 struct Original{cop_medusa::Original registries;std::array<Bytes,leaf_count> leaf;lua_CFunction pairs{};};
 inline std::optional<Original> installed()noexcept{
     try{
@@ -45,7 +45,9 @@ inline std::optional<Original> installed()noexcept{
             {5,5852,6573,"return function(self,obj)",0},
             {3,7219,7279,"return function(npc)",0},
             {3,10708,10793,"local artefact_classes;return function(object,class_id)",1},
-            {4,4770,5447,"return function(char_ini,section,field,object,mandatory,gulag_name,default_val)",0}
+            {4,4770,5447,"return function(char_ini,section,field,object,mandatory,gulag_name,default_val)",0},
+            {0,10992,11022,"return function(self,section) super(section)",0},
+            {0,11058,11294,"return function(self)",0}
         };
         static_assert(std::size(slices)==printf_empty);
         struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
@@ -136,19 +138,21 @@ inline bool no_stale_treasure(lua_State* vm,const Original& expected,const std::
        !raw_member(vm,fields,"secret_restrs")||!plain(vm,lua_gettop(vm)))return false;
     lua_pushvalue(vm,LUA_GLOBALSINDEX);return raw_member(vm,lua_gettop(vm),"pairs")&&lua_tocfunction(vm,-1)==expected.pairs;
 }
-struct Query{CGameObject* actor;const luabind::object* cb;const luabind::object* receiver;const Original* expected;const std::set<u16>* known;int food;bool ok{};};
+struct Query{CGameObject* actor;const luabind::object* cb;const luabind::object* receiver;const Original* expected;const std::set<u16>* known;int food;bool ammo{},ok{};};
 inline int probe(lua_State* vm){
     auto* out=static_cast<Query*>(lua_touserdata(vm,1));if(!out||!out->actor||!out->expected||!out->known||!lua_checkstack(vm,128))return 0;
     const auto& exp=*out->expected;
-    const auto* cls=static_cast<const luabind::detail::class_rep*>(klass(vm,"se_item","se_eatable"));
+    const char* alias=out->ammo?"se_ammo":"se_eatable";
+    const char* base=out->ammo?"cse_alife_item_ammo":"cse_alife_item";
+    const auto* cls=static_cast<const luabind::detail::class_rep*>(klass(vm,"se_item",alias));
     if(!cls||cls->bases().size()!=1)return 0;
     const auto* native=cls->bases().front().base;
-    if(!native||native->get_class_type()!=luabind::detail::class_rep::cpp_class||!native->name()||std::strcmp(native->name(),"cse_alife_item"))return 0;
+    if(!native||native->get_class_type()!=luabind::detail::class_rep::cpp_class||!native->name()||std::strcmp(native->name(),base))return 0;
     lua_settop(vm,1);
-    if(!class_leaf(vm,cls,exp,"__init",ctor,"se_item"))return 0;
+    if(!class_leaf(vm,cls,exp,"__init",out->ammo?ammo_ctor:ctor,"se_item"))return 0;
     lua_settop(vm,1);
     cls->get_table(vm);if(!raw_member(vm,lua_gettop(vm),"on_register"))return 0;const int registration_fn=lua_gettop(vm);
-    if(!exact(vm,registration_fn,exp,registration,"se_item")||!resolve(vm,registration_fn,"cse_alife_item")||
+    if(!exact(vm,registration_fn,exp,out->ammo?ammo_registration:registration,"se_item")||!resolve(vm,registration_fn,base)||
        lua_touserdata(vm,-1)!=native||!same_module(vm,registration_fn,"story_objects")||
        !same_module(vm,registration_fn,"treasure_manager")||!native_or_inherited(vm,*cls,"on_spawn")||
        !native_or_inherited(vm,*cls,"on_before_register")||!native_or_inherited(vm,*cls,"spawn_supplies")||
@@ -192,6 +196,8 @@ inline bool eligible(CGameObject& actor,const luabind::object& cb,const luabind:
     try{
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!g_ai_space||!g_ai_space->get_alife()||
            !g_object_factory||!cb.is_valid()||!receiver.is_valid())return false;
+        const bool ammo=cls==xray::make_clsid("AMMO_S  ");
+        if(!ammo&&cls!=xray::make_clsid("S_FOOD  "))return false;
         const auto expected=installed();if(!expected)return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||cb.interpreter()!=vm||receiver.interpreter()!=vm)return false;
         // Every pre-existing registered story/treasure ID must still name a
@@ -200,7 +206,7 @@ inline bool eligible(CGameObject& actor,const luabind::object& cb,const luabind:
         std::set<u16> known;const auto& all=ai().alife().objects().objects();
         if(all.size()>UINT16_MAX)return false;
         for(const auto& row:all)if(!row.second||row.second->ID!=row.first||row.first==UINT16_MAX||!known.insert(row.first).second)return false;
-        Query q{&actor,&cb,&receiver,&*expected,&known,object_factory().script_clsid(cls),false};
+        Query q{&actor,&cb,&receiver,&*expected,&known,object_factory().script_clsid(cls),ammo,false};
         const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
         const auto result=lua_cpcall(vm,probe,&q);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
         return !result&&q.ok;

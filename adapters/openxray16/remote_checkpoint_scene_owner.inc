@@ -146,6 +146,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     remote_npc_display::Scene camera_scene_;
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
     managed_party_radar::Rows party_radar_;
+    remote_native_minimap::Minimap minimap_; // read-only native map, same exact current party rows
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
     environment_render::Resources remote_weather_;
@@ -747,6 +748,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!rows||!guest_actor::scene_rows::normalize(*rows)||!persistent_.publish_scene_rows(*rows))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
         party_radar_=managed_party_radar::capture_checkpoint(*source_.socket,*own,*exact,level_.ObjectSpace.GetBoundingVolume());
+        if(movement_allowed()&&exact->body.sample){
+            const auto game=source_.socket->checkpoint_native_game_view(exact->grant.scope);
+            if(game&&game->sequence==exact->grant.scope.game_sequence)
+                (void)minimap_.prepare(level_,exact->body.sample->body,game->clock,party_radar_);
+        }
 #endif
 #endif
         if(now>=next_input_){
@@ -978,6 +984,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         remote_surge_av_.clear(); // no lingering sound while a native owner is closing
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        minimap_.clear();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear();
         vital_hud_.clear(); // release original UI children while renderer/texture registry still exist
@@ -1032,6 +1041,7 @@ public:
     void leave()noexcept{cancel_remote_rejoin();close();}
     void OnFrame()override{
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        minimap_.disarm();
         party_radar_.clear(); // never display a cached roster after a failed native frame
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
@@ -1185,18 +1195,23 @@ public:
             vitals_drawn=vital_hud_.draw(movement_allowed());
 #endif
             if(auto* font=UI().Font().pFontLetterica18Russian){
+                [[maybe_unused]] bool minimap_drawn=false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+                minimap_drawn=minimap_.draw(movement_allowed(),font);
+#endif
+                const float hud_top=minimap_drawn?float(Device.dwHeight)*.32f+8.f:25.f;
                 const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
                 const auto ru=observer_action_display::russian();
                 const auto label=journal_view::tr(ru,"Remote movement | game controls | ESC: menu",
                     u8"Удалённое движение | управление игры | ESC: меню");
                 const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
-                font->Out(20,25,"%s",bytes.c_str());
+                if(!minimap_drawn)font->Out(20,25,"%s",bytes.c_str());
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
-                font->Out(20,75,"%s",weather_status_.c_str());
-                if(!surge_status_.empty())font->Out(20,95,"%s",surge_status_.c_str());
+                font->Out(20.f,hud_top+50.f,"%s",weather_status_.c_str());
+                if(!surge_status_.empty())font->Out(20.f,hud_top+70.f,"%s",surge_status_.c_str());
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
-                camera_scene_.draw_census_status(font);
+                if(!minimap_drawn)camera_scene_.draw_census_status(font);
                 camera_scene_.draw_npc_name(font);
 #else
                 font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");
@@ -1218,7 +1233,7 @@ public:
                         map&&std::string_view(map)=="labx8"?journal_view::tr(ru,"Laboratory X8",u8"Лаборатория X8"):
                         map&&std::string_view(map)=="pripyat"?journal_view::tr(ru,"Pripyat",u8"Припять"):journal_view::tr(ru,"Unknown",u8"Неизвестно");
                     const auto map_label=journal_view::font_bytes(destination,font->IsMultibyte(),ru);
-                    font->SetColor(0xffffd78b);font->Out(20,155,"%s | %s | %u/%u",label.c_str(),map_label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
+                    font->SetColor(0xffffd78b);font->Out(20.f,hud_top+130.f,"%s | %s | %u/%u",label.c_str(),map_label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
                 }
                 if(sleep_vote_){
                     using Vote=native_party_sleep::Vote;
@@ -1228,7 +1243,7 @@ public:
                         sleep_vote_->vote==Vote::committed?journal_view::tr(ru,"SHARED SLEEP: completed",u8"ОБЩИЙ СОН: завершён"):
                         journal_view::tr(ru,"SHARED SLEEP: cancelled",u8"ОБЩИЙ СОН: отменён");
                     const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
-                    font->SetColor(0xffffd78b);font->Out(20.f,load_vote_?175.f:155.f,"%s | %u h",label.c_str(),unsigned(sleep_vote_->hours));
+                    font->SetColor(0xffffd78b);font->Out(20.f,hud_top+(load_vote_?150.f:130.f),"%s | %u h",label.c_str(),unsigned(sleep_vote_->hours));
                 }
 #endif
                 font->SetColor(old);
@@ -1236,9 +1251,9 @@ public:
                 if(!bag_visible()){
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
-                float journal_top=150.f;
+                float journal_top=hud_top+125.f;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-                if(load_vote_||sleep_vote_)journal_top=load_vote_&&sleep_vote_?200.f:180.f;
+                if(load_vote_||sleep_vote_)journal_top=hud_top+(load_vote_&&sleep_vote_?175.f:155.f);
 #endif
                 [[maybe_unused]] const auto journal_bottom=journal_.draw(journal_top,1u); // compact current objective + J hint
 #endif
@@ -1261,7 +1276,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
                    &&!inventory_actions_.box_visible()
 #endif
-                   )managed_party_radar::draw(font,party_radar_,vitals_drawn?std::max(78.f,float(Device.dwHeight)*.20f):78.f);
+                   &&!minimap_drawn)managed_party_radar::draw(font,party_radar_,vitals_drawn?std::max(78.f,float(Device.dwHeight)*.20f):78.f);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
@@ -1271,7 +1286,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
                 managed_action_display::draw(inventory_actions_,font,journal_bottom,true);
 #else
-                managed_action_display::draw(inventory_actions_,font,139.f,true);
+                managed_action_display::draw(inventory_actions_,font,hud_top+114.f,true);
 #endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
@@ -1400,6 +1415,9 @@ public:
         if(registered_){Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;}
         if(captured_){if(pInput)IR_Release();captured_=false;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        minimap_.clear();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear();
         vital_hud_.clear();

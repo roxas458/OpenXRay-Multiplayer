@@ -32,6 +32,10 @@ bool stock_revision_current(std::uint64_t revision)noexcept;
 // CheckForAwaking/AccumulateState. A true result contributes one genuine
 // living eligible contact, not a zone state transition or synthesized hit.
 bool active_contact(CCustomZone&) noexcept;
+// The actual stock scheduler and fast/slow border may consider a closer
+// verified same-level guest. No independent clock or phase is advanced.
+float schedule_scale(const CCustomZone&,float stock) noexcept;
+bool fast_near(CCustomZone&,float stock_limit) noexcept;
 // Independent stock contact clock observation even while an ordinary actor
 // already keeps the radiation zone active.
 bool radioactive_contact(CCustomZone&) noexcept;

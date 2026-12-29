@@ -20,7 +20,7 @@ assert 'CheckpointInventoryPeer inventory' in transport and 'CheckpointInventory
 ordered(transport,'remote_native_motion::wire::prefix','remote_native_inventory::wire::prefix','service_checkpoint_inventory','flush_checkpoint_inventory(peer,row,*grant,now)')
 assert 'handle(accepted)' not in impl and 'native_guest_action_host_enabled' not in impl
 guest=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
-ordered(guest,'ManagedActionPanel inventory_actions_','persistent_.remote_acknowledged(exact->grant,exact->body)','checkpoint_native_inventory_view(*own)','inventory_actions_.take()','submit_checkpoint_native_inventory(*own,*verb)','subscribe_checkpoint_native_inventory(*own)','SDL_SCANCODE_APOSTROPHE','inventory_actions_.jacket_active_key(down)','managed_action_display::draw(inventory_actions_,font,139.f,true)')
+ordered(guest,'ManagedActionPanel inventory_actions_','persistent_.remote_acknowledged(exact->grant,exact->body)','checkpoint_native_inventory_view(*own)','inventory_actions_.take()','submit_checkpoint_native_inventory(*own,*verb)','subscribe_checkpoint_native_inventory(*own)','SDL_SCANCODE_APOSTROPHE','inventory_actions_.jacket_active_key(down)','managed_action_display::draw(inventory_actions_,font,hud_top+114.f,true)')
 assert 'remote_bad.intent->verb=na::Verb::fire_pm' in read('tests/native_guest_action.cpp')
 print('REMOTE_NATIVE_INVENTORY_SOURCE_OK closed OI1, independent signed serial/ordinal/basis, exact real OR role and owner callback; no pending role mutation or generic packet dispatch')
 

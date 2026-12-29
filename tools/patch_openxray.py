@@ -52,6 +52,59 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engines" / "openxray16"
 PIN = "e973013044fd9afcfa4eb214a811988d14b71a0d"
+def verify_smart_binding_include_routes(engine,root,source_images,cmake):
+    """Resolve the actual composed CSE translation units using the generated
+    xrGame include roots. No header copies, compiler, fake build/libs or
+    modification of the pinned checkout are needed.
+    """
+    import re
+    import xml.etree.ElementTree as ET
+    from pathlib import PureWindowsPath
+    from patch_windows import adapter_include_roots,clean_project,fragment,NS
+    project=engine/"src/xrGame/xrGame.vcxproj"
+    game=project.parent
+    actual_roots=adapter_include_roots(root)
+    doc=ET.fromstring(fragment(clean_project(project),actual_roots))
+    release=[node for node in doc.findall(".//m:ItemDefinitionGroup",NS)
+             if "Release|x64" in (node.get("Condition") or "")]
+    dirs=[]
+    for group in release:
+        for node in group.findall(".//m:ClCompile/m:AdditionalIncludeDirectories",NS):
+            values=(node.text or "").split(";")
+            if all(str(path) in values for path in actual_roots):
+                dirs=[pathlib.Path(x) for x in values if x and "%" not in x and "$" not in x]
+    expect=(root/"adapters/openxray16/stock_smart_dialogue_binding.hpp").resolve()
+    if not dirs or not expect.is_file() or expect.parent not in [x.resolve() for x in dirs]:
+        raise SystemExit("Missing configured Release x64 OXRMP adapter include root")
+    # Resolve CMake's root from its actual project directory in the standard
+    # repository layout, including when a source-only check supplies an
+    # isolated detached engine path elsewhere.
+    logical_game=root/"engines/openxray16/src/xrGame"
+    cmroot=re.search(rb'set\(OXRMP_ROOT "\$\{CMAKE_CURRENT_LIST_DIR\}/([^"]+)"\)',cmake)
+    cminc=re.search(rb'target_include_directories\(xrGame PRIVATE "\$\{OXRMP_ROOT\}/([^"]+)"\)',cmake)
+    if not cmroot or not cminc:
+        raise SystemExit("Missing composed xrGame CMake adapter include root")
+    cm_include=(logical_game/cmroot.group(1).decode()/cminc.group(1).decode()).resolve()
+    if cm_include!=expect.parent:
+        raise SystemExit("CMake adapter include root differs from actual adapter")
+    images={path.resolve():data for path,data in source_images.items()}
+    for name in ("xrServer_Objects_script.cpp","xrServer_Objects_ALife_Monsters_script4.cpp"):
+        source=(engine/"src/xrServerEntities"/name).resolve()
+        sources=[(game.joinpath(*PureWindowsPath(node.get("Include","")).parts)).resolve()
+                 for node in doc.findall(".//m:ClCompile",NS) if node.get("Include")]
+        if sources.count(source)!=1 or ("../xrServerEntities/"+name).encode() not in cmake or source not in images:
+            raise SystemExit("Missing composed xrGame CSE translation unit "+name)
+        includes=[x.decode().replace("\\","/") for x in re.findall(rb'^\s*#include\s+"([^"]+)"',images[source],re.M)
+                  if b"stock_smart_dialogue_binding.hpp" in x]
+        if len(includes)!=1:
+            raise SystemExit("Missing unique composed stock binding include "+name)
+        for include_dirs in (dirs,[cm_include]):
+            locations=[(base/includes[0]).resolve() for base in [source.parent,*include_dirs]]
+            first=next((path for path in locations if path.is_file()),None)
+            if first!=expect:
+                raise SystemExit("Composed CSE adapter header does not resolve from xrGame include roots: "+name+" "+includes[0])
+    print("Resolved both composed xrServerEntities binding includes through actual xrGame MSBuild/CMake adapter roots.")
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check',action='store_true',help='Validate pinned source contexts without writing files')
@@ -702,9 +755,9 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')
     required+=('stock_sokolov_note_native.hpp','stock_kovalsky_dialogue_rules.hpp','stock_campaign_custody_rules.hpp','stock_campaign_custody_native.hpp','stock_pripyat_start_rules.hpp')
-    required+=('stock_registry_world_reads.hpp','stock_simulation_contact_native.hpp','stock_universal_dialogue.hpp','stock_universal_dialogue_native.hpp','stock_smart_dialogue_binding.hpp')
+    required+=('stock_registry_world_reads.hpp','stock_simulation_contact_native.hpp','stock_universal_dialogue.hpp','stock_universal_dialogue_native.hpp','stock_smart_dialogue_binding.hpp','stock_quest_inquiry.hpp','stock_quest_inquiry_native.hpp')
     required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','stock_actor_info_binding_native.hpp','stock_actor_info_callback_native.hpp','stock_dialogue_money_rules.hpp','stock_dialogue_money_native.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_level_condition_native.hpp','stock_surge_condition_native.hpp','stock_alife_condition_rules.hpp','stock_alife_info_binding_native.hpp','stock_alife_condition_native.hpp','stock_story_life_rules.hpp','stock_story_life_native.hpp','stock_registered_contact.hpp','stock_registered_contact_native.hpp','stock_actor_wallet_condition_rules.hpp','stock_actor_wallet_binding_native.hpp','stock_actor_wallet_condition_native.hpp','stock_member_predicates.hpp','stock_dialogue_graph.hpp','stock_dialogue_party.hpp','stock_dialogue_final_receipt.hpp','stock_task_marker.hpp','stock_task_marker_lookup.hpp','stock_task_marker_enum_native.hpp','stock_task_spot_recipe.hpp','native_quest_marker_capture.hpp')
-    required+=('remote_host_transport.hpp','static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','remote_checkpoint_scene_native.hpp','remote_guest_resume.hpp','remote_checkpoint_scene_owner.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp','dialogue_watch_display.hpp','remote_private_bag_display.hpp','remote_native_optic.hpp','remote_native_scope_mask.hpp','remote_native_vital_hud.hpp','remote_held_hud_pass.hpp','remote_held_pm_display.hpp','managed_party_radar.hpp','managed_party_radar_display.hpp')
+    required+=('remote_host_transport.hpp','static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','remote_checkpoint_scene_native.hpp','remote_guest_resume.hpp','remote_checkpoint_scene_owner.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp','dialogue_watch_display.hpp','remote_private_bag_display.hpp','remote_native_optic.hpp','remote_native_scope_mask.hpp','remote_native_vital_hud.hpp','remote_native_minimap.hpp','remote_held_hud_pass.hpp','remote_held_pm_display.hpp','managed_party_radar.hpp','managed_party_radar_display.hpp')
     required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','managed_world_drop.hpp','managed_jacket_recipe.hpp','managed_jacket_wear_receipt.hpp','managed_echo_recipe.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','menu_host_route.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')
     required+=('visual_overlay_native.hpp','host_only_rollback.hpp','host_only_recovery.hpp','remote_checkpoint_cache.hpp','remote_host_campaign.hpp','menu_host_loaded_group.hpp','remote_member_continuity.hpp','remote_native_owner_group.hpp','remote_native_owner_startup.hpp','remote_native_pending_body.hpp','remote_native_registry_owner.hpp','remote_prepared_ruck.hpp','remote_prepared_ruck_registry.inc','remote_first_enrollment_registry.inc','remote_active_role_registry.inc','remote_gift_registry.inc','remote_quest_handoff_registry.inc','remote_emission_registry.inc','remote_zone_registry.inc','remote_zone_condition.hpp','remote_live_group_save.hpp','remote_common_archive.hpp','host_epoch_owner.hpp','remote_manual_load.hpp','manual_shared_rejoin.hpp','cross_shared_rejoin.hpp','cold_shared_rejoin.hpp','managed_life_edge.hpp','managed_rejoin_timing.hpp')
@@ -719,6 +772,8 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('ground_loot_hooks.hpp','host_ground_source.hpp','item_script_policy.hpp','ground_save_gate.hpp','ground_loot_native.inc','cop_world_supply_script.hpp','cop_medusa_script.hpp','cop_box_script.hpp','ground_loot_render.hpp','ground_loot_tracking.hpp','ground_target.hpp','ground_target_native.hpp','ground_loot_spatial.hpp','ground_loot_transport.hpp')
     missing=[name for name in required if not (ROOT/'adapters/openxray16'/name).is_file()]
     if missing: raise SystemExit('Missing adapter headers: '+', '.join(missing))
+    if args.prepared_guest_game_context:
+        verify_smart_binding_include_routes(ENGINE,ROOT,{**checkpoint_files,**marker_files,**talk_files,**coop_files},cm+append)
     if args.check:
         print('Pinned source contexts and adapter headers validated; no files modified.')
         return

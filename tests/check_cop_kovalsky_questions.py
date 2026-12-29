@@ -8,7 +8,15 @@ topic='pri_a17_military_base_commander_actor_questions_dialog';heli='pri_a17_kov
 route={n:re.findall(r'"(\d+)"',children) for n,children in re.findall(r'\{"(\d+)",\{([^{}]*)\}\}',rules)}
 assert len(route)==41 and topic in rules and heli in rules
 graph=(src/'stock_dialogue_graph.hpp').read_text();native=(src/'typed_stock_native.inc').read_text()
-assert 'count>stock_kovalsky::node_limit(dialog)' in (src/'typed_stock_metadata.hpp').read_text()
+metadata=(src/'typed_stock_metadata.hpp').read_text()
+assert 'const auto* inquiry=stock_quest_inquiry::find(dialog)' in metadata
+assert 'count>(inquiry?inquiry->nodes:stock_kovalsky::node_limit(dialog))' in metadata
+# Only the four exact original inquiry IDs obtain their own graph bound;
+# the separate 41-node Kovalsky policy must remain unchanged.
+assert 'if(stock_quest_inquiry::find(g.id))return inquiry_roles(g)' in graph
+assert 'g.nodes.size()>stock_kovalsky::node_limit(g.id)' in graph
+assert 'pri_a17_military_base_commander_actor_questions_dialog' not in (src/'stock_quest_inquiry.hpp').read_text()
+
 assert all(x in graph for x in ('!kovalsky_shape(g)','g.id==stock_kovalsky::topic&&parity.at(n.id)==guest','if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable','pass<memo.size()','return memo.at(id);','effect->second.kind!=tq::Kind::story'))
 assert all(x in native for x in ('graph->id==stock_kovalsky::topic','std::strcmp(Level().name().c_str(),"pripyat")','stock_kovalsky::profile','CPhraseDialog actual;actual.Load(name);','heli->second','derive_info(frame.graph.id,n.id'))
 assert all(x in (root/'tests/stock_dialogue_graph.cpp').read_text() for x in ('s.resume(colonel,after,*answer->resume,now)','s.choose(colonel,once,"1411",now)','CHECK(id.id!="14")'))

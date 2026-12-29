@@ -94,7 +94,7 @@ protected:''')
     class CALifeSimulatorExporter2''')
     # Root CSE exports used by original xr_gulag.get_npc_smart. Both
     # files are compiled into xrGame; no changes to native CSE ABI/layout.
-    change('../xrServerEntities/xrServer_Objects_script.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "../xrGame/stock_smart_dialogue_binding.hpp"\n#endif')
+    change('../xrServerEntities/xrServer_Objects_script.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "stock_smart_dialogue_binding.hpp"\n#endif')
     change('../xrServerEntities/xrServer_Objects_script.cpp','''    ];
 }
 
@@ -105,7 +105,7 @@ void CSE_Shape::script_register''','''    ];
 }
 
 void CSE_Shape::script_register''')
-    change('../xrServerEntities/xrServer_Objects_ALife_Monsters_script4.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "../xrGame/stock_smart_dialogue_binding.hpp"\n#endif')
+    change('../xrServerEntities/xrServer_Objects_ALife_Monsters_script4.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "stock_smart_dialogue_binding.hpp"\n#endif')
     change('../xrServerEntities/xrServer_Objects_ALife_Monsters_script4.cpp','''    ];
 }
 

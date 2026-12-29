@@ -23,7 +23,9 @@ order(scene,'persistent_.remote_acknowledged','checkpoint_native_load_vote_view(
 # Vote prompt must not be hidden by the later journal integration.
 assert 'if(((load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)||(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote)))&&journal_.visible())' in scene
 assert 'if(key==SDL_SCANCODE_J&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;' in scene
-assert 'if(load_vote_||sleep_vote_)journal_top=load_vote_&&sleep_vote_?200.f:180.f;' in scene
+assert 'const float hud_top=minimap_drawn?float(Device.dwHeight)*.32f+8.f:25.f;' in scene
+assert 'if(load_vote_||sleep_vote_)journal_top=hud_top+(load_vote_&&sleep_vote_?175.f:155.f);' in scene
+assert 'hud_top+(load_vote_?150.f:130.f)' in scene
 print('REMOTE_MANUAL_LOAD_VOTE_SOURCE_OK exact local prior stock/group pin, vote-only current native authority, original load inverse and verified reader/writer, separate automatic death rollback')
 
 # Cross-map request must use the exact same local stock server/receiver, not

@@ -6,7 +6,7 @@
 #include <cstdio>
 
 namespace oxrmp::managed_party_radar {
-struct Row{Point point;bool host{};std::string nickname,marker;};
+struct Row{Point point;bool host{};std::string nickname,marker;std::optional<std::array<std::int32_t,3>> world;};
 using Rows=std::vector<Row>;
 // Called only from the actual current managed Viewer owner frame, using the
 // locally installed native body/ACK. Read the endpoint's fresh same-offer
@@ -68,7 +68,7 @@ inline Rows capture_checkpoint(const Endpoint& peer,const native_guest_role::Loc
     // companion roster.
     if(scene&&scene->host&&npc_scene::valid_host(scene->host->actor)&&inside(scene->host->actor.cm)){
         const auto& actor=scene->host->actor;
-        rows.push_back({project(body.position,body.yaw,actor.cm),true,name(0,actor.model),"H"});
+        rows.push_back({project(body.position,body.yaw,actor.cm),true,name(0,actor.model),"H",actor.cm});
     }
     if(!party||!party->poses||!names)return rows;
     const auto& image=party->poses->frame;
@@ -81,7 +81,7 @@ inline Rows capture_checkpoint(const Endpoint& peer,const native_guest_role::Loc
         if(stamp==party->stamps.end()||slot==party->slots.end()||slot->second!=stamp->second.slot||
            slot->second<2||slot->second>bootstrap::max_managed_guests+1)continue;
         rows.push_back({project(body.position,body.yaw,row.cm),false,name(row.visual,row.model),
-                        "P"+std::to_string(slot->second)});
+                        "P"+std::to_string(slot->second),row.cm});
     }
     std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.marker<b.marker;});
     return rows;

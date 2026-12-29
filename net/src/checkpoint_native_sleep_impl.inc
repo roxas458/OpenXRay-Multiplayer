@@ -12,11 +12,11 @@ std::optional<std::size_t> checkpoint_sleep_member(const CheckpointPeer& row,con
            member.link.same(row.link.mark())&&member.owner.same(row.native.owner))return n;
     }return {};
 }
-bool checkpoint_sleep_roster_current(const CheckpointHostSleep& sleep,Clock::time_point now)const{
+bool checkpoint_sleep_roster_current(const CheckpointHostSleep& sleep,Clock::time_point now,bool require_fresh=true)const{
     if(!checkpoint_source_current()||!checkpoint_attachment||!checkpoint_source||
        !sleep.attachment.same(checkpoint_attachment->owner)||!sleep.source.same(checkpoint_source->native)||
        !(sleep.base==checkpoint_source->base)||sleep.campaign!=checkpoint_source->campaign||sleep.world!=ground_generation)return false;
-    const auto actual=checkpoint_load_vote_cohort(now);
+    const auto actual=checkpoint_load_vote_cohort(now,require_fresh);
     if(!actual||actual->size()!=sleep.members.size())return false;
     for(std::size_t n=0;n<actual->size();++n){const auto& a=(*actual)[n];const auto& b=sleep.members[n];
         if(!a.lease.same_lifetime(b.lease)||!observer_action::same(a.member,b.member)||!checkpoint_transfer::same(a.selection,b.selection)||
@@ -35,7 +35,15 @@ void checkpoint_sleep_refresh(Clock::time_point now)noexcept{
     if(!checkpoint_sleep_active())return;
     auto& sleep=*checkpoint_sleep;
     try{
-        const bool current=checkpoint_sleep_roster_current(sleep,now)&&checkpoint_load_vote_controls_clear(now,false);
+        bool executing=false;
+        for(std::size_t n=0;n<sleep.members.size();++n)if(sleep.ballots[n].state().vote==native_party_sleep::Vote::executing)executing=true;
+        // Before the original stock clock mutation an ACK-only gap is a
+        // bounded wait, not implicit refusal or implied consent. Once the
+        // native owner consumes quorum, keep the full existing fresh-proof
+        // requirement for every stock condition/clock/wake transition.
+        const bool exact=checkpoint_sleep_roster_current(sleep,now,false);
+        const bool fresh=executing&&exact&&checkpoint_sleep_roster_current(sleep,now);
+        const bool current=remote_native_load_vote::cohort_continuity(exact,fresh,executing)&&checkpoint_load_vote_controls_clear(now,false);
         for(std::size_t n=0;n<sleep.members.size();++n){auto& vote=sleep.ballots[n];vote.expire(now,current);
             if(!current||native_party_sleep::terminal(vote.state().vote)){(void)checkpoint_sleep_cancel(sleep.ticket);return;}}
     }catch(...){(void)checkpoint_sleep_cancel(sleep.ticket);}

@@ -24,17 +24,19 @@ ordered(script,"registry_ids","known.count(static_cast<u16>(id))","no_stale_stor
         "actor_take","eligible(CGameObject&","known.insert(row.first)","object_factory().script_clsid(cls)","lua_cpcall")
 print("GUEST_HOST_CREDIT_SCRIPT_SOURCE_OK original mounted leaf/constructor, exact actual callback receiver and artefact class exclusion, complete live story/treasure ID preflight")
 stock=read("adapters/openxray16/host_ruck_transfer_source.inc")
-ordered(stock,"struct HostTakeWitness","stock_host_credit_take_before","host_take_context","pickup::retained",
+ordered(stock,"host_credit_recipe","private_recipe(kind)","world_drop::supported(kind)","recipe->cls!=resident_inventory::NativeSupply::cop_food",
+        "host_credit_entity","e.ID_Parent!=0","e.owner!=actor.owner","sim.objects().object(e.ID,true)",
+        "e.m_tClassID!=recipe.cls","e.m_fCondition!=1.f","cop_supply::ordinary(e)","cop_box::no_treasure(e.ID)",
+        "struct HostTakeWitness","stock_host_credit_take_before","host_take_context","pickup::retained",
         "ID_to_entity(id)","objects().object(id,true)","entity->ID_Parent!=0","OXRMP_OriginalMedkitTakeCallback",
-        "cop_supply::ordinary","cop_box::no_treasure","w.before=true","stock_host_credit_take_after",
-        "w.after=true","prepare_host_supply_credit","host_ruck_anchor()","private_recipe(kind)","world_drop::supported(kind)","OXRMP_StockMayAttach",
+        "host_credit_entity","w.before=true","stock_host_credit_take_after",
+        "w.after=true","prepare_host_supply_credit","host_ruck_anchor()","host_credit_recipe(kind,ammo)","OXRMP_StockMayAttach",
         "story_id","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster(*anchor,0,nullptr,true)",
-        "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind)","host_ruck_same",
+        "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind,plan.ammo)","host_ruck_same",
         "witness.emplace","invoked=true","CALifeSimulator__spawn_item2(spawn_owner,recipe->section",
-        "item->ID_Parent!=0","item->owner!=actor->owner","objects().object(item->ID,true)",
-        "cop_supply::ordinary(*item)","cop_box::no_treasure","HostCreditStatus::waiting",
+        "host_credit_entity(*item,*actor,plan,*recipe)","HostCreditStatus::waiting",
         "poll_host_supply_credit","witness->id!=k.id","witness->entity!=k.entity",
-        "objects().object(k.id,true)","!witness->before||!witness->after","witness->spawned!=object->spawn_time()",
+        "objects().object(k.id,true)","host_credit_entity(*entity,*actor,k.plan,*recipe)","!witness->before||!witness->after","witness->spawned!=object->spawn_time()",
         "host_ruck_supply(*item,*actor,k.plan.kind)!=entity","host_ruck_roster(*actor,k.id",
         "host_ruck_same(*after,*k.plan.before)","HostCreditStatus::credited","finish_host_supply_credit","witness.reset()")
 assert "Process_spawn(" not in stock and "F_entity_Create(" not in stock # stock wrapper performs actual native operation
@@ -58,11 +60,11 @@ ordered(gift,"remote_host_gift_reach","remote_host_gift_begin","found->source.sa
         "complete_checkpoint_native_gift(*receipt,sender.lease,S::applied)","drive_authenticated_gifts",
         "remote_host_gift_settle")
 ruck=read("adapters/openxray16/managed_stock_ruck.hpp")
-ordered(ruck,"host_supply_escrow_matches","pending_->transaction.mark().same(receipt.transaction_)",
+ordered(ruck,"host_supply_escrow_matches","pending_->host_ammo","pending_->transaction.mark().same(receipt.transaction_)",
         "debit::supply(kind)&&u.kind==kind","u.born.mark().same(receipt.unit_)","u.born.mark().same(born)",
         "u.entity->ID_Parent==UINT16_MAX","owned(*u.entity,*u.ticket,u.born.mark())",
-        "commit_host_supply_escrow","host_supply_escrow_matches","e.owner=nullptr","remove(e,*u.ticket)",
-        "u.born.retire()","pending_.reset()","units_.erase")
+        "commit_host_escrow_unit","e.owner=nullptr","remove(e,*u.ticket)","u.born.retire()","pending_.reset()","units_.erase",
+        "commit_host_supply_escrow","host_supply_escrow_matches","commit_host_escrow_unit")
 proto=read("core/include/oxrmp/remote_native_gift.hpp")
 ordered(proto,"pending}; // pending is owner-local only","t.slot==1?!t.birth&&!t.role","f.status<=Status::recovery")
 ep=read("net/src/checkpoint_native_gift_endpoint.inc")

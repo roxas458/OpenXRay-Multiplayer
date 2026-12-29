@@ -15,11 +15,11 @@ namespace oxrmp {class Endpoint;}
 namespace oxrmp::checkpoint_transfer {
 using Digest=checkpoint_digest::Digest;
 using Clock=std::chrono::steady_clock;
-// OCPM: original smart-terrain dialogue, group task callbacks and same-native-item guest gifts; fail closed against older application semantics. Original dynamic universal dialogue and typed host gifts, authenticated concurrent native enrollment and expanded original stock interactions; six independent OD presentation lanes, compact expanded A-Life membership and stale authenticated actions; original terminal member choices without synthetic NPC speech; recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
+// OCPN: original shared quest inquiries, ordered X8 document custody and exact whole-box guest-to-host gifts; original smart-terrain dialogue, group task callbacks and same-native-item guest gifts; fail closed against older application semantics. Original dynamic universal dialogue and typed host gifts, authenticated concurrent native enrollment and expanded original stock interactions; six independent OD presentation lanes, compact expanded A-Life membership and stale authenticated actions; original terminal member choices without synthetic NPC speech; recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
 // session's wire version. ENet's fragmented unreliable sequence is per
 // channel; unrelated completed snapshots must not retire each other's partial
 // fragments. Wishes and party snapshots only share opposite directions.
-constexpr std::uint32_t capability=0x4f43504du;
+constexpr std::uint32_t capability=0x4f43504eu;
 constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,detail_channels=6,
     death_channel=9,props_channel=10,weather_channel=11,channel_count=12;
 static_assert(control_channel==0&&scene_channel==control_channel+1&&party_channel==scene_channel+1&&

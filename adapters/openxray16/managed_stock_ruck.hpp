@@ -95,7 +95,7 @@ private:
         lifetime::Owner born;std::optional<Gate::ChildTicket> ticket;u32 world_flags{};
     };
     CActor& actor_;CInventory& inv_;CSE_ALifeCreatureActor& se_;xrClientData& client_;u32& money_;
-    struct Pending {std::size_t index; lifetime::Owner transaction;};
+    struct Pending {std::size_t index; lifetime::Owner transaction;std::optional<personal::Item> host_ammo{};};
     std::optional<Pending> pending_;
     std::vector<Unit> units_; lifetime::Owner identity_;bool attached_{};
     personal::State source_;
@@ -128,7 +128,7 @@ private:
         const bool pm=personal::weapon_kind(u.kind),ammo=personal::ammo_kind(u.kind),jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
         // The immutable installed recipe was checked at construction. On every
         // bag census recheck only live factory/section identity plus actual native state.
-        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held))||(belted&&(!medusa||!linked||in_escrow||held||worn)))return false;
+        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||(pm&&in_escrow)||(ammo&&in_escrow&&(!pending_||!pending_->host_ammo))||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held))||(belted&&(!medusa||!linked||in_escrow||held||worn)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -149,7 +149,8 @@ private:
             if(!actual||actual->kind!=u.kind||actual->id!=u.logical||actual->count!=1)return false;
         }else if(ammo){
             const auto actual=ammo_exact(*u.local,e,u.logical);
-            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||!actual->count)return false;
+            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||!actual->count||
+               (in_escrow&&!(actual==pending_->host_ammo)))return false;
         }else if(jacket){
             // Native item/CSE and exact stock protection table if actually worn;
             // live profile admission remains closed until all condition lanes are safe.
@@ -606,13 +607,17 @@ public:
     // entry stays privately owned and Gate-filtered while both sides prepare.
     // There is NO world representation, durable debit or observer event yet.
 private:
-    std::optional<Withdrawal> checkout_world(u16 logical,personal::Kind kind,const Exact& actual,bool passive_world){
-        if(pending_||!logical||(!debit::supply(kind)&&!(passive_world&&(kind==personal::Kind::jacket||kind==personal::Kind::echo)))||!actual||!shape(se_))return {};
+    std::optional<Withdrawal> checkout_world(u16 logical,personal::Kind kind,const Exact& actual,bool passive_world,
+            const std::optional<personal::Item>& host_ammo={}){
+        if(pending_||!logical||(!debit::supply(kind)&&!(passive_world&&(kind==personal::Kind::jacket||kind==personal::Kind::echo))&&
+               !host_ammo)||!actual||!shape(se_))return {};
+        if(host_ammo&&(!remote_native_gift::public_ammo_row(*host_ammo)||host_ammo->id!=logical||host_ammo->kind!=kind||passive_world))return {};
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
-        if(found==units_.end()||!actual(*found->entity))return {};
+        if(found==units_.end()||!actual(*found->entity)||
+           (host_ammo&&!(ammo_exact(*found->local,*found->entity,logical)==host_ammo)))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
         const auto layout=stock_layout();if(!layout||layout->held==n||layout->outfit==n||layout->belt==n)return {};const auto ruck_at=layout->ruck_before(n);
-        pending_.emplace(Pending{n,{}}); // allocate the new one-shot generation before relinquishing custody
+        pending_.emplace(Pending{n,{},host_ammo}); // allocate the new one-shot generation before relinquishing custody
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+n);
         found->local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;found->entity->ID_Parent=UINT16_MAX;
         inv_.CalcTotalWeight();inv_.InvalidateState();
@@ -623,22 +628,36 @@ public:
         if(!debit::supply(kind))return {}; // never grant generic equipment escrow/transfer
         return checkout_world(logical,kind,actual,false);
     }
+    std::optional<Withdrawal> begin_host_ammo_withdrawal(const personal::Item& row,const Exact& actual){
+        if(!remote_native_gift::public_ammo_row(row))return {};
+        return checkout_world(row.id,row.kind,actual,false,row);
+    }
     // Host-bound conversion paid exactly once, only after the actual
     // original public actor0 supply has settled. The private stock unit was
     // already removed from both owner lists in begin_withdrawal; native
     // child ticket and exact same escrow birth must still be held here.
     bool host_supply_escrow_matches(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
         const Exact& actual,const Own& owned)const{
-        if(!pending_||!logical||!born.alive()||!actual||!owned||!shape(se_)||
+        if(!pending_||pending_->host_ammo||!logical||!born.alive()||!actual||!owned||!shape(se_)||
            !pending_->transaction.mark().same(receipt.transaction_)||pending_->index>=units_.size())return false;
         const auto& u=units_[pending_->index];
         return debit::supply(kind)&&u.kind==kind&&u.logical==logical&&u.born.mark().same(receipt.unit_)&&u.born.mark().same(born)&&
             u.ticket&&u.entity&&u.entity->owner==&client_&&u.entity->ID_Parent==UINT16_MAX&&actual(*u.entity)&&
             owned(*u.entity,*u.ticket,u.born.mark());
     }
-    bool commit_host_supply_escrow(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
-        const Exact& actual,const Own& owned,const Remove& remove){
-        if(!remove||!host_supply_escrow_matches(receipt,logical,kind,born,actual,owned))return false;
+    bool host_ammo_escrow_matches(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
+        const Exact& actual,const Own& owned)const{
+        if(!pending_||!remote_native_gift::public_ammo_row(row)||!(pending_->host_ammo==std::optional<personal::Item>{row})||
+           !born.alive()||!actual||!owned||!shape(se_)||
+           !pending_->transaction.mark().same(receipt.transaction_)||pending_->index>=units_.size())return false;
+        const auto& u=units_[pending_->index];
+        return u.kind==row.kind&&u.logical==row.id&&u.born.mark().same(receipt.unit_)&&u.born.mark().same(born)&&
+            u.ticket&&u.entity&&u.entity->owner==&client_&&u.entity->ID_Parent==UINT16_MAX&&actual(*u.entity)&&
+            owned(*u.entity,*u.ticket,u.born.mark())&&ammo_exact(*u.local,*u.entity,row.id)==pending_->host_ammo;
+    }
+private:
+    // Only the two exact escrow verifiers above may retire this child.
+    bool commit_host_escrow_unit(const Remove& remove){
         const auto n=pending_->index;auto& u=units_[n];auto& e=*u.entity;
         // Already in private escrow: no Take, Drop, script, new native
         // supply, arbitrary ID or restoration to the carried inventory.
@@ -647,6 +666,15 @@ public:
         u.ticket.reset();u.born.retire();u.local->object().setID(UINT16_MAX);
         pending_.reset();units_.erase(units_.begin()+n);
         return shape(se_);
+    }
+public:
+    bool commit_host_supply_escrow(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
+        const Exact& actual,const Own& owned,const Remove& remove){
+        return remove&&host_supply_escrow_matches(receipt,logical,kind,born,actual,owned)&&commit_host_escrow_unit(remove);
+    }
+    bool commit_host_ammo_escrow(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
+        const Exact& actual,const Own& owned,const Remove& remove){
+        return remove&&host_ammo_escrow_matches(receipt,row,born,actual,owned)&&commit_host_escrow_unit(remove);
     }
     bool restore_withdrawal(const Withdrawal& receipt,const Exact& actual){
         if(!pending_||!pending_->transaction.mark().same(receipt.transaction_)||!actual||!shape(se_))return false;

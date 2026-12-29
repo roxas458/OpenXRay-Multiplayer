@@ -8,7 +8,7 @@ def ordered(s,*tokens):
         i=s.find(token,p);assert i>=0,token;p=i+len(token)
 A="adapters/openxray16/"
 wire=read("core/include/oxrmp/remote_native_gift.hpp")
-ordered(wire,"private_passive_gear(personal::Kind kind)","personal::Kind::echo||kind==personal::Kind::medusa","bool selectable","private_passive_gear(row->kind)","row->count==1","row->id!=image.hand","row->id!=image.outfit","row->id!=image.detector","selectable_for","target.slot!=1","ordinary_supply(row->kind)")
+ordered(wire,"private_passive_gear(personal::Kind kind)","personal::Kind::echo||kind==personal::Kind::medusa","bool selectable","private_passive_gear(row->kind)","row->count==1","row->id!=image.hand","row->id!=image.outfit","row->id!=image.detector","selectable_for","target.slot!=1","ordinary_supply(row->kind)||public_ammo_row(*row)")
 for n in ("checkpoint_native_gift_impl.inc","checkpoint_native_gift_endpoint.inc"):
     assert "rg::selectable_for(" in read("net/src/"+n)
 ui=read(A+"remote_private_bag_display.hpp")
@@ -28,7 +28,7 @@ print("PRIVATE_PASSIVE_GEAR_GIFT_SOURCE_OK actual same private Echo/Medusa child
 # pickup's pristine value or allow an active native OUTFIT_SLOT to move.
 ordered(wire,"private_passive_gear(personal::Kind kind)","personal::Kind::jacket","bool selectable",
     "const bool jacket=row->kind==personal::Kind::jacket","jacket?personal::condition_value(*row).has_value()",
-    "row->id!=image.outfit","selectable_for","target.slot!=1","ordinary_supply(row->kind)")
+    "row->id!=image.outfit","selectable_for","target.slot!=1","ordinary_supply(row->kind)||public_ammo_row(*row)")
 ledger=read(A+"managed_world_drop.hpp")
 ordered(ledger,"project_gift(const personal::State& before,const personal::Item& exact)",
     "!jacket_recipe::owned_item(exact)","project(before,exact.kind,{},exact.native_outfit)",
@@ -54,7 +54,7 @@ ordered(wire,"private_stock_item(personal::Kind kind)","personal::weapon_kind(ki
     "private_stock_row(const personal::Item& row)","row.count==1","condition_float(row)","private_supported(*row.native_weapon)",
     "personal::ammo_kind(row.kind)&&row.count&&row.count<=64","private_cartridge_index(personal::ammo_type(row))",
     "bool selectable","const bool typed=private_stock_item(row->kind)","typed?private_stock_row(*row)",
-    "row->id!=image.hand","row->id!=image.outfit","row->id!=image.detector","row->id!=image.belt","selectable_for","target.slot!=1","ordinary_supply(row->kind)")
+    "row->id!=image.hand","row->id!=image.outfit","row->id!=image.detector","row->id!=image.belt","selectable_for","target.slot!=1","ordinary_supply(row->kind)||public_ammo_row(*row)")
 ordered(ledger,"project_private_stock_gift","private_stock_row(exact)","managed_carry_units(before)>=personal::capacity",
     "arrival=exact;arrival.id=id","pending_inventory::managed_state(next)","debit_private_stock_gift",
     "logical==before.hand","private_stock_row(*at)","out.items.erase(at)","received_private_stock_gift",
@@ -92,6 +92,7 @@ ordered(fixture,"for(const auto& spec:native_weapon::private_specs)","recipient 
 select=read("tests/native_guest_action.cpp")
 ordered(select,"Exact OP/OH selection","for(const auto& spec:nw::private_specs)","rg::selectable_for(*view,row.id,guest_target)",
     "!rg::selectable_for(*view,row.id,host_target)","view->hand=row.id","for(const auto ammo:nw::private_cartridges)",
+    "rg::selectable_for(*view,row.id,guest_target)&&rg::selectable_for(*view,row.id,host_target)",
     "!rg::selectable_for(*view,row.id,host_target)","managed_armed_starter","rg::selectable_for(*view,1,guest_target)",
-    "!rg::selectable_for(*view,1,host_target)")
+    "!rg::selectable_for(*view,1,host_target)&&rg::selectable_for(*view,2,host_target)")
 print("PRIVATE_NATIVE_STOCK_GIFT_SOURCE_OK same original private carrier and whole reserve box, exact recipient rekey, signed source/peer only and paired full Handoff commit or inverse")
