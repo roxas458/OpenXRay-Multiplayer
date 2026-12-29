@@ -53,18 +53,8 @@ inline bool publish(const fs::path& target,const checkpoint_file::Header& header
         if(!compressed||!n||n>checkpoint_size::compressed_max||header[0]!=UINT32_MAX||header[1]!=7||!header[2]||
            header[2]>512u*1024u*1024u||target!=target.lexically_normal()||target.extension()!=".scop"||
            !stock_save_request::valid_slot(basename_bytes)||!io::safe_dir(dir))return false;
-#if defined(_WIN32)
-        // Serialize cooperating stock writers across processes, including
-        // differently spelled paths to the same directory.
-        const auto lock_path=dir/L"oxrmp-stock-writer.lock";
-        HANDLE lock=CreateFileW(lock_path.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
-            OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
-        if(lock==INVALID_HANDLE_VALUE)return false;
-        struct WriterLock{HANDLE h;~WriterLock(){CloseHandle(h);}} writer_lock{lock};
-        BY_HANDLE_FILE_INFORMATION lock_info{};
-        if(!GetFileInformationByHandle(lock,&lock_info)||lock_info.nNumberOfLinks!=1||
-           (lock_info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))return false;
-#endif
+        io::PublishLock writer_lock(dir);
+        if(!writer_lock)return false;
         const auto before=target_stamp(target);
         if(!before||fs::space(dir).available<n+sizeof(header))return false;
         // An exclusive, unrelated staging basename: never borrow/remove
