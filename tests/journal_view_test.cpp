@@ -7,6 +7,7 @@
 #include <stdexcept>
 using namespace oxrmp;
 using namespace oxrmp::journal_view;
+namespace jv=oxrmp::journal_view;
 #define CHECK(v) do { if(!(v)) throw std::runtime_error(#v); } while(false)
 
 static JournalBook book() {
@@ -29,24 +30,24 @@ int main() {
         for(const auto& l:pg.lines) if(l.text.find(s)!=std::string::npos) return true;
         return false;
     };
-    CHECK(!m.press(Action::next,4)); CHECK(!m.open());
-    CHECK(m.press(Action::toggle,4)); CHECK(has(render(),"Waiting")); CHECK(!has(render(),"No tasks"));
+    CHECK(!m.press(jv::Action::next,4)); CHECK(!m.open());
+    CHECK(m.press(jv::Action::toggle,4)); CHECK(has(render(),"Waiting")); CHECK(!has(render(),"No tasks"));
     JournalBook empty; empty.revision=1; CHECK(m.update(empty)); CHECK(has(render(),"No tasks"));
     auto b=book(); b.revision=2; CHECK(m.update(b)); CHECK(m.index()==9); CHECK(!m.update(b));
     auto p=render(); CHECK(has(p,"Read-only")); CHECK(has(p,"4")); CHECK(has(p,"Objective 1")); CHECK(has(p,"active"));
-    CHECK(m.press(Action::last,4)); CHECK(m.index()==79); CHECK(has(render(),"Row 79"));
-    CHECK(m.press(Action::page_up,7)); CHECK(m.index()==72);
-    CHECK(m.press(Action::first,4)); CHECK(m.index()==0);
+    CHECK(m.press(jv::Action::last,4)); CHECK(m.index()==79); CHECK(has(render(),"Row 79"));
+    CHECK(m.press(jv::Action::page_up,7)); CHECK(m.index()==72);
+    CHECK(m.press(jv::Action::first,4)); CHECK(m.index()==0);
     for(std::size_t i=0;i<80;i++){
         CHECK(m.index()==i); CHECK(has(render(),"Row "+std::to_string(i)));
-        m.press(Action::next,5);
+        m.press(jv::Action::next,5);
     }
     auto key=b.rows[79].key; b.rows.erase(b.rows.begin(),b.rows.begin()+4); ++b.revision;
     CHECK(m.update(b)); CHECK(m.index()==75); CHECK(m.item()&&m.item()->key==key);
-    m.press(Action::details,5); CHECK(m.detailed()); CHECK(has(render(),"END 100%"));
+    m.press(jv::Action::details,5); CHECK(m.detailed()); CHECK(has(render(),"END 100%"));
     b.rows.back().description="%c[0,255,255,255]a\t100%\xe2\x80\xae ok";
     ++b.revision; CHECK(m.update(b)); CHECK(has(render(),"a 100% ok"));
-    CHECK(m.press(Action::back,5)); CHECK(!m.detailed()&&m.open());
+    CHECK(m.press(jv::Action::back,5)); CHECK(!m.detailed()&&m.open());
     auto ru=render(true);
     CHECK(!has(ru,"Read-only")); for(auto& l:ru.lines) CHECK(dialogue_view::valid_utf8(l.text));
     for(auto count: {6u,11u,35u}) for(float width:{120.f,435.f,1000.f}){
@@ -57,9 +58,9 @@ int main() {
     CHECK(font_bytes("100%",false,false)=="100%");
     CHECK(font_bytes("\xd0\x96",false,true)==std::string("\xc6",1));
     CHECK(font_bytes("\xd0\x96",true,true)=="\xd0\x96");
-    CHECK(m.press(Action::back,5)); CHECK(!m.open());
-    CHECK(!m.press(Action::back,5)); m.clear(); CHECK(m.index()==0&&!m.open());
-    m.press(Action::toggle,5); CHECK(has(render(),"Waiting"));
+    CHECK(m.press(jv::Action::back,5)); CHECK(!m.open());
+    CHECK(!m.press(jv::Action::back,5)); m.clear(); CHECK(m.index()==0&&!m.open());
+    m.press(jv::Action::toggle,5); CHECK(has(render(),"Waiting"));
     JournalBook full;full.revision=1;full.rows.reserve(journal_rows_max);
     for(std::size_t i=0;i<journal_rows_max;++i){
         JournalRow r{};r.key.task=1;r.objective=static_cast<std::uint16_t>(i);
@@ -68,13 +69,13 @@ int main() {
     CHECK(m.update(full));auto rp=page(m,false,224,10,glyphs);
     for(std::size_t i=0;i<journal_rows_max;i+=rp.nav_step){
         CHECK(m.index()==i);
-        m.press(Action::page_down,rp.nav_step);
+        m.press(jv::Action::page_down,rp.nav_step);
     }
-    CHECK(m.index()==journal_rows_max-1);m.press(Action::details,5);
+    CHECK(m.index()==journal_rows_max-1);m.press(jv::Action::details,5);
     rp=page(m,false,168,8,glyphs);CHECK(rp.detail_last>4&&!has(rp,"FINISH"));
-    m.press(Action::last,rp.nav_step,rp.detail_last);
+    m.press(jv::Action::last,rp.nav_step,rp.detail_last);
     CHECK(has(page(m,false,168,8,glyphs),"FINISH"));
-    m.press(Action::first,rp.nav_step,rp.detail_last);CHECK(m.line()==0);
+    m.press(jv::Action::first,rp.nav_step,rp.detail_last);CHECK(m.line()==0);
     full.rows.clear();++full.revision;CHECK(m.update(full));CHECK(!m.item()&&!m.detailed());
     JournalBook before;before.epoch=1;before.revision=1;before.rows.push_back({{4,5,0},0,QuestPhase::failed,false,"Too late",""});
     auto after=before;after.epoch=3;after.rows[0].phase=QuestPhase::active;
@@ -113,11 +114,11 @@ int main() {
     CHECK(steep.distance_m==50.&&!steep.beyond);
     const auto extreme=radar::project({0,INT32_MIN,0},0,{0,INT32_MAX,0});
     CHECK(extreme.distance_m>42949672.&&extreme.distance_m<42949673.);
-    auto glyphs=[](std::string_view t){return float(t.size());};
-    auto shorten=[&](std::string_view t,float px){return journal_view::fit(t,px,glyphs);};
-    CHECK(radar::legend("P3^","long-callsign","12 m",14.f,glyphs,shorten)=="P3^ lo... 12 m");
-    CHECK(radar::legend("P3^","long-callsign","12 m",10.f,glyphs,shorten)=="P3^ 12 m");
-    CHECK(radar::legend("P2","","2 m",9.f,glyphs,shorten)=="P2 2 m");
+    auto radar_glyphs=[](std::string_view t){return float(t.size());};
+    auto shorten=[&](std::string_view t,float px){return journal_view::fit(t,px,radar_glyphs);};
+    CHECK(radar::legend("P3^","long-callsign","12 m",14.f,radar_glyphs,shorten)=="P3^ lo... 12 m");
+    CHECK(radar::legend("P3^","long-callsign","12 m",10.f,radar_glyphs,shorten)=="P3^ 12 m");
+    CHECK(radar::legend("P2","","2 m",9.f,radar_glyphs,shorten)=="P2 2 m");
 
     CHECK(oj::map_guidance(0,0,0,0,1000).sector==0);
     CHECK(oj::map_guidance(0,0,0,1000,0).sector==2);
@@ -138,9 +139,9 @@ int main() {
     oj::Paged paged;CHECK(paged.update(exact));
     const auto summary=oj::lines(exact,false);
     CHECK(std::any_of(summary.begin(),summary.end(),[](const auto& text){return text.find("Enter the marked shelter")!=std::string::npos;}));
-    CHECK(paged.press(Action::toggle)&&paged.visible());
+    CHECK(paged.press(jv::Action::toggle)&&paged.visible());
     CHECK(has(paged.page(false,420,12,glyphs),"Missing supplies"));
-    CHECK(paged.press(Action::last)&&paged.press(Action::details));
+    CHECK(paged.press(jv::Action::last)&&paged.press(jv::Action::details));
     CHECK(has(paged.page(false,420,12,glyphs),"Not delivered"));
     auto newer=canonical;++newer.revision;newer.rows.back().description="Updated failure";
     CHECK(paged.update(std::make_shared<const JournalBook>(newer)));
@@ -151,7 +152,7 @@ int main() {
     newer.omitted=1;CHECK(!paged.update(std::make_shared<const JournalBook>(newer)));
     CHECK(has(paged.page(false,420,12,glyphs),"Waiting"));
     newer.omitted=0;CHECK(paged.update(std::make_shared<const JournalBook>(newer)));
-    CHECK(paged.press(Action::back)&&!paged.visible());
+    CHECK(paged.press(jv::Action::back)&&!paged.visible());
     paged.clear();CHECK(!paged.visible());
     std::cout<<"Journal view: navigation, resync, localized layout and read-only states passed\n";
 }

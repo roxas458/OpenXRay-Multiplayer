@@ -21,6 +21,8 @@ retry=end[end.index('bool Endpoint::retry_observer_pairing('):end.index('bool En
 assert 'p_->observer_pair_claim' in request and 'observer_pair_attempts=1' in request
 assert 'observer_pair_answered' in retry and 'observer_pair_accepted' in retry and 'observer_pair_attempts' in retry and 'observer_pair_started' in retry
 assert 'claim->member!=local.player()' in retry and 'claim->permit.key==p_->observer_permit->key' in retry
+# bootstrap::Token defines equality only; C++17 cannot synthesize !=.
+assert '!(claim->token==verified.token)' in retry and 'claim->token!=verified.token' not in retry
 assert 'observer_pair_sent_permits[p_->observer_pair_attempts-1].window' in retry and 'observer_pair_sent_permits' in retry and 'send_observer_action' in retry
 assert 'observer_pair_claim.reset()' not in retry and 'observer_action_pending' not in retry
 view=ticket[ticket.index('ActionView action_view('):ticket.index('bool send_observer_action(')]

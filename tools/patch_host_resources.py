@@ -7,7 +7,9 @@ def armor_preview_edits(data):
     # order, early returns, formulas and original stock callers. Only the
     # nonmutating preview supplies a local condition accumulator.
     armor_signature='float CCustomOutfit::HitThroughArmor(float hit_power, s16 element, float ap, bool& add_wound, ALife::EHitType hit_type)\n{'
-    start=data.index(armor_signature.encode());end=data.index(b'bool CCustomOutfit::BonePassBullet',start)
+    nl=b'\r\n' if b'\r\n' in data else b'\n'
+    signature=armor_signature.encode().replace(b'\n',nl)
+    start=data.index(signature);end=data.index(b'bool CCustomOutfit::BonePassBullet',start)
     body=data[start:end]
     if body.count(b'        Hit(hit_power, hit_type);')!=2 or body.count(b'        Hit(NewHitPower, hit_type);')!=1:
         raise SystemExit('Unexpected stock outfit armor wear call sites')

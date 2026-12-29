@@ -647,12 +647,12 @@ int main(){
     // Existing armed starter acquires a second genuine carried sidearm,
     // while the actual original hand and ammo remain unchanged. The later
     // targetless cycle changes only the owner-selected native slot summary.
-    auto armed=pickup_ready;armed.value.weapon={true,true,true,3,8};armed.value.jacket_activation_available=false;
-    auto bank=armed;bank.ordinal=108;bank.value.status=na::Status::applied;bank.value.weapon.owned=2;bank.value.weapon.selected=1;
+    auto pickup_armed_receipt=pickup_ready;pickup_armed_receipt.value.weapon={true,true,true,3,8};pickup_armed_receipt.value.jacket_activation_available=false;
+    auto bank=pickup_armed_receipt;bank.ordinal=108;bank.value.status=na::Status::applied;bank.value.weapon.owned=2;bank.value.weapon.selected=1;
     bank.value.native_weapon_pickup=true;bank.value.weapon_cycle_available=true;
     const auto bank_bytes=na::wire::encode(bank);CHECK(!bank_bytes.empty()&&bank_bytes[3]==20);
     const auto bank_read=na::wire::receipt(bank_bytes.data(),bank_bytes.size());CHECK(bank_read&&bank_read->value.weapon.selected==1&&bank_read->value.weapon.owned==2);
-    CHECK(remote_native_inventory::follows({ack,na::Verb::pickup_weapon,108},*bank_read,armed.value));
+    CHECK(remote_native_inventory::follows({ack,na::Verb::pickup_weapon,108},*bank_read,pickup_armed_receipt.value));
     auto cycle_before=bank.value;cycle_before.native_weapon_pickup=false;cycle_before.status=na::Status::idle;
     auto cycled=bank;cycled.ordinal=109;cycled.value.native_weapon_pickup=false;cycled.value.native_weapon_cycle=true;
     cycled.value.weapon={true,true,true,11,8,nw::Section::fort,12,2,7};

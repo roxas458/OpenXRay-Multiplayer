@@ -291,10 +291,10 @@ int main(){
     owner.reset();
     // A partial atomic writer directory is not a committed epoch; its
     // generated numeric name also may never be reused after interruption.
-    const auto interrupted=*second_epoch+2;
-    CHECK(io::make_private_leaf(epoch_root/(host_epoch::name(interrupted)+".writing")));
+    const auto interrupted_epoch=*second_epoch+2;
+    CHECK(io::make_private_leaf(epoch_root/(host_epoch::name(interrupted_epoch)+".writing")));
     owner=host_epoch::Owner::acquire(old_scope);CHECK(owner);
-    const auto after_interrupted=owner->reserve(0);CHECK(after_interrupted&&*after_interrupted>interrupted);
+    const auto after_interrupted=owner->reserve(0);CHECK(after_interrupted&&*after_interrupted>interrupted_epoch);
     owner.reset();
     auto foreign_scope=old_scope;foreign_scope.campaign=*id;CHECK(!host_epoch::Owner::acquire(foreign_scope));
     CHECK(io::write(epoch_root,host_epoch::name(*after_interrupted+1),Bytes{1,2,3}));

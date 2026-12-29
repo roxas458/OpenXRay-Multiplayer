@@ -72,7 +72,13 @@ ordered(runtime,"if(!native_guest_host_runtime::remote_manual_load_required())ma
         "remote_pending::native_owner().update","if(owned)managed_zone_native::refresh_owner_frame()","publish_remote_party")
 assert "with_zone_member(lease" in read(a+"native_guest_host_runtime.hpp")
 fixture=read("tests/managed_zone_queue.cpp")
-assert "rz::settled(initial,dose,Kind::radiation)" in fixture and "!rz::settled(initial,bad_bag,Kind::radiation)" in fixture
+# Keep the independent queue result and durable bag mutation distinct in
+# the same C++ main scope; a duplicate auto declaration poisons downstream
+# member/type resolution (MSVC C2371/C2039 and subsequent errors).
+assert "const auto dose=q.take(42,43);" in fixture
+assert "auto radiation_bag=initial;radiation_bag.metabolism->radiation_bits" in fixture
+assert "auto dose=initial" not in fixture
+assert "rz::settled(initial,radiation_bag,Kind::radiation)" in fixture and "!rz::settled(initial,bad_bag,Kind::radiation)" in fixture
 native_stock=read(a+"managed_zone_stock_native.hpp")
 ordered(native_stock,"field_hit_hook_absent",'lua_pushliteral(vm,"_G")',"lua_rawget(vm,globals)","lua_rawequal(vm,globals,-1)",
         "CActor__BeforeHitCallback","lua_rawget(vm,globals)","lua_isnil(vm,-1)")

@@ -31,6 +31,8 @@ assert "perception,world_props,quest_markers,player_names,end" in read("net/src/
 for phrase in ("OV13 own near complete native props","OV13 incomplete source withdraws","OV13 actual moved source repaired","OV13 actual visible incarnation withdrawn","OV13 actual same birth reveals again","OV13 actual recipient changes relevance","OV13 late current actual near source"):
     assert phrase in fixture,phrase
 pure=read("tests/native_world_props.cpp")
+assert "wp::Rows nearest_candidates;" in pure and "wp::recipient_rows(nearest_candidates," in pure
+assert "const auto scan_many_files=" in pure and "two_roots,scan_many_files)" in pure
 for phrase in ('!wp::withdrew_visible_source(rank_shift,{1,2},rows)', 'wp::withdrew_visible_source(rank_shift,{2},rows)',
                'wp::Page withdrawal{wp::Op::incomplete,scope,5}', '!mirror.apply(own,second,fresh_time+milliseconds(10))'):
     assert phrase in pure,phrase

@@ -64,7 +64,14 @@ ordered(remote,"if(scope_mask_.draw(input_.precision_held()))return;","if(journa
         "managed_party_radar::draw(font,party_radar_)")
 assert "legend_step=height+3.f" in native and "float(legend_limit)+.5f" in native
 assert "managed_party_radar_display.hpp" in read("tools/patch_openxray.py")
-assert "radar::project" in read("tests/journal_view_test.cpp")
+fixture=read("tests/journal_view_test.cpp")
+assert "radar::project" in fixture
+# Native guest includes may expose a separate oxrmp::Action. Do not rely
+# on unqualified lookup after importing both namespaces in this fixture.
+import re
+assert "namespace jv=oxrmp::journal_view;" in fixture and fixture.count("jv::Action::")>=19
+assert not re.search(r"(?<!::)\bAction::",fixture)
+assert "auto radar_glyphs=" in fixture and "auto glyphs=[]" not in fixture
 print("managed party radar: actual current same-offer host/private role positions, bounded view-only projection, withdrawn each frame")
 
 # Host's stock minimap/PDA used to take positions only from native::visible(),

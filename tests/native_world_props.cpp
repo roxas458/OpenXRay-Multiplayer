@@ -11,9 +11,9 @@ int main(){
     wp::Rows rows{{wp::Kind::physical,a},{wp::Kind::container,b}};CHECK(wp::valid(rows));
     CHECK(wp::contains_exact_source(rows,{rows[0]})&&wp::recipient_rows(rows,{0,0,0})==rows);
     // Keep exactly the nearest 12, breaking equal distances by stable ID.
-    wp::Rows many;
-    for(std::uint64_t id=1;id<=24;++id){auto v=a;v.id=id;v.root_cm={id<=4?100:10,0,0};many.push_back({wp::Kind::physical,v});}
-    const auto nearest_rows=wp::recipient_rows(many,{0,0,0});CHECK(nearest_rows.size()==wp::max_rows);
+    wp::Rows nearest_candidates;
+    for(std::uint64_t id=1;id<=24;++id){auto v=a;v.id=id;v.root_cm={id<=4?100:10,0,0};nearest_candidates.push_back({wp::Kind::physical,v});}
+    const auto nearest_rows=wp::recipient_rows(nearest_candidates,{0,0,0});CHECK(nearest_rows.size()==wp::max_rows);
     for(std::size_t i=0;i<nearest_rows.size();++i)CHECK(nearest_rows[i].pose.id==i+5);
 
     wp::Page p{wp::Op::page,scope,1,100,2,0,rows[0]};auto bytes=wp::wire::encode(p);CHECK(!bytes.empty()&&bytes.size()<1200);
@@ -136,7 +136,7 @@ int main(){
     wp::LocalModelCatalog bounded;
     bool overflow=true;
     const auto two_roots=[](const auto& offer){return offer("physics\\")&&offer("dynamics\\");};
-    const auto many=[&](const char* root,std::size_t remaining,const auto& offer){
+    const auto scan_many_files=[&](const char* root,std::size_t remaining,const auto& offer){
         if(std::string_view(root)=="physics\\"){
             if(remaining!=wp::LocalModelCatalog::max_files||!offer("door\\sample.ogf"))return false;
             for(std::size_t n=1;n<wp::LocalModelCatalog::max_files;++n)if(!offer("unused.dds"))return false;
@@ -146,15 +146,15 @@ int main(){
         if(overflow)(void)offer("x.ogf"); // ignore false intentionally
         return true;
     };
-    CHECK(bounded.get(door_id,t,two_roots,many).empty()&&!bounded.built());
+    CHECK(bounded.get(door_id,t,two_roots,scan_many_files).empty()&&!bounded.built());
     overflow=false;
-    CHECK(bounded.get(door_id,t+seconds(2),two_roots,many)=="physics\\door\\sample"&&bounded.built());
+    CHECK(bounded.get(door_id,t+seconds(2),two_roots,scan_many_files)=="physics\\door\\sample"&&bounded.built());
     wp::LocalModelCatalog folders_bound;
     const auto bad_folders=[](const auto& offer){
         for(std::size_t i=0;i<=wp::LocalModelCatalog::max_folders;++i)(void)offer("physics\\");
         return true;
     };
-    CHECK(folders_bound.get(door_id,t,bad_folders,many).empty()&&!folders_bound.built());
+    CHECK(folders_bound.get(door_id,t,bad_folders,scan_many_files).empty()&&!folders_bound.built());
 
     // An actual unseen hidden artefact consumes no public ID. Previously
     // observed native birth remains private on hide, reveals the same ID;

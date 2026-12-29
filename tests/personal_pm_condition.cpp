@@ -28,7 +28,7 @@ int main(){
     const auto v4=p::encode(*fox,{2,precise}),v4b=p::encode(*fox,{2,precise_next});
     CHECK(v4[4]==4&&!v4[7]&&v4!=v4b&&p::decode(*fox,v4)->state==precise&&p::encode(*fox,*p::decode(*fox,v4))==v4&&!p::decode(*raven,v4));
     auto both=precise;both.wounds=managed_wound::Snapshot{};managed_wound::Row wound{};wound.bone=2;wound.size_bits[7]=managed_wound::bits(.00123f);both.wounds->rows.push_back(wound);
-    auto v4w=p::encode(*fox,{2,both});CHECK(v4w[4]==4&&v4w[7]==1&&p::decode(*fox,v4w)->state==both&&p::encode(*fox,*p::decode(*fox,v4w))==v4w);
+    const auto v4w=p::encode(*fox,{2,both});CHECK(v4w[4]==4&&v4w[7]==1&&p::decode(*fox,v4w)->state==both&&p::encode(*fox,*p::decode(*fox,v4w))==v4w);
     // Exact PM bits and real condition words coexist; no reinterpretation
     // of the old V4 binary rows.
     auto both_metabolism=both;both_metabolism.metabolism=managed_metabolism::capture(.55f,.001f,.75f,.8f);

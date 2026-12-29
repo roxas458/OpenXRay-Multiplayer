@@ -342,6 +342,7 @@ CHECKS = (
     ("check_cop_registry_sentry.py", ""),
     ("check_cop_registry_vano_beard.py", ""),
     ("check_cop_registry_evacuation.py", ""),
+    ("check_typed_stock_test_bindings.py", ""),
     ("check_stock_terminal_talk_close.py", "positional"),
     ("check_stock_close_info_group.py", "positional"),
     ("check_stock_passive_terminal_close.py", "positional"),

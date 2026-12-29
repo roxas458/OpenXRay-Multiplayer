@@ -131,6 +131,11 @@ sys.path.insert(0,str(r/'tools'))
 from patch_host_resources import armor_preview_edits
 original=(stock/'CustomOutfit.cpp').read_bytes()
 generated=armor_preview_edits(original)
+# Git for Windows typically checks out CRLF. Exercise both exact variants
+# rather than allowing a Linux-only source check to mask a Windows failure.
+lf=original.replace(b'\r\n',b'\n')
+crlf=lf.replace(b'\n',b'\r\n')
+assert armor_preview_edits(crlf).replace(b'\r\n',b'\n')==armor_preview_edits(lf)
 start=b'float CCustomOutfit::HitThroughArmor(';end=b'bool CCustomOutfit::BonePassBullet';switch=b'    float NewHitPower = hit_power;'
 assert generated[:generated.index(start)]==original[:original.index(start)]
 assert generated[generated.index(end):]==original[original.index(end):]

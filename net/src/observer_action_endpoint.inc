@@ -89,7 +89,7 @@ bool Endpoint::request_observer_pairing(const bootstrap::Offer& verified,const p
 bool Endpoint::retry_observer_pairing(const bootstrap::Offer& verified,const personal::Binding& local){
     using namespace observer_action;const auto now=Clock::now();const auto& claim=p_->observer_pair_claim;
     if(!p_->observer_actions_guest||!observer_control_view(verified)||!matches(local,verified)||!claim||
-       claim->token!=verified.token||claim->member!=local.player()||p_->observer_pair_answered||p_->observer_pair_accepted||
+       !(claim->token==verified.token)||claim->member!=local.player()||p_->observer_pair_answered||p_->observer_pair_accepted||
        !p_->observer_permit||!(claim->permit.key==p_->observer_permit->key)||!p_->observer_pair_attempts||
        p_->observer_pair_attempts>=Impl::observer_pair_attempt_limit||now<p_->observer_pair_started||now-p_->observer_pair_started>=std::chrono::seconds(5)||
        now<p_->observer_pair_sent_at||now-p_->observer_pair_sent_at<std::chrono::milliseconds(200)||

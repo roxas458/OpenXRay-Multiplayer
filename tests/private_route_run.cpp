@@ -94,23 +94,23 @@ int main(){
     auto leak=proof(3);CHECK(publish(leak));still=false;
     CHECK(!thawed.seal(leak,witness)&&store.load_checkpoint(to,campaign,key(leak)).status==p::Status::missing);still=true;
     rr::Run good;CHECK(good.prepare(frozen,target,61,51,4,saves,witness));
-    auto exact=proof(4);CHECK(publish(exact));
-    bool off_owner=false;std::thread other_thread([&](){off_owner=!good.owner_thread()&&!good.seal(exact,witness);good.invalidate();});other_thread.join();
-    CHECK(off_owner&&good.phase()==rr::Run::Phase::prepared&&good.seal(exact,witness)&&good.phase()==rr::Run::Phase::sealed);
-    CHECK(!good.pin_input(exact.slot.c_str())); // sealed but not actually departed
-    CHECK(good.departed(true)&&good.phase()==rr::Run::Phase::departing&&good.expected_slot(exact.slot.c_str()));
-    CHECK(good.requires_reader(exact.slot.c_str())&&!good.completed_reader()&&!good.requires_reader("unrelated"));
+    auto arrival_proof=proof(4);CHECK(publish(arrival_proof));
+    bool off_owner=false;std::thread other_thread([&](){off_owner=!good.owner_thread()&&!good.seal(arrival_proof,witness);good.invalidate();});other_thread.join();
+    CHECK(off_owner&&good.phase()==rr::Run::Phase::prepared&&good.seal(arrival_proof,witness)&&good.phase()==rr::Run::Phase::sealed);
+    CHECK(!good.pin_input(arrival_proof.slot.c_str())); // sealed but not actually departed
+    CHECK(good.departed(true)&&good.phase()==rr::Run::Phase::departing&&good.expected_slot(arrival_proof.slot.c_str()));
+    CHECK(good.requires_reader(arrival_proof.slot.c_str())&&!good.completed_reader()&&!good.requires_reader("unrelated"));
     // Simulate ordinary FS no longer able to open the generated arrival
     // file after actual native seal. Only the fixture's temporary file is
     // removed, NOT the previous immutable group or standalone profiles.
-    CHECK(fs::remove(saves/(exact.slot+".scop")));
+    CHECK(fs::remove(saves/(arrival_proof.slot+".scop")));
     CHECK(!good.pin_input("unrelated"));
-    const auto held=good.pin_input(exact.slot.c_str());CHECK(held==exact.image&&!good.pin_input(exact.slot.c_str()));
-    CHECK(good.load_input(exact.slot.c_str(),held->bytes.data(),held->bytes.size()));
-    const auto loaded=key(exact);
+    const auto held=good.pin_input(arrival_proof.slot.c_str());CHECK(held==arrival_proof.image&&!good.pin_input(arrival_proof.slot.c_str()));
+    CHECK(good.load_input(arrival_proof.slot.c_str(),held->bytes.data(),held->bytes.size()));
+    const auto loaded=key(arrival_proof);
     CHECK(good.loaded({to,world,campaign,loaded,0,42,99},[](const auto&,const auto&){return true;}));
-    CHECK(good.completed_reader()&&!good.requires_reader(exact.slot.c_str())&&!good.pin_input(exact.slot.c_str()));
-    bool denied_foreign_read=false;std::thread unrelated_reader([&]{denied_foreign_read=good.requires_reader(exact.slot.c_str())&&!good.completed_reader();});unrelated_reader.join();
+    CHECK(good.completed_reader()&&!good.requires_reader(arrival_proof.slot.c_str())&&!good.pin_input(arrival_proof.slot.c_str()));
+    bool denied_foreign_read=false;std::thread unrelated_reader([&]{denied_foreign_read=good.requires_reader(arrival_proof.slot.c_str())&&!good.completed_reader();});unrelated_reader.join();
     CHECK(denied_foreign_read);
     const pr::Owner fresh{to,world,campaign,92,1,0,0};
     const auto result=good.writer(fresh,loaded,[](const auto&,const auto&){return true;});

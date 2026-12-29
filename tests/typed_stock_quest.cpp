@@ -705,8 +705,8 @@ int main(){
     CHECK(cancel_gate.finish(*cancel_receipt,scope,cancelled,bags)&&!cancel_gate.take(cancel_offer->token,cancel_snapshot,now));
     cancel_snapshot.journal=cancelled;CHECK(!cancel_gate.publish(cancel_snapshot,now));
 
-    tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed=bags;++changed.guest.money;
-    CHECK(!gate.finish(*receipt,scope,done,changed)&&gate.poisoned()&&!gate.publish(turn,now));
+    tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed_bags=bags;++changed_bags.guest.money;
+    CHECK(!gate.finish(*receipt,scope,done,changed_bags)&&gate.poisoned()&&!gate.publish(turn,now));
     // A real owner-frame proof must identify the already-created stock
     // task's one marker, not a local replacement chosen by the guest.
     int map_entity=0,map_marker=0,map_manager=0,map_rows=0,other_marker=0,pending_marker=0;
@@ -1202,10 +1202,10 @@ int main(){
     auto mint_only=*compound.definition.reward;mint_only.from_contact=false;
     const auto wallet_mint=tq::projected_reward(mint_only,compound.scope,wallet_only);
     CHECK(wallet_mint&&wallet_mint->guest.money==700&&wallet_mint->counterparty==wallet_only.counterparty);
-    auto payment=mint_only;payment.to_contact=true;payment.amount=100;
-    const auto wallet_payment=tq::projected_reward(payment,compound.scope,wallet_only);
+    auto wallet_cost=mint_only;wallet_cost.to_contact=true;wallet_cost.amount=100;
+    const auto wallet_payment=tq::projected_reward(wallet_cost,compound.scope,wallet_only);
     CHECK(wallet_payment&&wallet_payment->guest.money==100&&wallet_payment->counterparty->money==700);
-    payment.amount=201;CHECK(!tq::projected_reward(payment,compound.scope,wallet_only));
+    wallet_cost.amount=201;CHECK(!tq::projected_reward(wallet_cost,compound.scope,wallet_only));
     auto stale_wallet=wallet_only;stale_wallet.counterparty->money=499;
     CHECK(!tq::projected_reward(*compound.definition.reward,compound.scope,stale_wallet));
     auto malformed_wallet=wallet_only;malformed_wallet.guest.read_only_custody=false;
