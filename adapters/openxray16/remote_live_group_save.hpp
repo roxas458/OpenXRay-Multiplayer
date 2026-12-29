@@ -288,6 +288,32 @@ public:
         const auto group=personal::Store(source_.world.root).load_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,approved_);
         return approved&&*approved==approved_&&group.status==personal::Status::restored&&pending_inventory::same_members(group.members,source_.original);
     }
+    // This is a deliberately different source-only check from a successful
+    // arrival writer. A route cancelled BEFORE entering native change_level
+    // may recover the same source, but never consume a writer/shadow receipt.
+    // The old listener can have revoked unused, never-exported invitations;
+    // all actual enrolled rows and the exact physical inverse must remain.
+    bool cancelled_source_current(const dropin_local::Manifest& previous,const dropin_local::Manifest& actual,
+            pending_inventory::ReaderWorld read,const save_world_witness::Scope& owner,
+            const std::filesystem::path& transfer,const std::vector<personal::Guid>& approved,
+            const pending_inventory::Members& group,const Images& retired)const noexcept{
+        try{
+            const pending_inventory::ReaderWorld before{source_.world.scene_birth,source_.world.stock_load};
+            const personal::CheckpointKey key{previous.base.level,previous.base.receipt,previous.base.byte_count};
+            if(thread_!=std::this_thread::get_id()||attempted_||sealed_||first_||
+               !same_listener_reader(previous,before,actual,read)||!(owner==owner_)||transfer!=transfer_||
+               previous.campaign!=source_.world.campaign||!(previous.world==source_.world.world)||
+               previous.base.epoch!=source_.world.epoch||!managed_supply::same_profile(previous.target,source_.world.profile)||
+               !resident_inventory::same_checkpoint(key,source_.key)||approved.empty()||
+               !std::is_sorted(approved.begin(),approved.end())||std::adjacent_find(approved.begin(),approved.end())!=approved.end()||
+               !std::includes(approved_.begin(),approved_.end(),approved.begin(),approved.end())||
+               !pending_inventory::same_members(group,source_.original)||!same_images(source_,images_,retired)||
+               !first_receipt_current())return false;
+            return std::all_of(group.begin(),group.end(),[&](const auto& member){
+                return std::binary_search(approved.begin(),approved.end(),member.key.player());
+            });
+        }catch(...){return false;}
+    }
     // Distinct stock change_level transaction: the already retired exact
     // live Handoffs are merged into the verified destination graph writer,
     // not the old source key or a copied host group.
@@ -381,6 +407,12 @@ public:
     const Source& source()const noexcept{return capture_.source();}
     bool source_reader_current(pending_inventory::ReaderWorld read)const noexcept{
         return read.scene==source().world.scene_birth&&read.load==source().world.stock_load;
+    }
+    bool cancelled_source_current(const dropin_local::Manifest& previous,const dropin_local::Manifest& actual,
+            pending_inventory::ReaderWorld read,const save_world_witness::Scope& owner,
+            const std::filesystem::path& transfer,const std::vector<personal::Guid>& approved,
+            const pending_inventory::Members& group,const Images& retired)const noexcept{
+        return capture_.cancelled_source_current(previous,actual,read,owner,transfer,approved,group,retired);
     }
     bool seal_arrival(const native_arrival_writer::Proof& proof,const std::filesystem::path& transfer,const Images& retired){
         return capture_.seal_arrival(target_,transfer,retired,proof,nonce_,changer_,transaction_);

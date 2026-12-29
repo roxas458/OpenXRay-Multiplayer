@@ -57,12 +57,20 @@ class IdleHeld final{
         return nullptr;
     }
     struct Model {IRenderVisual* visual{};IKinematicsAnimated* anim{};};
-    struct Layout{Fmatrix hands{},item{};const Asset* asset{};const ArmsAsset* arms{};bool empty{};std::string hands_cycle,item_cycle;};
+    struct AimRecipe{Fvector position{},rotation{};float seconds{};};
+    struct Layout{Fmatrix hands{},item{};const Asset* asset{};const ArmsAsset* arms{};bool empty{};
+        std::string hands_cycle,item_cycle;std::optional<AimRecipe> aim{};};
     IRender* renderer_{};Root root_;Model hands_,item_;
     const Asset* loaded_{};const ArmsAsset* loaded_arms_{};bool opened_{};MotionID hands_clip_,item_clip_;
     std::optional<Image> image_;std::optional<u16> anchor_;
     unsigned width_{},height_{};bool wide_{};
     std::chrono::steady_clock::time_point retry_after_{};
+    using Action=remote_native_held_hud::Action;
+    std::optional<Action> seen_action_,active_action_; // survives rig reload, never restarts a cue
+    std::chrono::steady_clock::time_point action_frame_{};
+    enum class ActionFrame{idle,active,fault};
+    float aim_factor_{};u32 aim_frame_{};
+
     static bool equal(const char* section,const char* key,const char* expected){
         const auto current=remote_bag_display::installed_value(section,key);return current&&*current==expected;
     }
@@ -83,8 +91,24 @@ class IdleHeld final{
         Fmatrix out;const auto scale=PI/180.f;
         out.setHPB(rot->x*scale,rot->y*scale,rot->z*scale);out.translate_over(*pos);return out;
     }
+    static std::optional<AimRecipe> aim_recipe(const Asset& a,const char* section,bool wide){
+        // Original hud_item_measures::load stores aim offsets in radians,
+        // unlike the authored base hands orientation in degrees.
+        const auto pos=vector(a.hud,wide?"aim_hud_offset_pos_16x9":"aim_hud_offset_pos");
+        const auto rot=vector(a.hud,wide?"aim_hud_offset_rot_16x9":"aim_hud_offset_rot");
+        if(!pos||!rot||pos->square_magnitude()>4.f||std::abs(rot->x)>PI||std::abs(rot->y)>PI||std::abs(rot->z)>PI)return {};
+        float seconds=.25f; // actual stock Weapon.cpp ROTATION_TIME fallback
+        if(pSettings->line_exist(section,"zoom_rotate_time")){
+            const auto raw=remote_bag_display::installed_value(section,"zoom_rotate_time");if(!raw)return {};
+            const auto parsed=guest_actor::body_config::detail::scalar(*raw);
+            if(!parsed||pSettings->r_float(section,"zoom_rotate_time")!=*parsed)return {};
+            seconds=*parsed;
+        }
+        if(!std::isfinite(seconds)||seconds<=0.f||seconds>2.f)return {};
+        return AimRecipe{*pos,*rot,seconds};
+    }
     static std::optional<Layout> config(const remote_native_held_hud::Held& held,bool wide,
-            const native_solved_body::Sample& motion){
+            const native_solved_body::Sample& motion,bool aiming,bool transitioning){
         if(!motion.grounded||motion.jumping||!motion.body.health)return {};
         namespace na=native_guest_action;namespace nw=native_weapon;namespace bag=remote_bag_display;
         const auto& item=held.weapon;const auto* arms=find_arms(held.arms);
@@ -116,6 +140,23 @@ class IdleHeld final{
         const auto item_offset=offset(a->hud,"item_position","item_orientation");
         if(!hands||!item_offset)return {};
         Layout out{*hands,*item_offset,a,arms,empty,a->idle,empty?a->opened:a->idle};
+        if(aiming||transitioning){
+            // Fixed original optical scopes remain the separate stock mask,
+            // never a magnified view of detached hip-held meshes.
+            if(nw::private_fixed_scope(section)){if(aiming)return {};}
+            else{out.aim=aim_recipe(*a,name,wide);if(aiming&&!out.aim)return {};}
+        }
+        if(aiming){
+            // Stock CWeaponPistol::PlayAnimIdle handles empty first;
+            // otherwise CWeaponMagazined::PlayAnimIdle selects PlayAnimAim.
+            // MovingAnimAllowedNow is false while zoomed.
+            if(!empty){
+                out.hands_cycle+="_aim";
+                if(!equal(a->hud,"anm_idle_aim",out.hands_cycle.c_str()))return {};
+                out.item_cycle=out.hands_cycle;
+            }
+            return out;
+        }
         // Actual CHudItem::TryPlayAnimIdle chooses the original moving
         // alias for ordinary standing locomotion. Vanilla supported HUDs
         // have no crouched-moving alias; stock falls back to regular idle.
@@ -131,6 +172,87 @@ class IdleHeld final{
             }else out.item_cycle=out.hands_cycle;
         }else if(motion.moving&&bag::installed_value(a->hud,"anm_idle_moving_crouch"))return {};
         return out;
+    }
+    struct ActionClips{std::string hands,item;BOOL mixing;};
+    static std::optional<ActionClips> action_clips(const Asset& a,const Action& action){
+        namespace hud=remote_native_held_hud;namespace bag=remote_bag_display;
+        std::string stem(a.idle);
+        if(stem.size()<6||stem.substr(stem.size()-5)!="_idle")return {};
+        stem.resize(stem.size()-5);
+        // Original CWeaponMagazined reload chooses its optional empty
+        // alias; only CWeaponPistol/its native HPSA child uses last-cycle.
+        const bool reload=action.kind==hud::ActionKind::reload;
+        const bool empty_reload=reload&&!action.before.rounds&&pSettings->line_exist(a.hud,"anm_reload_empty");
+        const bool last=!reload&&a.opened&&action.before.rounds==1;
+        const char* alias=empty_reload?"anm_reload_empty":reload?"anm_reload":last?"anm_shot_l":"anm_shots";
+        const auto text=bag::installed_value(a.hud,alias);if(!text)return {};
+        auto hands=stem+(reload?"_reload":"_shoot");
+        auto item=empty_reload?stem+"_close":last?stem+"_open":hands;
+        const auto comma=text->find(',');
+        if(comma==std::string_view::npos){
+            if(empty_reload||last||*text!=hands)return {};
+        }else if((!empty_reload&&!last)||bag::trim(text->substr(0,comma))!=hands||
+                 bag::trim(text->substr(comma+1))!=item)return {};
+        return ActionClips{std::move(hands),std::move(item),reload?TRUE:FALSE};
+    }
+    static bool finite_cycle_available(IKinematicsAnimated& anim,MotionID motion){
+        const auto* definition=motion.valid()?anim.LL_GetMotionDef(motion):nullptr;
+        const auto* root=motion.valid()?anim.LL_GetRootMotion(motion):nullptr;
+        if(!definition||!root||!(definition->flags&esmStopAtEnd)||!std::isfinite(definition->Speed())||definition->Speed()<=0.f)return false;
+        const auto duration=root->GetLength()/definition->Speed();
+        const auto count=anim.partitions().count();
+        return count&&count<=MAX_PARTS&&std::isfinite(duration)&&duration>SAMPLE_SPF&&duration<=8.f;
+    }
+    static bool play_finite(IKinematicsAnimated& anim,MotionID motion,BOOL mixing){
+        const auto count=anim.partitions().count();
+        for(u16 part=0;part<count;++part){
+            const auto* blend=anim.PlayCycle(part,motion,mixing,nullptr,nullptr);
+            if(!blend||blend->motionID!=motion||blend->bone_or_part!=part||blend->channel||
+               blend->Callback||blend->CallbackParam||!blend->stop_at_end||!blend->playing)return false;
+        }
+        return true;
+    }
+    static bool running_finite(IKinematicsAnimated& anim,MotionID id){
+        const auto count=anim.partitions().count();
+        for(u16 part=0;part<count;++part){
+            bool found=false;
+            for(u32 n=0;n<anim.LL_PartBlendsCount(part);++n){
+                const auto* b=anim.LL_PartBlend(part,n);
+                if(b&&b->motionID==id&&b->bone_or_part==part&&!b->channel&&!b->Callback&&!b->CallbackParam&&
+                   b->stop_at_end&&b->playing&&b->blend_state()!=CBlend::eFREE_SLOT){found=true;break;}
+            }
+            if(!found)return false;
+        }
+        return count!=0;
+    }
+    ActionFrame play_action(const Layout& layout,const std::optional<Action>& cue){
+        namespace hud=remote_native_held_hud;
+        const auto now=hud::Clock::now();
+        if(active_action_){
+            if(cue&&hud::same_action(*active_action_,*cue)&&now>=action_frame_&&
+               now-action_frame_<hud::start_window&&running_finite(*hands_.anim,hands_clip_)){
+                action_frame_=now;return ActionFrame::active;
+            }
+            // Native hands callback/stop-at-end would end the original
+            // stock state here. Models are detached, so no gameplay callback.
+            active_action_.reset();hands_clip_={};item_clip_={};
+        }
+        if(!cue)return ActionFrame::idle;
+        if(seen_action_&&native_guest_role::same_owner(seen_action_->ack.scope,cue->ack.scope)&&
+           seen_action_->ack.solved.role==cue->ack.solved.role&&cue->ordinal<=seen_action_->ordinal)return ActionFrame::idle;
+        seen_action_=*cue; // one attempt even for a missing/mismatched asset
+        if(now<cue->at||now-cue->at>=hud::start_window)return ActionFrame::idle;
+        const auto clips=action_clips(*layout.asset,*cue);if(!clips)return ActionFrame::idle;
+        const auto hands_id=hands_.anim->ID_Cycle_Safe(clips->hands.c_str());
+        const auto item_id=item_.anim->ID_Cycle_Safe(clips->item.c_str());
+        // Both actual original separated models must advertise finite
+        // tracks. Never replace a missing action with a guessed loop.
+        if(!finite_cycle_available(*hands_.anim,hands_id)||!finite_cycle_available(*item_.anim,item_id))return ActionFrame::idle;
+        if(!play_finite(*hands_.anim,hands_id,clips->mixing)||!play_finite(*item_.anim,item_id,clips->mixing)){
+            clear();retry_after_=now+std::chrono::seconds(1);return ActionFrame::fault;
+        }
+        hands_clip_=hands_id;item_clip_=item_id;active_action_=*cue;action_frame_=now;
+        return ActionFrame::active;
     }
     static bool finite(const Fmatrix& matrix)noexcept{
         for(unsigned n=0;n<4;++n)for(unsigned j=0;j<4;++j)if(!std::isfinite(matrix.m[n][j]))return false;return true;
@@ -200,6 +322,21 @@ class IdleHeld final{
         }
         hands_clip_=hands_motion;item_clip_=item_motion;opened_=layout.empty;return true;
     }
+    void update_aim(Fmatrix& camera,const Layout& layout,bool aiming){
+        if(!layout.aim){aim_factor_=0.f;return;}
+        if(!aim_frame_||Device.dwFrame-aim_frame_>1)aim_factor_=0.f;
+        aim_frame_=Device.dwFrame;
+        auto position=layout.aim->position,rotation=layout.aim->rotation;
+        position.mul(aim_factor_);rotation.mul(aim_factor_);
+        // Same native original CWeapon::UpdateHudAdditonal matrix order;
+        // no local CWeapon/actor zoom state is created or changed.
+        Fmatrix offset,axis;offset.identity();offset.rotateX(rotation.x);
+        axis.identity();axis.rotateY(rotation.y);offset.mulA_43(axis);
+        axis.identity();axis.rotateZ(rotation.z);offset.mulA_43(axis);
+        offset.translate_over(position);camera.mulB_43(offset);
+        if(std::isfinite(Device.fTimeDelta)&&Device.fTimeDelta>=0.f)
+            aim_factor_=std::clamp(aim_factor_+(aiming?1.f:-1.f)*Device.fTimeDelta/layout.aim->seconds,0.f,1.f);
+    }
     static void update(Model& model){
         model.anim->UpdateTracks();auto* bones=model.anim->dcast_PKinematics();
         bones->CalculateBones_Invalidate();bones->CalculateBones(TRUE);
@@ -207,6 +344,19 @@ class IdleHeld final{
 public:
     ~IdleHeld(){clear();}
     void disarm()noexcept{image_.reset();}
+    bool suppress_optic(const remote_native_held_hud::Held& held)const{
+        namespace hud=remote_native_held_hud;
+        const auto& cue=held.action;
+        if(!cue||cue->kind!=hud::ActionKind::reload)return false;
+        const auto now=hud::Clock::now();
+        if(active_action_&&hud::same_action(*active_action_,*cue)&&hands_.anim&&
+           now>=action_frame_&&now-action_frame_<hud::start_window&&running_finite(*hands_.anim,hands_clip_))return true;
+        // CWeapon::Reload exits zoom. Only a fresh actual settled reload
+        // that has not already been consumed can temporarily leave optics.
+        return now>=cue->at&&now-cue->at<hud::start_window&&
+            (!seen_action_||!native_guest_role::same_owner(seen_action_->ack.scope,cue->ack.scope)||
+             seen_action_->ack.solved.role!=cue->ack.solved.role||cue->ordinal>seen_action_->ordinal);
+    }
     void clear()noexcept{
         disarm();
         if(renderer_&&(hands_.visual||item_.visual)){
@@ -214,14 +364,14 @@ public:
             if(hands_.visual)renderer_->model_Delete(hands_.visual);
             if(item_.visual)renderer_->model_Delete(item_.visual);
         }
-        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;loaded_arms_=nullptr;opened_=false;hands_clip_={};item_clip_={};
+        active_action_.reset();action_frame_={};aim_factor_=0.f;aim_frame_=0;renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;loaded_arms_=nullptr;opened_=false;hands_clip_={};item_clip_={};
     }
     bool prepare(CLevel& level,const remote_native_held_hud::Held& held,const guest_actor::view_contract::CameraFrame& frame,
-            const native_solved_body::Sample& motion){
+            const native_solved_body::Sample& motion,bool aiming){
         disarm();
         if(&level!=g_pGameLevel||!level.OXRMP_PreparedGuestFrontend()||!level.pHUD||!GEnv.Render||g_bRendering||!Device.dwWidth||!Device.dwHeight||
            !find_consumer(GEnv.Render)||!psHUD_Flags.is(HUD_WEAPON|HUD_WEAPON_RT|HUD_WEAPON_RT2)||psHUD_Flags.test(HUD_LEFT_HANDED))return false;
-        const bool wide=UICore::is_widescreen();const auto layout=config(held,wide,motion);if(!layout)return false;
+        const bool wide=UICore::is_widescreen();const auto layout=config(held,wide,motion,aiming,aim_factor_>0.f);if(!layout)return false;
         if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset||loaded_arms_!=layout->arms))clear();
         if(!renderer_){
             const auto now=std::chrono::steady_clock::now();if(now<retry_after_)return false;
@@ -229,10 +379,13 @@ public:
             if(!load(*layout->asset,*layout->arms)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
             loaded_=layout->asset;loaded_arms_=layout->arms;
         }
-        if(!anchor_||!hands_.anim||!item_.anim||!play_layout(*layout))return false;
+        if(!anchor_||!hands_.anim||!item_.anim)return false;
+        const auto action=play_action(*layout,held.action);
+        if(action==ActionFrame::fault||(action==ActionFrame::idle&&!play_layout(*layout)))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
         const auto direction=v(frame.direction),top=v(frame.top);Fvector right;right.crossproduct(top,direction);
         Fmatrix camera;camera.set(right,top,direction,v(frame.position));
+        update_aim(camera,*layout,aiming);
         update(hands_);update(item_);
         Fmatrix hands,weapon;
         hands.mul(camera,layout->hands);

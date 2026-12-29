@@ -494,6 +494,7 @@ void frame(CActor* actor,const char* level) {
                     return local;
 #endif
                 });
+        stock_route_autosave::tick_remote(); // original guide selection escaped the Registry visitor before save retirement
         party_rollback::try_deferred_stock_save(); // actual owner/bridge visitor has fully unwound
         if(prepared)party_rollback::try_remote_late_enrollment(); // actual owner/bridge visitor has fully unwound
         if(!prepared){

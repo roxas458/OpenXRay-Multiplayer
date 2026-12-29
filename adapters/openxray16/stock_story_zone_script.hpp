@@ -439,6 +439,14 @@ inline constexpr Pin monster_bind_monster{11503,{{0x3a,0x07,0x98,0xf1,0xf0,0x1d,
 inline constexpr Pin monster_mob_walker{9735,{{0xbe,0xf1,0x3f,0x6d,0x19,0x1c,0x9a,0x1b,0x4e,0x41,0x0f,0xe6,0x05,0x6a,0x2f,0x65,0xc8,0x6c,0xdb,0x27}},UINT64_C(0x6b641ae86d9d0ff8)};
 inline constexpr Pin monster_mob_home{5265,{{0x5d,0x46,0xe8,0xe3,0x2e,0x1a,0xe4,0x07,0x80,0x59,0x1f,0xb3,0xb0,0x71,0xf5,0x0d,0x38,0x88,0x5f,0x4c}},UINT64_C(0xa9f70376e028bcf)};
 inline constexpr Pin monster_mob_jump{4347,{{0x9d,0x9a,0xa2,0x22,0xc8,0x1a,0x6c,0xbf,0xba,0x0a,0xb2,0xec,0x37,0x0f,0x72,0xb7,0x62,0x13,0xf3,0xf2}},UINT64_C(0xed8effe858f2841e)};
+#include "stock_story_stalker_data.inc"
+inline constexpr bool stalker_rule(const MonsterAnchor& r)noexcept{
+    return r.file>=monster_files.size()&&r.file-monster_files.size()<stalker_files.size();
+}
+inline const MonsterFile* encounter_file(unsigned file)noexcept{
+    if(file<monster_files.size())return &monster_files[file];
+    file-=unsigned(monster_files.size());return file<stalker_files.size()?&stalker_files[file]:nullptr;
+}
 struct MonsterCheck{std::string zone;bool expected;unsigned distance{};};
 struct MonsterBranch{std::string next;std::vector<MonsterCheck> checks;};
 struct MonsterDescriptor{unsigned distance{};std::string named_zone;std::vector<MonsterBranch> rows;};
@@ -448,6 +456,11 @@ inline bool monster_next(std::string_view v){
     if(v.substr(0,11)!="mob_walker@"&&v.substr(0,9)!="mob_home@"&&v.substr(0,9)!="mob_jump@")return false;
     const auto offset=v.find('@');if(offset==std::string_view::npos||offset+1>=v.size()||v.size()>128)return false;
     for(char c:v.substr(offset+1))if(!info_name(c))return false;
+    return true;
+}
+inline bool stalker_next(std::string_view v){
+    if(v.substr(0,7)!="walker@"||v.size()<=7||v.size()>128)return false;
+    for(char c:v.substr(7))if(!info_name(c))return false;
     return true;
 }
 inline unsigned monster_radius(std::string_view text)noexcept{
@@ -466,11 +479,13 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
     // Compare the actual merged native INI row, not just its section name.
     if(original_surge_task::fingerprint(compact)!=anchor.compact_stamp)return {};
     std::string_view text(compact);MonsterDescriptor out;
+    if(!encounter_file(anchor.file))return {};
+    const auto next_ok=[&](std::string_view name){return stalker_rule(anchor)?stalker_next(name):monster_next(name);};
     if(monster_distance(anchor)||monster_named(anchor)){
         const auto bar=text.find('|');if(bar==std::string_view::npos||!bar)return {};
         if(monster_distance(anchor)){out.distance=monster_radius(text.substr(0,bar));if(!out.distance)return {};}
         else{const auto name=text.substr(0,bar);if(!monster_zone_name(name))return {};out.named_zone=name;}
-        text.remove_prefix(bar+1);if(!monster_next(text))return {};
+        text.remove_prefix(bar+1);if(!next_ok(text))return {};
         out.rows.push_back({std::string(text),{}});return out;
     }
     while(!text.empty()){
@@ -491,7 +506,12 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
         }
         if(text.empty()||branch.checks.empty())return {};text.remove_prefix(1);
         const auto comma=text.find(',');const auto next=text.substr(0,comma);
-        if(!monster_next(next))return {};branch.next=next;out.rows.push_back(std::move(branch));
+        if(!next_ok(next))return {};
+        // This newly admitted original humanoid route family has one
+        // destination even when two authored zones qualify. Guest presence
+        // cannot reorder competing NPC destinations.
+        if(stalker_rule(anchor)&&!out.rows.empty()&&out.rows.front().next!=next)return {};
+        branch.next=next;out.rows.push_back(std::move(branch));
         if(comma==std::string_view::npos)break;text.remove_prefix(comma+1);if(text.empty())return {};
     }
     return out.rows.empty()?std::nullopt:std::optional<MonsterDescriptor>(std::move(out));

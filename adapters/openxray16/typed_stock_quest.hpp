@@ -1,4 +1,5 @@
 #pragma once
+#include "stock_shared_turnin_rules.hpp"
 #include "stock_quest_witness.hpp"
 #include "oxrmp/script_dialogue_person.hpp"
 #include "stock_dialogue_money_rules.hpp"
@@ -887,7 +888,7 @@ struct Offer{std::uint64_t token{};Kind kind{};std::string label;};
 class Gate final{
     struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};
         bool handoff_started{};Clock::time_point handoff_deadline{};std::optional<BagStamp> delivered{};
-        std::optional<std::set<std::string>> progress_flags{};bool progress_confirmed{};
+        std::optional<std::set<std::string>> progress_flags{};bool progress_confirmed{};std::optional<Item> shared_host_item{};
     };
     const std::thread::id thread_=std::this_thread::get_id();std::optional<Pending> pending_,inflight_;std::uint64_t next_{};bool poisoned_=false;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
@@ -916,6 +917,34 @@ public:
             inflight_->handoff_started=true;inflight_->handoff_deadline=now+handoff_timeout;return true;
         }catch(...){return false;}
     }
+    // A shared original quest object remains in actor zero's physical bag
+    // until the reviewed stock relocation helper makes the actual NPC take.
+    // The guest never receives or spends this canonical object.
+    bool begin_shared_handoff(const Receipt& r,const Snapshot& exact,const Item& item,Clock::time_point now)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->handoff_started)return false;
+        try{
+            const auto& d=inflight_->before.definition;const auto* rule=stock_shared_turnin::find(d.dialogue);
+            if(!rule||d.phrase!="1"||!registry_source_effect(d)||d.item_payment||d.reward||d.info_action||
+               !same_snapshot(inflight_->before,exact)||std::count(exact.bags.host.items.begin(),exact.bags.host.items.end(),item)!=1)return false;
+            inflight_->shared_host_item=item;inflight_->handoff_started=true;inflight_->handoff_deadline=now+handoff_timeout;return true;
+        }catch(...){return false;}
+    }
+    bool claim_shared_handoff(const Receipt& r,const Scope& scope,const stock_quest::View& unchanged,const BagStamp& current,
+                              const Item& item,Clock::time_point now)noexcept{
+        if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||!inflight_->handoff_started||inflight_->delivered||
+           !inflight_->shared_host_item||!(*inflight_->shared_host_item==item)||now>=inflight_->handoff_deadline)return false;
+        try{
+            const auto& b=inflight_->before;
+            if(!same_scope(b.scope,scope)||!(unchanged.context==b.journal.context)||unchanged.roots!=b.journal.roots||
+               unchanged.book.rows!=b.journal.book.rows||!unchanged.valid()||!valid(current,scope))return false;
+            auto projected=b.bags;auto& items=projected.host.items;
+            const auto old=std::find(items.begin(),items.end(),item);if(old==items.end())return false;
+            items.erase(old);projected.host.modify_frame=current.host.modify_frame;
+            if(!same_visit_bags(projected,current,scope))return false;
+            inflight_->delivered=current;return true;
+        }catch(...){return false;}
+    }
+    bool shared_handoff_ready(const Receipt& r)const noexcept{return handoff_ready(r)&&bool(inflight_->shared_host_item);}
     // Only the native provider's definite pre-write refusal may abandon the
     // claimed receipt. A timeout, missing NPC or partial promotion is a fault.
     void deny_handoff_before_write(const Receipt& r)noexcept{
@@ -946,7 +975,7 @@ public:
         try{
             const auto& b=inflight_->before;
             const auto* base=&b.bags;
-            if(b.definition.item_payment){
+            if(b.definition.item_payment||inflight_->shared_host_item){
                 if(!handoff_ready(r)||!inflight_->delivered)return {};
                 base=&*inflight_->delivered;
             }
@@ -961,7 +990,7 @@ public:
             // The original item handoff must already have an actual
             // destination NPC receipt before preparing any coupled stock
             // terminal output. A mere private debit is not permission.
-            if((inflight_->before.definition.item_payment&&!handoff_ready(r))||!progress_before(inflight_->before.definition,known))return false;
+            if(((inflight_->before.definition.item_payment||inflight_->shared_host_item)&&!handoff_ready(r))||!progress_before(inflight_->before.definition,known))return false;
             inflight_->progress_flags=known;return true;
         }catch(...){return false;}
     }
@@ -972,7 +1001,7 @@ public:
         try{
             const auto& b=inflight_->before;
             const auto* base=&b.bags;
-            if(b.definition.item_payment){
+            if(b.definition.item_payment||inflight_->shared_host_item){
                 // Same owner frame as the proved physical delivery. No
                 // pre-debit bag, lost custody or fresh arbitrary wallet
                 // can seal the original stock terminal info receipt.
@@ -992,7 +1021,7 @@ public:
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token)return false;
         try{const auto& b=inflight_->before;
             std::optional<BagStamp> expected;
-            if(b.definition.item_payment){
+            if(b.definition.item_payment||inflight_->shared_host_item){
                 if(handoff_ready(r)&&inflight_->delivered){
                     expected=b.definition.reward?projected_reward(*b.definition.reward,scope,*inflight_->delivered):inflight_->delivered;
                 }

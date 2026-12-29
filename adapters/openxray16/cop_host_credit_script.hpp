@@ -18,7 +18,7 @@ inline constexpr Pin inputs[]={
     {"utils.script",22087,UINT64_C(0xf91d80eac3ead2e9),{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,0x29,0x39,0x7e,0x33,0xbe,0x42,0xdd,0x3a,0x5c,0x03,0xe2}}},
     {"bind_stalker.script",19492,UINT64_C(0xb0750cee449de13d),{{0x79,0x17,0x76,0xde,0x47,0x4f,0x3f,0x94,0x54,0x0f,0xf2,0xe5,0x80,0x50,0x18,0x7c,0x2e,0xc8,0x76,0xe7}}}
 };
-enum Leaf : unsigned{ctor,registration,story_check,treasure_register,treasure_take,actor_take,clsid_get,artefact_check,cfg_string,ammo_ctor,ammo_registration,outfit_ctor,outfit_registration,echo_ctor,echo_registration,gear_stats,printf_empty,leaf_count};
+enum Leaf : unsigned{ctor,registration,story_check,treasure_register,treasure_take,actor_take,clsid_get,artefact_check,cfg_string,ammo_ctor,ammo_registration,outfit_ctor,outfit_registration,echo_ctor,echo_registration,carrier_ctor,carrier_registration,wgl_ctor,wgl_registration,gear_stats,printf_empty,leaf_count};
 struct Original{cop_medusa::Original registries;std::array<Bytes,leaf_count> leaf;lua_CFunction pairs{};};
 inline std::optional<Original> installed()noexcept{
     try{
@@ -52,6 +52,10 @@ inline std::optional<Original> installed()noexcept{
             {0,279,759,"local registred_items;return function(self)",1},
             {0,15758,15788,"return function(self,section) super(section)",0},
             {0,15826,16299,"local registred_items;return function(self)",1},
+            {0,5323,5353,"return function(self,section) super(section)",0},
+            {0,5399,5880,"local registred_items;return function(self)",1},
+            {0,6379,6409,"return function(self,section) super(section)",0},
+            {0,6460,6946,"local registred_items;return function(self)",1},
             {0,16727,16854,"local registred_items;return function()",1}
         };
         static_assert(std::size(slices)==printf_empty);
@@ -75,7 +79,7 @@ inline std::optional<Original> installed()noexcept{
     }catch(...){return {};}
 }
 inline bool exact(lua_State* vm,int fn,const Original& expected,Leaf leaf,const char* env){
-    const auto value=code(vm,fn,(leaf==artefact_check||leaf==outfit_registration||leaf==echo_registration||leaf==gear_stats)?1u:0u,leaf==printf_empty?2u:0u);
+    const auto value=code(vm,fn,(leaf==artefact_check||leaf==outfit_registration||leaf==echo_registration||leaf==carrier_registration||leaf==wgl_registration||leaf==gear_stats)?1u:0u,leaf==printf_empty?2u:0u);
     return value&&*value==expected.leaf[leaf]&&environment(vm,fn,env);
 }
 inline bool global_leaf(lua_State* vm,const Original& expected,const char* name,Leaf leaf){
@@ -204,15 +208,15 @@ inline bool native_section_accessor(lua_State* vm,const luabind::detail::class_r
     }
     lua_settop(vm,top);return true;
 }
-struct Query{CGameObject* actor;const luabind::object* cb;const luabind::object* receiver;const Original* expected;const std::set<u16>* known;int food;bool ammo{},outfit{},echo{},ok{};};
+struct Query{CGameObject* actor;const luabind::object* cb;const luabind::object* receiver;const Original* expected;const std::set<u16>* known;int food;bool ammo{},outfit{},echo{},carrier{},wgl{},ok{};};
 inline int probe(lua_State* vm){
     auto* out=static_cast<Query*>(lua_touserdata(vm,1));if(!out||!out->actor||!out->expected||!out->known||!lua_checkstack(vm,128))return 0;
     const auto& exp=*out->expected;
-    const bool gear=out->outfit||out->echo;
-    const char* alias=out->outfit?"se_outfit":out->echo?"se_detector":out->ammo?"se_ammo":"se_eatable";
-    const char* base=out->outfit?"cse_alife_item_custom_outfit":out->echo?"cse_alife_item_detector":out->ammo?"cse_alife_item_ammo":"cse_alife_item";
-    const auto ctor_leaf=out->outfit?outfit_ctor:out->echo?echo_ctor:out->ammo?ammo_ctor:ctor;
-    const auto register_leaf=out->outfit?outfit_registration:out->echo?echo_registration:out->ammo?ammo_registration:registration;
+    const bool gear=out->outfit||out->echo||out->carrier||out->wgl;
+    const char* alias=out->outfit?"se_outfit":out->echo?"se_detector":out->wgl?"se_weapon_magazined_w_gl":out->carrier?"se_weapon_magazined":out->ammo?"se_ammo":"se_eatable";
+    const char* base=out->outfit?"cse_alife_item_custom_outfit":out->echo?"cse_alife_item_detector":out->wgl?"cse_alife_item_weapon_magazined_w_gl":out->carrier?"cse_alife_item_weapon_magazined":out->ammo?"cse_alife_item_ammo":"cse_alife_item";
+    const auto ctor_leaf=out->outfit?outfit_ctor:out->echo?echo_ctor:out->wgl?wgl_ctor:out->carrier?carrier_ctor:out->ammo?ammo_ctor:ctor;
+    const auto register_leaf=out->outfit?outfit_registration:out->echo?echo_registration:out->wgl?wgl_registration:out->carrier?carrier_registration:out->ammo?ammo_registration:registration;
     const auto* cls=static_cast<const luabind::detail::class_rep*>(klass(vm,"se_item",alias));
     if(!cls||cls->bases().size()!=1)return 0;
     const auto* native=cls->bases().front().base;
@@ -272,7 +276,10 @@ inline bool eligible(CGameObject& actor,const luabind::object& cb,const luabind:
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!g_ai_space||!g_ai_space->get_alife()||
            !g_object_factory||!cb.is_valid()||!receiver.is_valid())return false;
         const bool ammo=cls==xray::make_clsid("AMMO_S  "),outfit=cls==xray::make_clsid("E_STLK  "),echo=cls==xray::make_clsid("DET_SIMP");
-        if(!ammo&&!outfit&&!echo&&cls!=xray::make_clsid("S_FOOD  "))return false;
+        const bool wgl=cls==xray::make_clsid("WP_AK74 ");
+        const bool carrier=cls==xray::make_clsid("WP_PM   ")||cls==xray::make_clsid("WP_HPSA ")||
+            cls==xray::make_clsid("WP_LR300")||cls==xray::make_clsid("WP_SVD  ")||cls==xray::make_clsid("WP_SVU  ");
+        if(!ammo&&!outfit&&!echo&&!carrier&&!wgl&&cls!=xray::make_clsid("S_FOOD  "))return false;
         const auto expected=installed();if(!expected)return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||cb.interpreter()!=vm||receiver.interpreter()!=vm)return false;
         // Every pre-existing registered story/treasure ID must still name a
@@ -281,7 +288,7 @@ inline bool eligible(CGameObject& actor,const luabind::object& cb,const luabind:
         std::set<u16> known;const auto& all=ai().alife().objects().objects();
         if(all.size()>UINT16_MAX)return false;
         for(const auto& row:all)if(!row.second||row.second->ID!=row.first||row.first==UINT16_MAX||!known.insert(row.first).second)return false;
-        Query q{&actor,&cb,&receiver,&*expected,&known,object_factory().script_clsid(cls),ammo,outfit,echo,false};
+        Query q{&actor,&cb,&receiver,&*expected,&known,object_factory().script_clsid(cls),ammo,outfit,echo,carrier,wgl,false};
         const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
         const auto result=lua_cpcall(vm,probe,&q);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
         return !result&&q.ok;

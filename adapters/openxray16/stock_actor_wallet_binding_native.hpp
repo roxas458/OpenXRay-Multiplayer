@@ -41,7 +41,7 @@ inline int inspect_registration(lua_State* vm){
     const int index=lua_gettop(vm);
     lua_rawgeti(vm,meta,1);const int tag=lua_gettop(vm);
     if(!lua_iscfunction(vm,tag)||lua_tocfunction(vm,tag)!=lua_tocfunction(vm,index)||lua_getupvalue(vm,tag,1))return 0;
-    lua_pushlightuserdata(vm,&registration_key);lua_createtable(vm,26,0);
+    lua_pushlightuserdata(vm,&registration_key);lua_createtable(vm,36,0);
     const int root=lua_gettop(vm);
     const int slots[]{cls,members,meta,method,index,tag};
     for(int n=0;n<6;++n){lua_pushvalue(vm,slots[n]);lua_rawseti(vm,root,n+1);}
@@ -61,6 +61,15 @@ inline int inspect_registration(lua_State* vm){
         if(n<=8||!lua_getupvalue(vm,lookup,9)){lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,25);}
     }
     lua_settop(vm,root);
+    // Same registered stock game_object class, independently root its
+    // original stop_talk closure for the genuine native route reply.
+    // Missing/modded close never invalidates existing money/object reads.
+    if(raw(vm,members,"stop_talk")&&lua_iscfunction(vm,-1)&&is_luabind_function(vm,-1)){
+        const int stop=lua_gettop(vm);lua_pushvalue(vm,stop);lua_rawseti(vm,root,26);
+        n=1;for(;n<=8;++n){if(!lua_getupvalue(vm,stop,int(n)))break;lua_rawseti(vm,root,int(26+n));}
+        if(n<=8||!lua_getupvalue(vm,stop,9)){lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,35);}
+    }
+    lua_settop(vm,root);
     lua_rawset(vm,LUA_REGISTRYINDEX);*out=true;return 0;
 }
 inline void capture_registered_actor_money(lua_State* vm)noexcept{
@@ -76,9 +85,10 @@ inline void capture_registered_actor_money(lua_State* vm)noexcept{
 // a private uservalue table whose metatable is that class table. Inspect
 // both raw alternatives and require the original method, C++ instance and
 // existing story actor object. Rebound or foreign Lua game objects cannot authorize.
-inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* current,bool object_lookup=false){
-    const char* method_name=object_lookup?"object":"money";const int slot=object_lookup?16:4;
-    const int first=object_lookup?16:6,count=object_lookup?25:15;
+inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* current,bool object_lookup=false,bool stock_close=false){
+    if(object_lookup&&stock_close)return false;
+    const char* method_name=stock_close?"stop_talk":object_lookup?"object":"money";const int slot=stock_close?26:object_lookup?16:4;
+    const int first=stock_close?26:object_lookup?16:6,count=stock_close?35:object_lookup?25:15;
     if(!current||registered_vm!=vm||lua_type(vm,userdata)!=LUA_TUSERDATA||
        lua_objlen(vm,userdata)!=sizeof(object_rep)||!lua_getmetatable(vm,userdata))return false;
     const int meta=lua_gettop(vm);
@@ -113,6 +123,7 @@ inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* cu
     return true;
 }
 inline bool exact_object(lua_State* vm,int userdata,const CScriptGameObject* current){return exact_binding(vm,userdata,current,true);}
+inline bool exact_stop_talk(lua_State* vm,int userdata,const CScriptGameObject* current){return exact_binding(vm,userdata,current,false,true);}
 }
 
 namespace oxrmp::stock_actor_wallet_condition {

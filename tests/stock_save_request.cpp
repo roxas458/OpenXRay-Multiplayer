@@ -35,5 +35,13 @@ int main(){
     exact.feedback(slot.c_str(),2,true);CHECK(!exact.settled());
     ra::Attempt disabled(slot,false);CHECK(disabled.settled());
     disabled.feedback(slot.c_str(),1,true);CHECK(!disabled.settled());
+    // A selected remote departure cannot consume an older/common save
+    // without the exact member image and subsequent native retirement.
+    ra::RemoteEscrow no_capture;no_capture.retire();CHECK(!no_capture.consume(true,true));
+    ra::RemoteEscrow not_retired;not_retired.capture();CHECK(!not_retired.consume(true,true));
+    ra::RemoteEscrow bad_save;bad_save.capture();bad_save.retire();CHECK(!bad_save.consume(false,true)&&!bad_save.consume(true,true));
+    ra::RemoteEscrow foreign_scene;foreign_scene.capture();foreign_scene.retire();CHECK(!foreign_scene.consume(true,false));
+    ra::RemoteEscrow duplicate_capture;duplicate_capture.capture();duplicate_capture.capture();duplicate_capture.retire();CHECK(!duplicate_capture.consume(true,true));
+    ra::RemoteEscrow selected;selected.capture();CHECK(selected.captured());selected.retire();CHECK(selected.consume(true,true)&&!selected.consume(true,true));
     std::cout<<"STOCK_SAVE_REQUEST_OK\n";
 }

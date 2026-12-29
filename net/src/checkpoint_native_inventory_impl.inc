@@ -117,8 +117,13 @@ bool checkpoint_inventory_guest_frame(const remote_native_inventory::Frame& pack
        (packet.result->value.native_discharge&&packet.result->value.native_discharge<=inventory.last_discharge)||
        !ri::follows(*inventory.pending->intent,*packet.result,inventory.reply?inventory.reply->value:na::Outcome{}))return false;
     if(packet.result->value.native_discharge)inventory.last_discharge=packet.result->value.native_discharge;
+    const bool live_receipt=bool(checkpoint_inventory_guest_ack(now,false));
+    if(inventory.pending->intent->ordinal){
+        inventory.held_action=live_receipt&&inventory.reply?
+            remote_native_held_hud::action_receipt(*inventory.pending->intent,*packet.result,inventory.reply->value,now):std::nullopt;
+    }else if(!live_receipt)inventory.held_action.reset();
     inventory.reply=*packet.result;inventory.received=packet.serial;
-    inventory.received_at=checkpoint_inventory_guest_ack(now,false)?now:Clock::time_point{};
+    inventory.received_at=live_receipt?now:Clock::time_point{};
     inventory.pending.reset();return true;
 }
 bool service_checkpoint_inventory(const ENetEvent& e,const std::uint8_t* d,std::size_t n){

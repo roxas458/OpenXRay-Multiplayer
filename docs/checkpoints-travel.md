@@ -212,7 +212,22 @@ as an ordinary deferred save; select the same route again after custody is
 ready. The ordinary original manual/autosave queues are unchanged. The guard
 never sends a level-change packet, adds travel flags, invokes invented Lua or
 substitutes personal money. This specifically closes an unsafe original host
-travel precondition; it does not yet admit a remote guest-initiated guide
-choice whose lease is necessarily retired by the common writer, or prove
-that the four-player group can finish the original scripted journey. Those
-must still be verified through actual Windows campaigns.
+travel precondition.
+
+The free original Pripyat → Jupiter guide (`jup_b43_stalker_assistant_pri`)
+now also accepts the authenticated guest’s actual original spoken choice.
+The host must already have met the guide, the original important autosave
+must be enabled, the original surge predicate must permit departure, and the
+actual guide/guest/campaign roles must still agree. The guest sees the exact
+original question and yes/no choices; saying no performs no operation.
+The selected route is consumed once after the native owner visitor unwinds.
+The original player-phrase helper runs the actual original scenario-autosave.
+Only the initiating member’s captured native Handoff, confirmed retirement,
+and that same writer’s verified new common save authorize the original silent
+NPC reply (its authored flag and stock close). The actual guide script,
+existing stock transition and group arrival writer remain responsible for
+travel; no network-triggered new level packet or synthetic quest flag.
+Paid guide departures and Zulus retain the host path because mixed individual
+fee/branch/cutscene settlement still needs its own native proof. The free
+remote path and four-player end-to-end scripted journey require actual Windows
+campaign testing; the source regressions are not gameplay acceptance.

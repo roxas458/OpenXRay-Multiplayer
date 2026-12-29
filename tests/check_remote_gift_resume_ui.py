@@ -9,7 +9,7 @@ ep=read("net/src/checkpoint_native_gift_endpoint.inc")
 status=ep[ep.index("std::optional<remote_native_gift::Status> Endpoint::checkpoint_native_gift_view("):]
 ordered(status,"owner.same(owner)","checkpoint_native_guest_receipt()","checkpoint_inventory_guest_ack","gift.pending?remote_native_gift::Status::pending:gift.result")
 ui=read("adapters/openxray16/remote_private_bag_display.hpp")
-ordered(ui,"bool gift_blocked()","waiting_||result_==remote_native_gift::Status::recovery","void mouse(int key)","if(gift_blocked()||intent_","if(key!=MOUSE_1","gift_blocked()","std::optional<remote_native_gift::Choice> take()","if(gift_blocked())return {}")
+ordered(ui,"bool gift_blocked()","waiting_||result_==remote_native_gift::Status::recovery","void mouse(int key)","!painted_current()||gift_blocked()||intent_","if(key!=MOUSE_1","painted_.context!=logical_","std::optional<remote_native_gift::Choice> take()","if(gift_blocked())return {}")
 response=ui[ui.index("void response("):ui.index("bool key(int key)")]
 ordered(response,"if(!status)return;","if(*status==S::pending)","waiting_=true","intent_.reset()","clear_context()","if(*status==S::recovery)","waiting_=false","intent_.reset()","clear_context()","S::applied","S::denied")
 ordered(ui,"auto receipt_line=","Waiting for host transfer receipt","Transfer unresolved. Restore shared checkpoint","if(!view_)","receipt_line();","const auto& image=")

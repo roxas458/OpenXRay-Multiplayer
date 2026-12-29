@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Original travel scenario save must settle before stock dialogue can advance."""
 from pathlib import Path
-import argparse, re, zipfile, xml.etree.ElementTree as ET
+import argparse, hashlib, re, zipfile, xml.etree.ElementTree as ET
 p=argparse.ArgumentParser();p.add_argument('engine',type=Path);p.add_argument('--private-input',type=Path);args=p.parse_args()
 root=Path(__file__).resolve().parents[1];a=root/'adapters/openxray16';t=root/'tools'
 h=(a/'stock_route_autosave.hpp').read_text();n=(a/'stock_route_autosave_native.inc').read_text();patch=(t/'patch_dialogue.py').read_text();save=(a/'party_rollback_runtime.inc').read_text()
@@ -14,6 +14,19 @@ for token in ('stock_route_autosave::Guard','stock_route.denied()','stock_route.
 for token in ('mounted_slice','orig::code','orig::environment','stock_registry_xml::source','original_surge_task::cop_resource','stock_save_request::valid_slot','stock_route_autosave::binding','attempt_->settled()','same_helper(topic,data->m_ScriptDialogHelper)','nodes!=data->m_PhraseGraph.vertices().size()','p->GetScriptHelper()!=&helper'):
     assert token in n,token
 assert 'M_CHANGE_LEVEL' not in n and 'OnReceiveInfo' not in n and 'TransferInfo(' not in n
+# No remote route mutates a flag through a new local shortcut: the chosen
+# exact original silent NPC helper is reachable only after the actual
+# capture image, retired old role, and verified stock save feedback.
+for token in ('RemoteEscrow','remote_capture_required','observe_remote_capture','confirm_remote_retirement','remote_capture_ready'):
+    assert token in h and token in (save+n),token
+assert n.index('before->save->Action(')<n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('after->reply->Action(')
+assert 'remote_binding_current(selected,true)' in n and 'remote_binding_current(selected,false)' in n and 'exact_info_append' in n
+assert 'cop_resource("$game_config$",guide_logic_path,guide_logic_pin)' in n
+assert 'exact_remote_close(*g_actor,*guide)' in n and n.count('binding::exact_stop_talk')==2
+assert 'stock_close?26:object_lookup?16:4' in (a/'stock_actor_wallet_binding_native.hpp').read_text()
+assert save.index('stock_route_autosave::observe_remote_capture(image.durable.member.key)')<save.index('stock_route_autosave::confirm_remote_retirement()')
+route=(a/'runtime_impl.hpp').read_text();assert route.index('stock_route_autosave::tick_remote()')>route.index('remote_join_menu::host_transfer().visit_native_owner(')
+typed=(a/'typed_stock_native.inc').read_text();assert 'step->stock_route_choice' in typed and 'stock_route_autosave::stage_remote(*original_request,*owner' in typed
 if args.private_input:
     rules=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\w+)","(save_\w+)","(st_save_\w+)",(\d+),(\d+),(\d+)\}',h)
     assert len(rules)==11
@@ -37,5 +50,20 @@ if args.private_input:
             assert live==set(graph) # native stock recursive load admits every original vertex
             assert wrappers[:int(begin)].endswith(('function '+fn+'(first_speaker, second_speaker)').encode())
             assert key.encode() in wrappers[int(begin):int(end)] and wrappers[int(begin):int(end)].endswith(b'end')
-    print('PRIVATE_COP_TRAVEL_AUTOSAVE_OK',len(rules),'original choices, not guest travel acceptance')
+        free=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_jupiter"]')
+        assert [x.text for x in free.findall('precondition')]==['dialogs.level_pripyat']
+        assert [x.text for x in free.findall('has_info')]==['pri_a16_stalker_guide_met']
+        rows={q.get('id'):q for q in free.findall('phrase_list/phrase')}
+        assert [v.text for v in rows['0'].findall('next')]==['1','2'] and [v.text for v in rows['1'].findall('next')]==['11','12']
+        assert [v.text for v in rows['1'].findall('precondition')]==['dialogs.is_surge_not_running']
+        assert [v.text for v in rows['2'].findall('precondition')]==['dialogs.is_surge_running']
+        assert [v.text for v in rows['11'].findall('next')]==['111'] and not rows['12'].findall('next')
+        assert [v.text for v in rows['111'].findall('action')]==['dialogs.break_dialog'] and not rows['111'].findall('next')
+        assert [v.text for v in rows['111'].findall('give_info')]==['jup_b43_teleport_actor_from_pripyat_to_jupiter'] and not rows['111'].find('text').text
+        assert b'[jup_b43_stalker_assistant_pri]:jup_b43_stalker_assistant' in ar.read('configs/creatures/spawn_sections_jupiter.ltx')
+        logic=ar.read('configs/scripts/jupiter/jup_b43_actor_teleport_restrictor.ltx')
+        assert len(logic)==2173 and hashlib.sha1(logic).hexdigest()=='f154124a7faee1a5bc4cd6912a361dc8a77edec6'
+        assert b'{+jup_b43_teleport_actor_from_pripyat_to_jupiter} sr_idle@from_pripyat_to_jupiter' in logic
+        assert b'=teleport_actor(pri_teleport_actor_from_pripyat_to_jupiter_walk:pri_teleport_actor_from_pripyat_to_jupiter_look)' in logic
+    print('PRIVATE_COP_TRAVEL_AUTOSAVE_OK',len(rules),'original choices, one exact free remote continuation, runtime untested')
 print('STOCK_ROUTE_AUTOSAVE_SOURCE_OK verified stock writer feedback precedes advancing original route dialogue')

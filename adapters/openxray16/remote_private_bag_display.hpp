@@ -9,6 +9,7 @@
 #include "xrUICore/Static/UIStatic.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "xrEngine/xr_level_controller.h"
+#include "remote_inventory_grid.hpp"
 #include <charconv>
 #include <string_view>
 // This adapter may be integrated independently of the V10 carrier commit.
@@ -129,8 +130,25 @@ inline std::optional<Frect> icon_rect(const char* sect){
     Frect rect;rect.set(50.f*(*x),50.f*(*y),50.f*(*x+*w),50.f*(*y+*h));return rect; // stock atlas cell size
 }
 class Page final{
+    struct Painted{
+        struct Item{Frect cell;std::uint16_t logical;};
+        struct Option{Frect cell;remote_native_gift::Target target;};
+        std::vector<Item> items;std::vector<Option> options;
+        std::uint64_t edition{},serial{};std::uint16_t context{};std::size_t page{};u32 frame{},width{},height{};
+        void clear()noexcept{items.clear();options.clear();edition=serial=context=0;}
+        void stamp(const remote_native_bag::View& view,std::size_t p,std::uint16_t selected)noexcept{
+            edition=view.edition;serial=view.serial;page=p;context=selected;frame=Device.dwFrame;width=Device.dwWidth;height=Device.dwHeight;
+        }
+        std::optional<std::uint16_t> item_at(float x,float y)const{
+            for(const auto& item:items)if(remote_inventory_grid::contains(item.cell,x,y))return item.logical;return {};
+        }
+        std::optional<remote_native_gift::Target> target_at(float x,float y)const{
+            for(const auto& item:options)if(remote_inventory_grid::contains(item.cell,x,y))return item.target;return {};
+        }
+    } painted_;
+    remote_inventory_grid::Frame stock_;
     bool shown_{};
-    std::size_t page_{};
+    std::size_t page_{},page_count_{1};
     std::optional<remote_native_bag::View> view_;
     static constexpr std::size_t page_size=8;
     std::vector<remote_native_gift::Target> targets_,offered_;
@@ -142,18 +160,62 @@ class Page final{
     remote_native_gift::Status result_{};
     void clear_context()noexcept{offered_.clear();logical_=0;context_edition_=0;}
     bool gift_blocked()const noexcept{return waiting_||result_==remote_native_gift::Status::recovery;}
+    bool painted_current()const noexcept{return shown_&&view_&&painted_.edition==view_->edition&&painted_.serial&&painted_.page==page_&&
+        painted_.width==Device.dwWidth&&painted_.height==Device.dwHeight&&u32(Device.dwFrame-painted_.frame)<=1;}
+    // Never turn a display cell into a native item pointer. Real OH logical
+    // identities remain scoped to the exact painted edition and signed serial.
+    bool draw_stock_grid(const remote_inventory_grid::Layout& l,CGameFont* font,float sx,float sy,bool ru){
+        namespace grid=remote_inventory_grid;
+        const auto& image=view_->image;grid::Pack pack;
+        struct Row {const personal::Item* item;Frect source,dest;std::optional<grid::Cell> cell;};
+        std::vector<Row> rows;rows.reserve(image.rows.size());
+        CUIStatic icon("OXRMP original stock grid item");const auto& shader=InventoryUtilities::GetEquipmentIconsShader();Fvector2 size{};
+        if(!shader||!shader->inited()||!shader->GetBaseTextureResolution(size)||!std::isfinite(size.x)||!std::isfinite(size.y))return false;
+        for(const auto& item:image.rows){
+            const auto* sect=original_section(item);const auto crop=icon_rect(sect);
+            if(!crop||crop->x2>size.x||crop->y2>size.y)return false;
+            const auto w=installed_number(sect,"inv_grid_width"),h=installed_number(sect,"inv_grid_height");if(!w||!h)return false;
+            Frect dest{};std::optional<grid::Cell> cell;
+            if(item.id==image.outfit)dest=l.outfit;
+            else if(item.id==image.detector)dest=l.detector;
+            else if(item.id==image.belt)dest=grid::rect(l.belt.x1,l.belt.y1,l.cell_x,l.cell_y);
+            else if(item.id==image.hand){const auto slot=installed_number(sect,"slot");if(!slot||(*slot!=1&&*slot!=2))return false;dest=*slot==1?l.pistol:l.primary;}
+            else {cell=pack.add(*w,*h);if(!cell)return false;dest=grid::rect(l.bag.x1+cell->x*l.cell_x,l.bag.y1+cell->y*l.cell_y,cell->w*l.cell_x,cell->h*l.cell_y);}
+            rows.push_back({&item,*crop,dest,cell});
+        }
+        page_count_=pack.pages();page_=(std::min)(page_,page_count_-1);icon.SetShader(shader);icon.SetStretchTexture(true);icon.TextureOn();
+        const personal::Item* hovered=nullptr;
+        for(const auto& row:rows){
+            if(row.cell&&row.cell->page!=page_)continue;
+            const auto& cell=row.dest;const auto& item=*row.item;const auto& src=row.source;
+            const float scale=(std::min)(cell.width()/src.width(),cell.height()/src.height());
+            const auto actual=grid::rect(cell.x1+(cell.width()-src.width()*scale)*.5f,cell.y1+(cell.height()-src.height()*scale)*.5f,src.width()*scale,src.height()*scale);
+            icon.SetTextureRect(src);icon.SetWndPos(Fvector2().set(actual.x1,actual.y1));icon.SetWndSize(Fvector2().set(actual.width(),actual.height()));icon.DrawTexture();
+            painted_.items.push_back({row.cell?cell:actual,item.id});
+            if(item.count>1)font->Out((cell.x1+2.f)*sx,(cell.y2-16.f)*sy,"%u",unsigned(item.count));
+            if(grid::contains(row.cell?cell:actual,cursor_x_,cursor_y_)||item.id==logical_)hovered=&item;
+        }
+        if(hovered){
+            const auto* sect=original_section(*hovered);const float x=l.info.x1+12.f;
+            if(sect&&pSettings->line_exist(sect,"inv_name")){const auto local=StringTable().translate(pSettings->r_string(sect,"inv_name"));if(local.c_str())font->Out(x*sx,150.f*sy,"%s",local.c_str());}
+            if(hovered->condition_bits)font->Out(x*sx,183.f*sy,"%u%%",unsigned((hovered->condition+5u)/10u));
+            if(const auto capacity=loaded_capacity(*hovered))font->Out(x*sx,212.f*sy,"%u/%u",unsigned(hovered->rounds),capacity);
+            const auto text=journal_view::font_bytes(journal_view::tr(ru,"Right-click to transfer",u8"ПКМ: передать"),font->IsMultibyte(),ru);
+            if(remote_native_gift::selectable(image,hovered->id))font->Out(x*sx,245.f*sy,"%s",text.c_str());
+        }
+        return true;
+    }
 
 public:
     bool visible()const noexcept{return shown_;}
-    void close()noexcept{shown_=false;page_=0;view_.reset();clear_context();targets_.clear();intent_.reset();waiting_=local_refused_=false;result_={};}
-    void suspend()noexcept{view_.reset();} // retain page index across a normal fresh readback
+    void close()noexcept{shown_=false;page_=0;page_count_=1;view_.reset();painted_.clear();stock_.clear();clear_context();targets_.clear();intent_.reset();waiting_=local_refused_=false;result_={};}
+    void suspend()noexcept{view_.reset();painted_.clear();} // retain page index across a normal fresh readback
     void update(std::optional<remote_native_bag::View> view){
-        if(!shown_){view_.reset();return;}
-        if(!view||!remote_native_bag::valid(view->image)){view_.reset();page_=0;clear_context();return;}
+        if(!shown_){view_.reset();painted_.clear();return;}
+        stock_.prepare();
+        if(!view||!remote_native_bag::valid(view->image)){view_.reset();page_=0;page_count_=1;painted_.clear();clear_context();return;}
         if(context_edition_&&context_edition_!=view->edition)clear_context();
         view_=std::move(view);
-        const auto count=(view_->image.rows.size()+page_size-1)/page_size;
-        if(!count||page_>=count)page_=count?count-1:0;
     }
     void update_targets(const std::shared_ptr<const remote_live_scene::PartyProjection>& party,const corpse_pose::Position& own,
             const std::optional<npc_scene::HostImage>& host={}){
@@ -176,24 +238,21 @@ public:
         cursor_y_=std::clamp(cursor_y_+float(y)*UI_BASE_HEIGHT/Device.dwHeight,0.f,UI_BASE_HEIGHT-1.f);
     }
     void mouse(int key){
-        if(!shown_)return;
+        if(!shown_||!painted_current()||gift_blocked()||intent_)return;
         if(key==MOUSE_2){
-            clear_context();
-            if(gift_blocked()||intent_||!view_||targets_.empty()||cursor_x_<150.f||cursor_x_>650.f||cursor_y_<155.f||cursor_y_>=675.f)return;
-            const auto selected=page_*page_size+std::size_t((cursor_y_-155.f)/65.f);
-            if(selected>=view_->image.rows.size())return;
-            const auto& row=view_->image.rows[selected];
-            if(!remote_native_gift::selectable(view_->image,row.id))return;
-            for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,row.id,target))offered_.push_back(target);
-            if(offered_.empty())return;logical_=row.id;context_edition_=view_->edition;return;
+            clear_context();const auto selected=painted_.item_at(cursor_x_,cursor_y_);
+            if(!selected||targets_.empty()||!remote_native_gift::selectable(view_->image,*selected))return;
+            for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,*selected,target))offered_.push_back(target);
+            if(offered_.empty())return;logical_=*selected;context_edition_=painted_.edition;
+            // A second click must wait until the new options actually render.
+            painted_.options.clear();painted_.context=0;return;
         }
-        if(key!=MOUSE_1||!logical_||!view_||gift_blocked()||intent_)return;
-        if(cursor_x_<675.f||cursor_x_>1000.f||cursor_y_<175.f){clear_context();return;}
-        const auto n=std::size_t((cursor_y_-175.f)/38.f);
-        if(n>=offered_.size()||context_edition_!=view_->edition||
-           std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end()||
-           !remote_native_gift::selectable_for(view_->image,logical_,offered_[n])){clear_context();return;}
-        intent_=remote_native_gift::Choice{view_->serial,view_->edition,logical_,offered_[n]};clear_context();
+        if(key!=MOUSE_1||!logical_||!view_||painted_.context!=logical_||context_edition_!=painted_.edition)return;
+        const auto serial=painted_.serial;const auto target=painted_.target_at(cursor_x_,cursor_y_);
+        if(!target||std::find(offered_.begin(),offered_.end(),*target)==offered_.end()||
+           std::find(targets_.begin(),targets_.end(),*target)==targets_.end()||
+           !remote_native_gift::selectable_for(view_->image,logical_,*target)){clear_context();return;}
+        intent_=remote_native_gift::Choice{serial,context_edition_,logical_,*target};clear_context();painted_.options.clear();
     }
     std::optional<remote_native_gift::Choice> take(){
         auto one=intent_;intent_.reset();if(gift_blocked())return {};if(!one)return {};
@@ -224,11 +283,12 @@ public:
         if(IsBinded(kINVENTORY,key)){if(shown_)close();else{shown_=true;page_=0;}return true;}
         if(!shown_)return false;
         if(key==SDL_SCANCODE_ESCAPE){if(logical_){clear_context();return true;}close();return true;}
-        if(key==SDL_SCANCODE_LEFT&&page_){--page_;clear_context();}
-        if(key==SDL_SCANCODE_RIGHT&&view_&&(page_+1)*page_size<view_->image.rows.size()){++page_;clear_context();}
+        if(key==SDL_SCANCODE_LEFT&&page_){--page_;clear_context();painted_.clear();}
+        if(key==SDL_SCANCODE_RIGHT&&view_&&page_+1<page_count_){++page_;clear_context();painted_.clear();}
         return true;
     }
-    void draw(CGameFont* font)const{
+    void draw(CGameFont* font){
+        painted_.clear();
         if(!shown_||!font||Device.dwWidth<640||Device.dwHeight<480)return;
         const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
         const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
@@ -238,7 +298,8 @@ public:
         // Original UI uses 1024x768 virtual coordinates for atlas widgets;
         // CGameFont takes the actual screen coordinates.
         const float sx=float(Device.dwWidth)/UI_BASE_WIDTH,sy=float(Device.dwHeight)/UI_BASE_HEIGHT;
-        line(150.f*sx,75.f*sy,journal_view::tr(ru,"Personal inventory (host readback)",u8"Личный инвентарь (данные хоста)"));
+        const auto layout=stock_.draw();
+        line((layout?layout->info.x1+12.f:150.f)*sx,75.f*sy,journal_view::tr(ru,"Personal inventory (host readback)",u8"Личный инвентарь (данные хоста)"));
         auto receipt_line=[&](){
             using S=remote_native_gift::Status;
             if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
@@ -250,11 +311,14 @@ public:
         };
         if(!view_){line(150.f*sx,112.f*sy,journal_view::tr(ru,"Waiting for a complete inventory edition",u8"Ожидаем полный снимок инвентаря"));receipt_line();font->SetColor(old);return;}
         const auto& image=view_->image;const float weight=managed_wound::value(image.weight_bits);
-        const auto money=std::to_string(image.money)+journal_view::tr(ru," RU  |  ",u8" руб.  |  ")+
-            std::to_string(std::uint32_t(weight*100.f+.5f)/100u)+"."+std::to_string(std::uint32_t(weight*100.f+.5f)%100u/10u)+
+        const auto money=std::to_string(image.money)+journal_view::tr(ru," RU",u8" руб.");
+        const auto mass=std::to_string(std::uint32_t(weight*100.f+.5f)/100u)+"."+std::to_string(std::uint32_t(weight*100.f+.5f)%100u/10u)+
             journal_view::tr(ru," kg",u8" кг");
-        line(150.f*sx,108.f*sy,money);
-        const auto total=(image.rows.size()+page_size-1)/page_size;
+        const bool stock_grid=layout&&draw_stock_grid(*layout,font,sx,sy,ru);
+        if(stock_grid){line(layout->money.x1*sx,layout->money.y1*sy,money);line(layout->weight.x1*sx,layout->weight.y1*sy,mass);}
+        else line((layout?layout->info.x1+12.f:150.f)*sx,108.f*sy,money+"  |  "+mass);
+        if(!stock_grid){painted_.items.clear();page_count_=std::max<std::size_t>(1,(image.rows.size()+page_size-1)/page_size);page_=(std::min)(page_,page_count_-1);
+        const auto total=page_count_;
         CUIStatic icon("OXRMP native inventory icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
         for(std::size_t n=page_*page_size,j=0;n<image.rows.size()&&j<page_size;++n,++j){
             const auto& row=image.rows[n];const auto* sect=original_section(row);const float y=155.f+65.f*j;
@@ -294,10 +358,14 @@ public:
             if(row.id==image.hand||row.id==image.outfit||row.id==image.detector)
                 details+=" | "+std::string(journal_view::tr(ru,"equipped",u8"экипировано"));
             line(272.f*sx,(y+29.f)*sy,details);
+            painted_.items.push_back({remote_inventory_grid::rect(150.f,y,500.f,65.f),row.id});
         }
         if(image.rows.empty())line(150.f*sx,165.f*sy,journal_view::tr(ru,"Backpack empty",u8"Рюкзак пуст"));
         line(150.f*sx,695.f*sy,std::to_string(page_+1)+"/"+std::to_string(total?total:1)+
             journal_view::tr(ru,"  |  Left / Right: page   Esc: close",u8"  |  Влево / вправо: страница   Esc: закрыть"));
+        }else{
+            const float x=layout->bag.x1;line(x*sx,695.f*sy,std::to_string(page_+1)+"/"+std::to_string(page_count_)+journal_view::tr(ru,"  |  Left / Right",u8"  |  Влево / вправо"));
+        }
         receipt_line();
         if(logical_&&view_&&view_->edition==context_edition_){
             font->SetColor(0xffb0e6cb);
@@ -311,9 +379,11 @@ public:
                     stacked?journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P"):journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P");
                 const auto label=offered_[n].slot==1?std::string(host_label):
                     std::string(peer_label)+std::to_string(offered_[n].slot);
-                line(675.f*sx,(175.f+38.f*n)*sy,label);
+                const float x=stock_grid?layout->info.x1+10.f:675.f;const float y=(stock_grid?310.f:175.f)+38.f*n;
+                line(x*sx,y*sy,label);painted_.options.push_back({remote_inventory_grid::rect(x,y,stock_grid?layout->info.width()-20.f:325.f,38.f),offered_[n]});
             }
         }
+        painted_.stamp(*view_,page_,logical_);
         font->SetColor(0xffffffff);font->Out(cursor_x_*sx,cursor_y_*sy,"%s","+");
         font->SetColor(old);
     }

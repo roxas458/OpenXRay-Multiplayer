@@ -226,12 +226,10 @@ class Handoff {
     // rejects an unreceipted missing suit/detector.
     bool note_host_gear_credit(lifetime::Mark owner,const personal::Item& row,
             const remote_native_bag::Image& before,const personal::State& audited){
-        if(!owns(owner)||!base_||!remote_native_gift::public_gear_row(row)||
+        if(!owns(owner)||!base_||!remote_native_gift::public_equipment_row(row)||
            !remote_native_bag::valid(before)||before.hand==row.id||before.outfit==row.id||before.detector==row.id||before.belt==row.id||
            audited.money!=std::optional<std::uint32_t>{before.money}||audited.hand!=before.hand||
            audited.outfit!=before.outfit||audited.detector!=before.detector||audited.belt!=before.belt)return false;
-        auto& old=row.kind==personal::Kind::jacket?jacket_expected_:echo_expected_;
-        if(!old||!(*old==row))return false;
         auto expected=before.rows;const auto at=std::find_if(expected.begin(),expected.end(),[&](const auto& value){return value.id==row.id;});
         // Exact OH can publish a legacy pristine materialized wear word
         // without changing the prior private saved row.
@@ -239,8 +237,19 @@ class Handoff {
         expected.erase(at);
         if(!remote_native_bag::matches_captured_rows(expected,audited.items)||!gift_condition_continuity(audited))return false;
         static_assert(std::is_nothrow_move_assignable_v<std::optional<personal::State>>);
-        const auto previous=old;std::optional<personal::State> next{audited};
-        old.reset();
+        std::optional<personal::State> next{audited};
+        // Whole native carrier absence is legitimate only at this exact
+        // physical debit receipt. Ordinary captures otherwise retain every
+        // previous carrier, even if its ammo and wear decrease.
+        if(remote_native_gift::public_carrier_row(row)){
+            auto previous=std::move(captured_);captured_=std::move(next);
+            try{if(!snapshot_live(*base_,owner,audited)){captured_=std::move(previous);return false;}}
+            catch(...){captured_=std::move(previous);throw;}
+            return true;
+        }
+        auto& old=row.kind==personal::Kind::jacket?jacket_expected_:echo_expected_;
+        if(!old||!(*old==row))return false;
+        const auto previous=old;old.reset();
         try{if(!snapshot_live(*base_,owner,audited)){old=previous;return false;}}
         catch(...){old=previous;throw;}
         captured_=std::move(next);return true;

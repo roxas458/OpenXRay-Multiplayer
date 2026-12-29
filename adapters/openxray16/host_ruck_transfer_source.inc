@@ -380,7 +380,7 @@ std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor&
         gone(key->id);state().next={};return key;
     }catch(...){pickup::journal().fail();return {};}
 }
-// Reverse gift into the actual original actor0 inventory. A real S_FOOD
+// Reverse gift into the actual original actor0 inventory. The real stock
 // public object must be created by the original factory/lifecycle, not
 // promoted from the guest's protected plain private CSE.
 namespace {
@@ -389,12 +389,21 @@ struct HostCreditRecipe {
     std::optional<managed_supply::cartridge_recipe::Recipe> box;
     std::optional<managed_supply::jacket_native::Config> outfit;
     std::optional<managed_supply::echo_native::Config> echo;
+    std::optional<managed_supply::pm_native::Config> carrier;
 };
 std::optional<HostCreditRecipe> host_credit_recipe(personal::Kind kind,const std::optional<personal::Item>& ammo,const std::optional<personal::Item>& gear){
     using namespace managed_supply;
     if(ammo&&gear)return {};
     if(gear){
-        if(gear->kind!=kind||!remote_native_gift::public_gear_row(*gear))return {};
+        if(gear->kind!=kind||!remote_native_gift::public_equipment_row(*gear))return {};
+        if(remote_native_gift::public_carrier_row(*gear)){
+            const auto config=pm_native::config(*gear);
+            const auto* section=pm_recipe::section_for(*gear);
+            if(!config||!section||config->class_id==pm_native::direct_class(config->family)||
+               !pm_native::context()||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return {};
+            string_path file;if(!FS.exist(file,"$game_meshes$",(config->model+".ogf").c_str()))return {};
+            return HostCreditRecipe{section,config->class_id,{},{},{},config};
+        }
         if(kind==personal::Kind::jacket){
             const auto config=jacket_native::config(gear->native_outfit);
             const auto* section=jacket_recipe::section_for(gear->native_outfit);
@@ -417,18 +426,18 @@ std::optional<HostCreditRecipe> host_credit_recipe(personal::Kind kind,const std
     if(!managed_supply::world_drop::supported(kind)||!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food)return {};
     return HostCreditRecipe{recipe->section,recipe->cls,{}};
 }
-// Retail passive suits/detectors default to their native slot. Only
-// a verified already occupied destination slot (and config's no belt /
-// no attach) guarantees the original Take will place this gift in ruck,
-// never replace the host's actual outfit, visual, active detector or HUD.
+// Retail stock equipment may default to its native slot. The exact
+// new public gift alone receives a strict ruck placement before the real
+// Take. Existing slots are not altered and no Ruck callback may mutate a
+// separate item or run unknown Lua. Other stock events remain untouched.
 bool host_credit_gear_placement(const HostCreditRecipe& recipe){
-    if(!recipe.outfit&&!recipe.echo)return true;
-    if(!g_actor)return false;
-    auto& inv=g_actor->inventory();const u16 slot=recipe.outfit?OUTFIT_SLOT:DETECTOR_SLOT;
+    if(!recipe.outfit&&!recipe.echo&&!recipe.carrier)return true;
+    if(!g_actor||!IsGameTypeSingle()||!g_actor->OXRMP_NoBoundCallback(GameObject::eItemToRuck))return false;
+    auto& inv=g_actor->inventory();const auto slot=recipe.carrier?u16(recipe.carrier->native_slot):u16(recipe.outfit?OUTFIT_SLOT:DETECTOR_SLOT);
     if(slot<inv.FirstSlot()||slot>inv.LastSlot())return false;
     const auto* own=inv.ItemFromSlot(slot);
-    return own&&own->m_pInventory==&inv&&own->CurrPlace()==eItemPlaceSlot&&own->CurrSlot()==slot&&
-        own->object().H_Parent()==g_actor&&std::count(inv.m_all.begin(),inv.m_all.end(),own)==1;
+    return !own||(own->m_pInventory==&inv&&own->CurrPlace()==eItemPlaceSlot&&own->CurrSlot()==slot&&
+        own->object().H_Parent()==g_actor&&std::count(inv.m_all.begin(),inv.m_all.end(),own)==1);
 }
 // The newly created public item has its own original CSE identity. Compare
 // payload, never the guest's unrelated private NETID or legacy row kind.
@@ -448,6 +457,18 @@ bool host_credit_entity(CSE_ALifeItem& e,CSE_ALifeCreatureActor& actor,const Hos
     // Outfit UPDATE uses q8 wear while its initial STATE is an exact float.
     // The fresh stock factory must not append a quantized update.
     if(plan.gear&&e.s_flags.is(M_SPAWN_UPDATE))return false;
+    if(recipe.carrier){
+        const auto* w=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(&e);
+        const auto& cfg=*recipe.carrier;
+        return plan.gear&&w&&managed_supply::pm_native::entity_family(*w,cfg.family,false)&&
+            !managed_supply::pm_native::entity_family(*w,cfg.family,true)&&w->a_elapsed==plan.gear->rounds&&
+            managed_supply::pm_recipe::public_auxiliary_default(w->a_current)&&w->ammo_type==cfg.ammo.fmj_index&&
+            w->wpn_state==CHUDState::eHidden&&!w->wpn_flags&&!w->m_bZoom&&!w->m_addon_flags.get()&&
+            !w->a_elapsed_grenades.grenades_count&&!w->a_elapsed_grenades.grenades_type&&
+            (!w->m_u8CurFireMode||w->m_u8CurFireMode==managed_supply::pm_recipe::mode_index(*plan.gear))&&
+            w->m_fMass==cfg.weight&&w->m_dwCost==cfg.cost&&w->get_visual()&&normalize_model(w->get_visual())==cfg.model&&
+            cop_equipment::ordinary(personal::Kind::weapon,e,cfg.family==native_weapon::Family::ak74);
+    }
     if(recipe.outfit){
         const auto* outfit=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(&e);
         return plan.gear&&outfit&&typeid(*outfit)!=typeid(CSE_ALifeItemCustomOutfit)&&
@@ -471,7 +492,7 @@ bool host_credit_entity(CSE_ALifeItem& e,CSE_ALifeCreatureActor& actor,const Hos
 }
 struct HostTakeWitness {
     HostCreditPlan plan;const void* entity{};const void* object{};u16 id{};u32 spawned{};
-    bool before{},after{},fault{};
+    bool before{},after{},fault{},ruck_ready{};
 };
 std::optional<HostTakeWitness>& host_take_witness(){static std::optional<HostTakeWitness> value;return value;}
 bool same_host_credit_plan(const HostCreditPlan& a,const HostCreditPlan& b){
@@ -482,6 +503,37 @@ bool host_take_context(const HostTakeWitness& w){
         Level().Server==w.plan.server&&g_ai_space&&g_ai_space->get_alife()&&ai().alife().initialized()&&
         &ai().alife().objects()==w.plan.registry&&g_actor==w.plan.before->object;
 }
+}
+void stock_host_credit_place_ruck(CActor& actor,CGameObject& object)noexcept{
+    auto& witness=host_take_witness();
+    if(!witness||witness->fault||!witness->plan.gear||&actor!=g_actor)return;
+    try{
+        auto& w=*witness;
+        // The native direct-connect SendTo only queues its packet. The
+        // original factory has already returned the exact public CSE/ID
+        // before this GE_OWNERSHIP_TAKE is processed on the owner thread.
+        if(!w.id||w.id!=object.ID())return;
+        if(!host_take_context(w)||w.ruck_ready||w.before||!w.entity){w.fault=true;return;}
+        auto* anchor=host_ruck_anchor();auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(w.id));
+        const auto recipe=host_credit_recipe(w.plan.kind,w.plan.ammo,w.plan.gear);
+        auto* item=smart_cast<CInventoryItem*>(&object);const auto wear=personal::condition_float(*w.plan.gear);
+        if(!recipe||!anchor||!entity||static_cast<const CSE_Abstract*>(entity)!=w.entity||!item||!wear||
+           !host_credit_gear_placement(*recipe)||!host_credit_entity(*entity,*anchor,w.plan,*recipe)||
+           !object.Local()||!object.getReady()||!object.is_spawned()||object.getDestroy()||
+           Level().Objects.net_Find(w.id)!=&object||object.H_Parent()!=&actor||object.GetClassId()!=recipe->cls||
+           !object.cNameSect().c_str()||std::strcmp(object.cNameSect().c_str(),recipe->section)||
+           object.GetScriptBinderObject()||object.spawn_ini()||object.story_id()!=INVALID_STORY_ID||
+           actor.OXRMP_StockMayAttach(shared_str(recipe->section))||item->m_pInventory||
+           item->CurrPlace()!=eItemPlaceUndefined||item->CurrSlot()!=NO_ACTIVE_SLOT||item->Belt()||item->IsQuestItem()||
+           item->is_helper_item()||item->has_any_upgrades()||personal::condition_word(item->GetCondition())!=personal::condition_word(*wear)){
+            w.fault=true;return;
+        }
+        // Original strict_placement=true Take chooses its ordinary Ruck
+        // branch, not auto-slot or the fallback's auto-ammo-unload. This
+        // does not change any current item/slot/bag; new child only.
+        item->m_ItemCurrPlace.type=eItemPlaceRuck;
+        w.ruck_ready=true;
+    }catch(...){witness->fault=true;}
 }
 void stock_host_credit_take_before(CGameObject& owner,CInventoryItem& item)noexcept{
     auto& witness=host_take_witness();
@@ -507,7 +559,7 @@ void stock_host_credit_take_before(CGameObject& owner,CInventoryItem& item)noexc
         }
         if(w.plan.gear){
             const auto wear=personal::condition_float(*w.plan.gear);
-            if(!wear||!host_credit_gear_placement(*recipe)||item.CurrPlace()!=eItemPlaceRuck||
+            if(!wear||!w.ruck_ready||!host_credit_gear_placement(*recipe)||item.CurrPlace()!=eItemPlaceRuck||
                personal::condition_word(item.GetCondition())!=personal::condition_word(*wear)){w.fault=true;return;}
         }
         if(w.entity&&w.entity!=static_cast<const CSE_Abstract*>(entity)){w.fault=true;return;}
@@ -545,8 +597,13 @@ std::optional<HostCreditPlan> prepare_host_supply_credit(CActor& sender,lifetime
            pSettings->line_exist(recipe->section,"spawn_ini")||pSettings->line_exist(recipe->section,"script_binding")||
            !g_actor->OXRMP_OriginalMedkitTakeCallback(recipe->cls))return {};
         const auto roster=host_ruck_roster(*anchor,0,nullptr,true);if(!roster||roster->remaining.size()>=1025)return {};
-        const auto item_weight=recipe->box?recipe->box->box_weight*(float(ammo->count)/float(recipe->box->box_size)):
+        float item_weight=recipe->box?recipe->box->box_weight*(float(ammo->count)/float(recipe->box->box_size)):
             pSettings->r_float(recipe->section,"inv_weight");
+        if(recipe->carrier){
+            const auto& config=*recipe->carrier;float loaded_weight=0.f;
+            for(unsigned n=0;n<gear->rounds;++n)loaded_weight+=config.cartridge.box_weight/float(config.cartridge.box_size);
+            item_weight=config.weight+loaded_weight;
+        }
         const auto weight=g_actor->inventory().TotalWeight()+item_weight;
         if(!std::isfinite(weight)||!std::isfinite(g_actor->MaxCarryWeight())||weight>g_actor->MaxCarryWeight())return {};
         return HostCreditPlan{g_pGameLevel,Level().Server,&ai().alife().objects(),bag,kind,
@@ -556,12 +613,12 @@ std::optional<HostCreditPlan> prepare_host_supply_credit(CActor& sender,lifetime
 namespace {
 // Original stock online-parent create(reg=false) + reprocess_spawn is
 // the supported native two-stage creation path. Modify ONLY the exact
-// worn outfit condition before original STATE_Write (a full float).
+// already-carried stock item payload before original STATE_Write.
 // The temporary factory object is NOT a registered public or carried child.
 CSE_Abstract* spawn_host_gear(CALifeSimulator* owner,CSE_ALifeCreatureActor& actor,const HostCreditPlan& plan,const HostCreditRecipe& recipe){
     if(!plan.gear||!host_credit_gear_placement(recipe))return nullptr;
     const auto wear=personal::condition_float(*plan.gear);if(!wear)return nullptr;
-    if(!recipe.outfit||*wear==1.f)
+    if(!recipe.carrier&&(!recipe.outfit||*wear==1.f))
         return CALifeSimulator__spawn_item2(owner,recipe.section,actor.o_Position,actor.m_tNodeID,actor.m_tGraphID,0);
     if(stock_spawn_owner(actor)!=owner||!actor.m_bOnline)return nullptr;
     auto* raw=CALifeSimulator__spawn_item3(owner,recipe.section,actor.o_Position,actor.m_tNodeID,actor.m_tGraphID,0,false);
@@ -573,17 +630,31 @@ CSE_Abstract* spawn_host_gear(CALifeSimulator* owner,CSE_ALifeCreatureActor& act
         ~Temporary(){if(object){server.FreeID(object->ID,0);F_entity_Destroy(object);}}
         CSE_Abstract* release()noexcept{auto* value=object;object=nullptr;return value;}
     } temp{*Level().Server,raw};
-    auto* outfit=dynamic_cast<CSE_ALifeItemCustomOutfit*>(raw);
-    if(!outfit||typeid(*outfit)==typeid(CSE_ALifeItemCustomOutfit)||outfit->m_tClassID!=recipe.cls||
-       !outfit->s_name.c_str()||std::strcmp(outfit->s_name.c_str(),recipe.section)||
-       outfit->ID_Parent!=0||outfit->owner||outfit->ID_Phantom!=UINT16_MAX||!outfit->children.empty()||
-       outfit->m_story_id!=INVALID_STORY_ID||outfit->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
-       outfit->m_tSpawnID!=ALife::_SPAWN_ID(-1)||outfit->RespawnTime||outfit->m_ini_string.size()||
-       (outfit->m_ini_file&&!outfit->m_ini_file->sections().empty())||!outfit->m_upgrades.empty()||
-       outfit->m_fCondition!=1.f||outfit->s_flags.is(M_SPAWN_UPDATE)||outfit->m_ef_equipment_type!=recipe.outfit->equipment||
-       outfit->m_fMass!=recipe.outfit->weight||outfit->m_dwCost!=recipe.outfit->cost||!outfit->get_visual()||
-       normalize_model(outfit->get_visual())!=recipe.outfit->model)return nullptr;
-    outfit->m_fCondition=*wear;
+    auto* base=dynamic_cast<CSE_ALifeItem*>(raw);
+    if(!base||base->m_tClassID!=recipe.cls||!base->s_name.c_str()||std::strcmp(base->s_name.c_str(),recipe.section)||
+       base->ID_Parent!=0||base->owner||base->ID_Phantom!=UINT16_MAX||!base->children.empty()||
+       base->m_story_id!=INVALID_STORY_ID||base->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+       base->m_tSpawnID!=ALife::_SPAWN_ID(-1)||base->RespawnTime||base->m_ini_string.size()||
+       (base->m_ini_file&&!base->m_ini_file->sections().empty())||!base->m_upgrades.empty()||
+       base->m_fCondition!=1.f||base->s_flags.is(M_SPAWN_UPDATE))return nullptr;
+    if(recipe.carrier){
+        auto* w=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(base);const auto& cfg=*recipe.carrier;
+        if(!w||!managed_supply::pm_native::entity_family(*w,cfg.family,false)||
+           managed_supply::pm_native::entity_family(*w,cfg.family,true)||w->a_elapsed!=cfg.capacity||
+           w->wpn_flags||w->m_bZoom||w->m_addon_flags.get()||w->a_elapsed_grenades.grenades_count||
+           w->a_elapsed_grenades.grenades_type||w->m_u8CurFireMode||w->m_fMass!=cfg.weight||w->m_dwCost!=cfg.cost||
+           !w->get_visual()||normalize_model(w->get_visual())!=cfg.model)return nullptr;
+        // Exact already-owned original magazine/condition only. The stock
+        // STATE does not serialize arbitrary live mode or jam; admission
+        // requires its authored initial mode, no mutable addons/secondary.
+        w->a_current=0;w->a_elapsed=plan.gear->rounds;w->ammo_type=u8(cfg.ammo.fmj_index);w->wpn_state=CHUDState::eHidden;
+    }else{
+        const auto* outfit=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(base);
+        if(!recipe.outfit||!outfit||typeid(*outfit)==typeid(CSE_ALifeItemCustomOutfit)||
+           outfit->m_ef_equipment_type!=recipe.outfit->equipment||outfit->m_fMass!=recipe.outfit->weight||
+           outfit->m_dwCost!=recipe.outfit->cost||!outfit->get_visual()||normalize_model(outfit->get_visual())!=recipe.outfit->model)return nullptr;
+    }
+    base->m_fCondition=*wear;
     return reprocess_spawn(owner,temp.release()); // stock owns/destroys temporary once serialization starts
 }
 }
@@ -648,8 +719,15 @@ HostCreditStatus poll_host_supply_credit(const HostCreditKey& k)noexcept{
         }else if(k.plan.gear){
             const auto wear=personal::condition_float(*k.plan.gear);
             if(!wear||!host_credit_gear_placement(*recipe))return HostCreditStatus::recovery;
-            auto* exact=recipe->outfit?host_ruck_outfit(*item,*actor,k.plan.gear->native_outfit,*wear):host_ruck_echo(*item,*actor);
-            if(exact!=entity)return HostCreditStatus::recovery;
+            if(recipe->carrier){
+                const auto typed=host_ruck_typed(*item,*actor);
+                if(!typed||typed->entity!=entity||!typed->alias||!typed->item.weapon||
+                   !remote_native_gift::matches_public_carrier(*k.plan.gear,*typed->item.weapon)||
+                   !std::isfinite(g_actor->inventory().TotalWeight())||g_actor->inventory().TotalWeight()>g_actor->MaxCarryWeight())return HostCreditStatus::recovery;
+            }else{
+                auto* exact=recipe->outfit?host_ruck_outfit(*item,*actor,k.plan.gear->native_outfit,*wear):host_ruck_echo(*item,*actor);
+                if(exact!=entity)return HostCreditStatus::recovery;
+            }
         }else if(host_ruck_supply(*item,*actor,k.plan.kind)!=entity)return HostCreditStatus::recovery;
         const auto after=host_ruck_roster(*actor,k.id,static_cast<const CGameObject*>(object),false);
         if(!after||!host_ruck_same(*after,*k.plan.before))return HostCreditStatus::recovery;
@@ -662,6 +740,7 @@ bool finish_host_supply_credit(const HostCreditKey& k)noexcept{
     witness.reset();return true;
 }
 #else
+void stock_host_credit_place_ruck(CActor&,CGameObject&)noexcept{}
 void stock_host_credit_take_before(CGameObject&,CInventoryItem&)noexcept{}
 void stock_host_credit_take_after(CGameObject&,CInventoryItem&)noexcept{}
 bool finish_host_supply_credit(const HostCreditKey&)noexcept{return false;}

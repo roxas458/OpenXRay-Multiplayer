@@ -1,5 +1,7 @@
 #include "stock_route_autosave.hpp"
 #include <set>
+#include <algorithm>
+#include <stdexcept>
 #include "stock_save_request.hpp"
 #include "stock_route_autosave_binding.hpp"
 #include "Actor_Flags.h"
@@ -29,6 +31,10 @@ namespace orig=ground_native::cop_supply;
 using orig::Bytes;using orig::Pin;
 inline constexpr Pin effects_pin{"xr_effects.script",92841,UINT64_C(0x67fd981c414a29b0),
     {{0xac,0x7e,0x43,0xd9,0xd2,0x90,0xe4,0xcd,0x3c,0x7a,0xf1,0x31,0xeb,0x66,0xb0,0xf8,0xf9,0xa9,0xaa,0x63}}};
+inline constexpr original_surge_task::cop::Pin guide_logic_pin{2173,
+    {{0xf1,0x54,0x12,0x4a,0x7f,0xae,0xe1,0xa5,0xbc,0x4c,0xd6,0x91,0x2a,0x36,0x1d,0xc8,0xa7,0x7e,0xde,0xc6}},
+    UINT64_C(0x3fcc3d0775385883)};
+inline constexpr const char* guide_logic_path="scripts\\jupiter\\jup_b43_actor_teleport_restrictor.ltx";
 struct Expected{Bytes wrapper,save;};
 std::optional<Expected> source(const Rule& r){
     using stock_alife_condition::detail::mounted_slice;
@@ -129,6 +135,204 @@ bool exact_owner(const Rule& r,const CGameObject* first,const CGameObject* secon
     const auto* local=Level().Server->GetServerClient();
     return profile.c_str()&&r.profile==profile.c_str()&&local&&party_rollback::stock_party_route_sender(local->ID.value());
 }
+namespace tq_native=typed_stock_quest::native;
+struct RemotePending {
+    native_guest_dialogue::Accepted accepted;guest_story::Scope scope;
+    const void* actor;const void* guide;const void* scene;
+    std::uint16_t guide_id{};std::uint32_t actor_birth{},guide_birth{},guest_birth{};
+    std::uint64_t scene_serial{},load{},guide_agent{};
+};
+std::optional<RemotePending> pending_remote;
+struct RemoteExecution {const RemotePending& request;RemoteEscrow escrow;};
+RemoteExecution* remote_execution{}; // actual owner thread, synchronous stock Action only
+bool remote_binding_current(const RemotePending& p,bool require_guest){
+    if(!shared_native_host()||!g_pGameLevel||!g_actor||g_actor!=p.actor||g_pGameLevel!=p.scene||g_actor->spawn_time()!=p.actor_birth||
+       private_route_native::scene_serial(&Level())!=p.scene_serial||managed_scripted_emission::native_load_serial()!=p.load||
+       !Level().Server||!g_actor->g_Alive())return false;
+    auto* found=smart_cast<CGameObject*>(Level().Objects.net_Find(p.guide_id));
+    if(!found||found!=p.guide||found->spawn_time()!=p.guide_birth||runtime::talk_agent(p.guide_id)!=p.guide_agent)return false;
+    if(require_guest){
+        if(!p.accepted.live(native_guest_motion::millis())||!guest_story::valid(p.scope)||
+           !p.accepted.lease().body_lifetime().same(p.scope.lease_life))return false;
+        auto* body=smart_cast<CActor*>(Level().Objects.net_Find(p.scope.native_actor));
+        const auto* entity=dynamic_cast<const CSE_ALifeCreatureActor*>(Level().Server->ID_to_entity(p.scope.native_actor));
+        if(!body||body!=p.scope.actor||body->spawn_time()!=p.guest_birth||!body->g_Alive()||body->getDestroy()||
+           !entity||entity->owner!=p.scope.native_owner||entity->ID!=body->ID())return false;
+        // Exact old guest is still the live nearby member immediately
+        // before capture. The actual accepted ray was already checked
+        // in inspect_graph; movement/ownership cannot stale it here.
+        if(body->Position().distance_to_sqr(found->Position())>4.f)return false;
+    }
+    return true;
+}
+struct RemoteCloseRead {const CScriptGameObject* actor;const CScriptGameObject* guide;std::uint16_t guide_id;bool exact{};};
+int inspect_remote_close(lua_State* vm){
+    auto* out=static_cast<RemoteCloseRead*>(lua_touserdata(vm,1));
+    namespace binding=stock_actor_wallet_condition::binding;
+    if(!out||!out->actor||!out->guide||!lua_checkstack(vm,160)||!orig::module(vm,"db"))return 0;
+    const int db=lua_gettop(vm);
+    if(!orig::raw_member(vm,db,"actor")||!binding::exact_stop_talk(vm,lua_gettop(vm),out->actor)||
+       !orig::raw_member(vm,db,"storage")||!orig::plain(vm,lua_gettop(vm)))return 0;
+    lua_rawgeti(vm,-1,out->guide_id);const int row=lua_gettop(vm);
+    if(!orig::plain(vm,row)||!orig::raw_member(vm,row,"object")||!binding::exact_stop_talk(vm,lua_gettop(vm),out->guide))return 0;
+    out->exact=true;return 0;
+}
+bool exact_remote_close(const CActor& actor,const CAI_Stalker& guide){
+    auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
+    if(!vm||GEnv.ScriptEngine->current_thread()||lua_gethook(vm))return false;
+    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);RemoteCloseRead read{actor.OXRMP_ExistingLuaGameObject(),guide.OXRMP_ExistingLuaGameObject(),guide.ID()};
+    const int rc=lua_cpcall(vm,inspect_remote_close,&read);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    return !rc&&read.exact&&actor.OXRMP_ExistingLuaGameObject()==read.actor&&guide.OXRMP_ExistingLuaGameObject()==read.guide;
+}
+struct NativeRoute {
+    std::unique_ptr<CPhraseDialog> dialog;
+    const CDialogScriptHelper* save{};const CDialogScriptHelper* reply{};
+    CAI_Stalker* guide{};
+};
+std::optional<NativeRoute> inspect_remote(const CGameObject& proposed){
+    const auto* rule=find(remote_topic,"11");
+    if(!rule||!shared_native_host()||!psActorFlags.test(AF_IMPORTANT_SAVE)||!g_pGameLevel||!g_actor||!g_actor->g_Alive()||
+       !Level().Server||!g_ai_space||!ai().get_alife()||!Level().name().c_str()||rule->source_level!=Level().name().c_str()||
+       !tq_native::story_callbacks_readable(*g_actor)||!tq_native::stock_story_queue_idle(*g_actor)||g_actor->GetTalkPartner())return {};
+    auto* guide=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(proposed.ID()));
+    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!="jup_b43_stalker_assistant_pri"||
+       !guide->g_Alive()||guide->getDestroy()||!guide->getReady()||
+       !guide->IsTalkEnabled()||guide->IsTalking()||guide->GetTalkPartner())return {};
+    const auto* local=Level().Server->GetServerClient();const auto profile=guide->CharacterInfo().OXRMP_SpecificCharacterId();
+    const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(guide->ID()));
+    if(!local||!party_rollback::stock_party_route_sender(local->ID.value())||!profile.c_str()||rule->profile!=profile.c_str()||
+       !entity||entity->ID!=guide->ID()||entity->s_name!=guide->cNameSect()||entity->owner!=local||!entity->m_bOnline||!entity->m_bALifeControl||!entity->g_Alive()||
+       ai().alife().objects().object(entity->ID,true)!=entity)return {};
+    if(guide->story_id()==INVALID_STORY_ID){if(!stock_registered_contact::review(*guide,*guide,*entity))return {};}
+    else if(entity->m_story_id!=guide->story_id()||ai().alife().story_objects().object(entity->m_story_id,true)!=entity)return {};
+    const auto known=tq_native::canonical_info(*g_actor);if(!known||!known->count(std::string(remote_known))||known->count(std::string(remote_flag))||
+       !tq_native::current_story_source(std::string(remote_flag)))return {};
+    const auto topics=tq_native::available_topics(*g_actor,*guide);
+    if(!topics||std::count_if(topics->begin(),topics->end(),[&](const shared_str& topic){return topic.c_str()&&remote_topic==topic.c_str();})!=1)return {};
+    auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
+    const auto level=stock_level_condition::review(vm,"dialogs.level_pripyat","pripyat");
+    const auto running=stock_surge_condition::review(vm,"dialogs.is_surge_running");
+    const auto clear=stock_surge_condition::review(vm,"dialogs.is_surge_not_running");
+    if(!level||!level->passed||!running||running->passed||!clear||!clear->passed||
+       !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide)||!loaded_script(*rule,*g_actor)||
+       !original_surge_task::cop_resource("$game_config$",guide_logic_path,guide_logic_pin))return {};
+    const auto* row=tq_native::unique<CPhraseDialog>(remote_topic.data());
+    if(!row||!row->_xml||stock_registry_xml::source(row->_xml->m_xml_file_name)!=&stock_registry_xml::sources[rule->xml]||
+       !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[rule->xml].path,stock_registry_xml::sources[rule->xml].pin))return {};
+    auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(remote_topic.data());
+    const auto* data=dialog->get_sd();if(!data||!data->IsLoaded())return {};
+    const auto* choice_vertex=data->m_PhraseGraph.vertex("11");const auto* reply_vertex=data->m_PhraseGraph.vertex(remote_reply.data());
+    auto* choose=choice_vertex?choice_vertex->data():nullptr;auto* terminal=reply_vertex?reply_vertex->data():nullptr;
+    if(!choose||!terminal||!choose->GetScriptHelper()||!terminal->GetScriptHelper()||!terminal->IsDummy()||
+       !exact_xml(*rule,*dialog,*choose->GetScriptHelper()))return {};
+    const auto* finish=terminal->GetScriptHelper();
+    // The pinned original terminal is one silent authored flag and the
+    // exact stock close only. No fee, scripted UI or synthetic effect.
+    if(finish->Actions().size()!=1||finish->Actions().front()!="dialogs.break_dialog"||finish->OXRMP_GiveInfos().size()!=1||
+       finish->OXRMP_GiveInfos().front()!=remote_flag.data()||!finish->OXRMP_DisableInfos().empty())return {};
+    return NativeRoute{std::move(dialog),choose->GetScriptHelper(),finish,guide};
+}
+#endif
+}
+bool remote_available(const CGameObject& guide)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{return !pending_remote&&!remote_execution&&bool(inspect_remote(guide));}catch(...){return false;}
+#else
+    (void)guide;return false;
+#endif
+}
+bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{
+        if(pending_remote||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
+           !scope.managed||accepted.request().verb!=native_guest_dialogue::Verb::choose||!accepted.live(native_guest_motion::millis())||
+           !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer||!inspect_remote(guide))return false;
+        auto* body=smart_cast<CActor*>(Level().Objects.net_Find(scope.native_actor));
+        if(!body||body!=scope.actor)return false;
+        RemotePending next{accepted,scope,g_actor,&guide,g_pGameLevel,guide.ID(),g_actor->spawn_time(),guide.spawn_time(),body->spawn_time(),
+            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID())};
+        if(!next.scene_serial||!next.load||!next.guide_agent||!remote_binding_current(next,true))return false;
+        pending_remote=std::move(next);return true;
+    }catch(...){return false;}
+#else
+    (void)accepted;(void)scope;(void)guide;return false;
+#endif
+}
+bool remote_capture_required()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    return remote_execution!=nullptr;
+#else
+    return false;
+#endif
+}
+void observe_remote_capture(const personal::Binding& member)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{if(remote_execution&&pending_inventory::same(member,remote_execution->request.scope.member)&&remote_binding_current(remote_execution->request,true))remote_execution->escrow.capture();}catch(...){}
+#else
+    (void)member;
+#endif
+}
+bool remote_capture_ready()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    return remote_execution&&remote_execution->escrow.captured();
+#else
+    return false;
+#endif
+}
+void confirm_remote_retirement()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{if(remote_execution&&!remote_execution->request.accepted.lease().alive()&&remote_binding_current(remote_execution->request,false))remote_execution->escrow.retire();}catch(...){}
+#endif
+}
+void tick_remote()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    if(!pending_remote||remote_execution||active)return;
+    // Called only AFTER the actual Registry/bridge visitor and exclusive
+    // typed Window unwind. Consume the selected request exactly once.
+    auto selected=std::move(*pending_remote);pending_remote.reset();
+    bool began_reply=false;
+    try{
+        if(!remote_binding_current(selected,true)){refused();return;}
+        auto* guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
+        if(!guide){refused();return;}
+        auto before=inspect_remote(*guide);if(!before){refused();return;}
+        const auto* rule=find(remote_topic,"11");const auto translation=StringTable().translate(rule->translation.data());
+        if(!translation.c_str()||rule->translation==translation.c_str()){refused();return;}
+        const std::string slot=std::string(Core.UserName)+" - "+translation.c_str();
+        if(!stock_save_request::valid_slot(slot)){refused();return;}
+        Attempt attempt(slot,true);RemoteExecution execution{selected,{}};
+        struct End{~End(){remote_execution=nullptr;active=nullptr;}} end;
+        active=&attempt;remote_execution=&execution;
+        // Actual original player phrase helper, actual actor0 and guide.
+        // The helper invokes only the source-pinned scenario autosave, no
+        // fabricated save name, checkpoint, Lua call or direct travel.
+        before->save->Action(g_actor,before->guide,rule->topic.data(),rule->phrase.data());
+        const bool same_scene=remote_binding_current(selected,false);
+        if(!execution.escrow.consume(attempt.settled(),same_scene)||!same_scene){refused();return;}
+        remote_execution=nullptr;active=nullptr;
+        // Old guest lifetime is retired. Refetch the actual surviving guide
+        // and full original conditions on the new durable common checkpoint;
+        // NEVER read or reuse old native member pointers after retirement.
+        guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
+        const auto after=guide?inspect_remote(*guide):std::nullopt;
+        if(!after||after->dialog->get_sd()!=before->dialog->get_sd()||!remote_binding_current(selected,false)){refused();return;}
+        const auto rows=tq_native::canonical_info_rows(*g_actor);if(!rows){refused();return;}
+        const auto earliest=Level().GetGameTime();began_reply=true;
+        // The real stock silent NPC reply performs TransferInfo and
+        // dialogs.break_dialog in their AUTHORED native order. Its original
+        // guide script and existing group route owner perform any travel.
+        after->reply->Action(after->guide,g_actor,rule->topic.data(),remote_reply.data());
+        if(!remote_binding_current(selected,false)||!g_actor->HasInfo(remote_flag.data()))throw std::runtime_error("stock guide continuation scope");
+        const auto written=tq_native::canonical_info_rows(*g_actor);
+        if(!written||!typed_stock_quest::metadata::exact_info_append(*rows,*written,
+              remote_flag,earliest,Level().GetGameTime()))throw std::runtime_error("stock guide continuation readback");
+        if(!stock_quest::refresh_canonical_journal())native::invalidate_journal_observation();
+        Msg("OXRMP: original guest free guide departure continued after verified common save");
+    }catch(...){
+        if(began_reply){tq_native::corrupt.store(true);native::invalidate_journal_observation();native::fence_dropin_base();}
+        refused();
+    }
 #endif
 }
 Guard::Guard(const char* topic,const char* phrase,const CGameObject* first,const CGameObject* second,

@@ -68,7 +68,13 @@ Preparation prepare(const std::string& level_name,std::uint32_t graph,std::uint3
     pending_inventory::finish_route_source(source,false,true);
     return Preparation::blocked;
 }
-void cancel_before_writer()noexcept{menu_group.reset();remote_group.reset();abort_unsealed(true);}
+void cancel_before_writer(bool untouched_native=false)noexcept{
+    menu_group.reset();
+    if(untouched_native&&remote_group)
+        party_rollback::impl::remember_cancelled_remote_route(std::move(remote_group));
+    else remote_group.reset();
+    abort_unsealed(true);
+}
 bool seal(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
     if(!run||run->phase()!=Phase::prepared||!run->source())return false;
     try{

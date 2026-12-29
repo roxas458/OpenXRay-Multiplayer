@@ -143,7 +143,12 @@ def main():
     assert 'ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true)' in native
     assert 'delivered.serial,delivered.item.kind' in native
     handoff_poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
-    ordered(handoff_poll,'handoff_deferred(endpoint,lease)','waiting_handoff_ack(endpoint,lease)','HandoffWindow call','verified_managed_dialogue_contact(ticket,current)','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','handoff_complete(endpoint,lease')
+    ordered(handoff_poll,'handoff_deferred(endpoint,lease)','waiting_handoff_ack(endpoint,lease)','HandoffWindow call','verified_managed_dialogue_contact(ticket,current)')
+    # Shared-host original PDA settlement is a separate preceding native
+    # delivery lane. Keep the existing personal NPC provider's full order
+    # checked on its own actual branch (not a new earlier shared outcome).
+    personal_poll=handoff_poll[handoff_poll.index('const auto checked=handoff()->remote?'):]
+    ordered(personal_poll,'managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','handoff_complete(endpoint,lease')
     gap=native[native.index('bool waiting_handoff_ack('):native.index('void poll_handoff(')]
     ordered(gap,'!handoff()->final','Clock::now()<handoff()->deadline','!handoff_deferred(endpoint,lease)','handoff_retained(endpoint,lease,handoff()->request)')
     before_claim=handoff_poll[:handoff_poll.index('gate().claim_handoff')]

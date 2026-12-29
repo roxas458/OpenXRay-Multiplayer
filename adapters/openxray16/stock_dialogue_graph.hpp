@@ -12,7 +12,9 @@
 #include "stock_zulus_counter_rules.hpp"
 #include "stock_kovalsky_dialogue_rules.hpp"
 #include "stock_campaign_custody_rules.hpp"
+#include "stock_shared_turnin_rules.hpp"
 #include "stock_pripyat_start_rules.hpp"
+#include "stock_route_autosave.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -397,6 +399,19 @@ inline bool kovalsky_shape(const Graph& g){
         if(!one(n->have,have)||!one(n->lacks,lacks)||!one(n->conditions,n->id=="11121"?k::source_callback:nullptr))return false;
     }return true;
 }
+// Two original shared PDA turn-ins: the member action is physically
+// settled before the actual terminal stock give-list is ever committed.
+inline bool shared_turnin_shape(const Graph& g){
+    const auto* r=stock_shared_turnin::find(g.id);if(!r)return false;
+    const auto list=[](const auto& a){std::vector<std::string> out;for(const auto* raw:a)if(raw)out.emplace_back(raw);return out;};
+    const auto gives=list(r->gives);const auto* root=g.get("0");const auto* reply=g.get("1");
+    return root&&reply&&g.nodes.size()==2&&g.caption.empty()&&!g.priority&&g.topic_action.empty()&&
+        g.conditions==std::vector<std::string>{r->condition}&&g.have==list(r->have)&&g.lacks==list(r->lacks)&&
+        root->text==g.id+"_0"&&root->next==std::vector<std::string>{"1"}&&root->action==r->action&&root->have.empty()&&root->lacks.empty()&&
+        root->conditions.empty()&&!root->finalizer&&!info_effect(*root)&&reply->text==g.id+"_1"&&reply->next.empty()&&reply->action.empty()&&
+        reply->have.empty()&&reply->lacks.empty()&&reply->conditions.empty()&&!reply->finalizer&&reply->disable.empty()&&!gives.empty()&&
+        reply->info==gives.front()&&reply->more_info==std::vector<std::string>(gives.begin()+1,gives.end());
+}
 // Exact original actor0 inventory-dependent reads. The selected effects
 // remain original XML gives, with a separately verified literal credit
 // for the physicist's real document report.
@@ -607,7 +622,15 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
     const auto visit=[&](auto&& self,const Node& n,bool member)->bool{
         if(active.count(n.id))return false;
         const auto known=parity.find(n.id);if(known!=parity.end())return known->second==member;
-        if(info_effect(n)||!n.action.empty()||n.finalizer||
+        // The exact guide starter has a previously earned dummy flag (the
+        // stock repeat OnReceiveInfo is a no-op) and dormant original
+        // first-contact/reward branches. Native opening selection below
+        // still rejects any selected new effect. Only the pinned starter
+        // of this actual guide may carry those unselected original nodes.
+        const bool repeat_guide=g.id=="jup_b43_stalker_assistant_pripyat_start"&&n.id=="1"&&n.info==stock_route_autosave::remote_known&&n.more_info.empty()&&n.disable.empty();
+        const bool dormant_gift=g.id=="jup_b43_stalker_assistant_bunker_start"&&n.id=="11"&&n.info=="jup_b43_stalker_assistant_met"&&n.more_info.empty()&&n.disable.empty();
+        const bool dormant_reward=g.id=="jup_b43_stalker_assistant_pripyat_start"&&n.id=="14"&&n.action=="dialogs_pripyat.transfer_artifact_af_baloon";
+        if((info_effect(n)&&!repeat_guide&&!dormant_gift)||(!n.action.empty()&&!dormant_reward)||n.finalizer||
            !std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name)||
            (n.text.empty()?n.next.empty():(member||!n.next.empty())))return false;
         parity.emplace(n.id,member);active.insert(n.id);
@@ -710,6 +733,7 @@ inline bool registry_condition_name(const Graph& g,std::string_view phrase,std::
     }
     if(const auto* rule=stock_faction_dialogue::find(callback))
         return stock_faction_dialogue::allows(*rule,g.id,phrase,true);
+    if(const auto* handin=stock_shared_turnin::find(g.id))return phrase.empty()&&callback==handin->condition&&shared_turnin_shape(g);
     if(stock_campaign_custody::find(callback,g.id,phrase))
         return campaign_custody_shape(g);
     if(stock_party_recruitment::allowed(callback,g.id,phrase))return recruitment_topic_shape(g);
@@ -783,7 +807,8 @@ inline bool registry_source_topic(const Graph& g){
         active.insert(n.id);
         const bool original_close=n.next.empty()&&n.action=="dialogs.break_dialog";
         const bool original_credit=registry_cash_node(g,n,parity->at(n.id));
-        if((n.finalizer&&!original_close&&!original_credit)||(!n.action.empty()&&!original_close&&!original_credit)||!allowed(n.id,n.conditions)||
+        const bool shared_handoff=n.id=="0"&&shared_turnin_shape(g);
+        if((n.finalizer&&!original_close&&!original_credit)||(!n.action.empty()&&!original_close&&!original_credit&&!shared_handoff)||!allowed(n.id,n.conditions)||
            (info_effect(n)&&!n.next.empty()&&
             !(registry_stageable_node(g,n,parity->at(n.id))||(parity->at(n.id)&&pure_closing_replies(g,n)))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
@@ -830,6 +855,7 @@ struct Frame{
     std::optional<stock_universal::Read> universal{}; // actual full stock resource and projected terminal questions
     std::optional<FarewellRead> farewell{}; // actual stock dynamic label seed; zero is internal preflight only
     std::optional<stock_quest_inquiry::Read> inquiry{};
+    bool stock_remote_route{}; // actual native free guide, never generic synthetic flag
 };
 // Exact scoped evidence produced by native graph_predicate(). Owner ID,
 // inventory child identity and correlated complementary reads must match
@@ -868,6 +894,13 @@ struct RegistryContactReads {
             const auto held=faction.emplace(rule->duty,value);
             if(!held.second&&held.first->second!=value)return false;
             return stock_faction_dialogue::evaluate(*rule,value)==read.passed;
+        }
+        if(const auto* handin=stock_shared_turnin::find(f.graph.id)){
+            if(!phrase.empty()||callback!=handin->condition||!shared_turnin_shape(f.graph)||!read.passed)return false;
+            const auto prefix="stock_shared_turnin:"+expected_npc+":";if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
+            const auto raw=read.shape.substr(prefix.size());if(!stock_registry_world::object_id(raw))return false;
+            unsigned native=0;for(char c:raw)native=native*10+unsigned(c-'0');
+            return std::count_if(f.bags.host.items.begin(),f.bags.host.items.end(),[&](const auto& item){return item.id==native&&item.object;})==1;
         }
         if(const auto* rule=stock_campaign_custody::find(callback,f.graph.id,phrase)){
             const auto prefix="stock_campaign_custody:"+expected_npc+":";
@@ -916,6 +949,8 @@ inline bool registry_source_frame(const Frame& f){
         f.graph.id==stock_faction_dialogue::topic(false))&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2])return false;
     if(const auto* rule=flag_closing_rule(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->level=="zaton"?1:2])return false;
+    if(const auto* handin=stock_shared_turnin::find(f.graph.id))
+        if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[std::string_view(handin->level)=="zaton"?1:2])return false;
     if(const auto* lead=stock_campaign_custody::lead(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[lead->level=="zaton"?1:2])return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
@@ -1240,7 +1275,30 @@ inline bool stock_inquiry_frame(const Frame& f){
     }
     return f.eligible==exact;
 }
+// The complete original graph is pinned by the native source provider;
+// this is just its spoken 0 -> 1 -> (11 yes / 12 no) display projection.
+// The invisible effectful 111 is executed only by the route escrow after
+// a real save, never by the generic pure dialogue lane.
+inline bool stock_remote_route_frame(const Frame& f){
+    namespace r=stock_route_autosave;
+    if(!f.stock_remote_route||f.graph.id!=r::remote_topic||!f.scope.managed||
+       !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
+       !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.graph.nodes.size()!=4||f.graph.priority||!f.graph.caption.empty()||
+       !f.graph.have.empty()||!f.graph.lacks.empty()||!f.graph.conditions.empty()||!f.graph.topic_action.empty()||f.graph.generic_npc_opening||
+       !f.effects.empty()||!f.reviewed.empty()||!f.info_reads.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||
+       f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2]||f.eligible!=std::set<std::string>{"0","1","11","12"})return false;
+    for(const auto* key:{"0","1","11","12"}){
+        const auto* n=f.graph.get(key);if(!n||n->text!=std::string(r::remote_topic)+"_"+key||!valid_dialogue_label(n->label)||
+           !n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||info_effect(*n)||n->finalizer||!n->action.empty())return false;
+        const std::string_view id=key;
+        const Strings expected=id=="0"?Strings{"1"}:id=="1"?Strings{"11","12"}:Strings{};
+        if(n->next!=expected)return false;
+    }
+    return true;
+}
 inline bool valid(const Frame& f){
+    if(f.stock_remote_route)return stock_remote_route_frame(f);
+    if(f.graph.id==stock_route_autosave::remote_topic)return false;
     if(f.inquiry)return stock_inquiry_frame(f);
     if(stock_quest_inquiry::find(f.graph.id))return false;
     if(f.universal)return stock_universal_frame(f);
@@ -1376,14 +1434,14 @@ inline std::optional<std::string> opening_text_key(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||!(a.inquiry==b.inquiry)||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||!(a.inquiry==b.inquiry)||a.stock_remote_route!=b.stock_remote_route||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
 struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{},terminal{};};
-struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};std::optional<stock_universal::Category> universal_choice{};std::optional<std::string> inquiry_choice{};};
+struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};std::optional<stock_universal::Category> universal_choice{};std::optional<std::string> inquiry_choice{};bool stock_route_choice{};};
 class Session final{
     using Time=tq::Clock::time_point;
     std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;std::vector<std::string> candidates_;Time until_{};
@@ -1438,6 +1496,10 @@ class Session final{
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable(f,n,memo);
+        if(shared_turnin_shape(f.graph)){
+            const auto* reply=f.graph.get("1");return n.id=="0"&&reply&&eligible(f,n)&&eligible(f,*reply)&&f.effects.count("1")==1&&
+                f.scope.managed&&!f.registry_source.empty();
+        }
         if(f.graph.id==stock_pripyat_start::evacuation&&n.text.empty())return false; // original dummy is never a click
         // valid() has proved this entire passive menu has authored exits,
         // deterministic automatic edges and no per-phrase reads/effects.
@@ -1662,6 +1724,15 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
+            if(f.stock_remote_route){
+                if(chosen=="0"){
+                    result.npc_reply=f.graph.get("1")->label;result.next=choices(f,{"11","12"});
+                    if(!result.next){clear();return {};}
+                    frame_=f;until_=now+std::chrono::seconds(20);return result;
+                }
+                if(chosen=="11"||chosen=="12"){result.stock_route_choice=chosen=="11";clear();return result;}
+                clear();return {};
+            }
             if(f.inquiry){
                 if(chosen=="0"){
                     if(next_==UINT64_MAX){clear();return {};}

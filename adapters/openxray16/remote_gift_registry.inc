@@ -93,11 +93,11 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
     const auto& a=*found;const auto logical=accepted.request.choice.logical;
     auto expected=a.state;
     auto item=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==expected.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::public_ammo_row(*item)&&!rg::public_gear_row(*item))||
+    if(item==expected.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::public_ammo_row(*item)&&!rg::public_equipment_row(*item))||
        !item->count||(rg::ordinary_supply(item->kind)&&item->condition!=1000))return S::denied;
     const auto kind=item->kind;
     const auto ammo=rg::public_ammo_row(*item)?std::optional<personal::Item>{*item}:std::nullopt;
-    const auto gear_row=rg::public_gear_row(*item)?std::optional<personal::Item>{*item}:std::nullopt;
+    const auto gear_row=rg::public_equipment_row(*item)?std::optional<personal::Item>{*item}:std::nullopt;
     if(ammo){
         const auto debit=managed_supply::world_pickup::debit_private_stock_gift(a.state,logical);
         if(!debit||!sender.managed->remote_active->custody.gift_condition_continuity(*debit))return S::denied;

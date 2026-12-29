@@ -9,7 +9,7 @@ def ordered(source,*keys):
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert '(d.item_payment&&d.kind!=Kind::finish)' in model
 prepare=model[model.index('bool prepare_progress('):model.index('bool confirm_progress(')]
-assert 'inflight_->before.definition.item_payment&&!handoff_ready(r)' in prepare
+assert '(inflight_->before.definition.item_payment||inflight_->shared_host_item)&&!handoff_ready(r)' in prepare
 confirm=model[model.index('bool confirm_progress('):model.index('void cancel_pending(')]
 ordered(confirm,'const auto& b=inflight_->before','const auto* base=&b.bags','b.definition.item_payment','handoff_ready(r)','inflight_->delivered','*base==bags','transition','progress_delta','progress_confirmed=true')
 claim=model[model.index('std::optional<MintReward> claim_reward('):model.index('bool prepare_progress(')]
@@ -21,7 +21,9 @@ for phrase in ('current_outcome_sources(d,story,false)','progress_before(d,*flag
 begin=native[native.index('static ConversationResult choose_checked('):native.index('ConversationResult conversation_begin(')]
 ordered(begin,'if(terminal.proof.definition.item_payment)','handoff_outputs_preflight','handoff().emplace','gate().begin_handoff','managed_npc_handoff_begin')
 poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
-ordered(poll,'managed_npc_handoff_poll','WorldStatus::applied','waiting_handoff_output_queue','recheck_handoff_source','waiting_handoff_output_queue','handoff_outputs_preflight','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed')
+personal=poll[poll.index('const auto checked=handoff()->remote?'):]
+assert 'gate().claim_shared_handoff' in poll
+ordered(personal,'managed_npc_handoff_poll','WorldStatus::applied','waiting_handoff_output_queue','recheck_handoff_source','waiting_handoff_output_queue','handoff_outputs_preflight','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed')
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 ordered(execute,'gate().handoff_ready(receipt)','outcome_preflight_failure','current_outcome_sources(d,*story,false)','gate().prepare_progress','EffectWindow effect','SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)','metadata::exact_info_appends','gate().confirm_progress','gate().claim_reward','gate().finish')
 assert execute.count('SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)')==1

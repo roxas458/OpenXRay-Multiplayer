@@ -710,7 +710,16 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // Retain original local projection only while actual input is held
         // on this acknowledged owner and no modal or unsettled action owns
         // the scene. The precision Wish and native stock host stay unchanged.
-        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()){
+        const auto& motion_body=exact->body.sample;
+        const bool held_context=inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&movement_allowed()&&input_.held_hud_presentation()&&
+            motion_body&&motion_body->grounded&&!motion_body->jumping&&motion_body->body.health;
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(held_context&&inventory&&inventory->jacket_known&&inventory->jacket_active)
+            (void)source_.socket->subscribe_checkpoint_native_bag(*own);
+#endif
+        const auto presented=held_context?source_.socket->checkpoint_native_inventory_idle_hud_view(*own):std::nullopt;
+        const bool leaving_optic=presented&&held_hud_.suppress_optic(*presented); // exact paid reload
+        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()&&!leaving_optic){
             const auto held=source_.socket->checkpoint_native_inventory_optic_view(*own);
             if(held){
                 installed_optic=remote_native_optic::installed_fov(*held,g_fov);
@@ -723,22 +732,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual,installed_optic)||
            !renderer_.camera_ready(true))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-        // Original idle/moving HUD clips are chosen only from this actual
-        // installed same-owner grounded body and the current signed idle
-        // held-gear readback. Input can suppress unsupported aim/sprint/jump
-        // edges but is never a substitute for solved movement.
-        const auto& motion_body=exact->body.sample;
-        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&movement_allowed()&&input_.ordinary_hud_presentation()&&
-           !installed_optic&&motion_body&&motion_body->grounded&&!motion_body->jumping&&motion_body->body.health){
-#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
-            // While wearing a managed outfit, continue the bounded private
-            // read-only native bag subscription even with its page closed.
-            // Never delay an input action or choose arms from this summary.
-            if(inventory&&inventory->jacket_known&&inventory->jacket_active)
-                (void)source_.socket->subscribe_checkpoint_native_bag(*own);
-#endif
-            const auto held=source_.socket->checkpoint_native_inventory_idle_hud_view(*own);
-            if(held)(void)held_hud_.prepare(level_,*held,*actual,*motion_body);
+        // Original detached first-eye poses use the same signed local
+        // source and native grounded sample. Precision selects only a local
+        // mounted original aim offset paired with a validated local optic.
+        if(held_context&&presented){
+            const bool aiming=input_.precision_held()&&!leaving_optic;
+            if((!aiming&&!installed_optic)||(aiming&&installed_optic&&!remote_native_optic::fixed_scope(presented->weapon)))
+                (void)held_hud_.prepare(level_,*presented,*actual,*motion_body,aiming);
         }
         if(!installed_optic&&movement_allowed()){
             const auto hp=persistent_.verified_health(now);
@@ -1180,7 +1180,7 @@ public:
                 cop_surge_av::Display::RenderScope surge_render(remote_surge_av_);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-                remote_held_hud::Scope held_graph(movement_allowed()&&input_.ordinary_hud_presentation()?held_hud_.image():std::optional<remote_held_hud::Image>{});
+                remote_held_hud::Scope held_graph(movement_allowed()&&input_.held_hud_presentation()?held_hud_.image():std::optional<remote_held_hud::Image>{});
 #endif
                 GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
                 if(!renderer_.finish_render()){

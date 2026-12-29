@@ -128,7 +128,7 @@ private:
         const bool pm=personal::weapon_kind(u.kind),ammo=personal::ammo_kind(u.kind),jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
         // The immutable installed recipe was checked at construction. On every
         // bag census recheck only live factory/section identity plus actual native state.
-        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||(pm&&in_escrow)||(ammo&&in_escrow&&(!pending_||!pending_->host_ammo))||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held))||(belted&&(!medusa||!linked||in_escrow||held||worn)))return false;
+        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||(pm&&in_escrow&&(!pending_||!pending_->host_gear||!remote_native_gift::public_carrier_row(*pending_->host_gear)))||(ammo&&in_escrow&&(!pending_||!pending_->host_ammo))||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held))||(belted&&(!medusa||!linked||in_escrow||held||worn)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -146,7 +146,8 @@ private:
             // Exact native CWeaponPM and its real slot/magazine/condition
             // must agree with the native CSE, never the source profile alone.
             const auto actual=pm_exact(*u.local,e,u.logical);
-            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||actual->count!=1)return false;
+            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||actual->count!=1||
+               (in_escrow&&!(actual==pending_->host_gear)))return false;
         }else if(ammo){
             const auto actual=ammo_exact(*u.local,e,u.logical);
             if(!actual||actual->kind!=u.kind||actual->id!=u.logical||!actual->count||
@@ -610,6 +611,11 @@ public:
     // There is NO world representation, durable debit or observer event yet.
 private:
     std::optional<personal::Item> exact_host_gear(const Unit& u)const{
+        if(personal::weapon_kind(u.kind)){
+            const auto* local=dynamic_cast<const LocalPM*>(u.local.get());
+            if(!local||local->equipped_native())return {};
+            return pm_exact(*u.local,*u.entity,u.logical);
+        }
         if(u.kind==personal::Kind::jacket){
             const auto* local=dynamic_cast<const LocalJacket*>(u.local.get());
             if(!local||!local->wear_capture_ready())return {};
@@ -623,7 +629,7 @@ private:
         if(pending_||!logical||(!debit::supply(kind)&&!(passive_world&&(kind==personal::Kind::jacket||kind==personal::Kind::echo))&&
                !host_ammo&&!host_gear)||!actual||!shape(se_))return {};
         if(host_ammo&&(!remote_native_gift::public_ammo_row(*host_ammo)||host_ammo->id!=logical||host_ammo->kind!=kind||passive_world||host_gear))return {};
-        if(host_gear&&(!remote_native_gift::public_gear_row(*host_gear)||host_gear->id!=logical||host_gear->kind!=kind||passive_world))return {};
+        if(host_gear&&(!remote_native_gift::public_equipment_row(*host_gear)||host_gear->id!=logical||host_gear->kind!=kind||passive_world))return {};
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity)||
            (host_ammo&&!(ammo_exact(*found->local,*found->entity,logical)==host_ammo))||
@@ -646,7 +652,7 @@ public:
         return checkout_world(row.id,row.kind,actual,false,row);
     }
     std::optional<Withdrawal> begin_host_gear_withdrawal(const personal::Item& row,const Exact& actual){
-        if(!remote_native_gift::public_gear_row(row))return {};
+        if(!remote_native_gift::public_equipment_row(row))return {};
         return checkout_world(row.id,row.kind,actual,false,{},row);
     }
     // Host-bound conversion paid exactly once, only after the actual
@@ -674,7 +680,7 @@ public:
     }
 bool host_gear_escrow_matches(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
         const Exact& actual,const Own& owned)const{
-        if(!pending_||pending_->host_ammo||!remote_native_gift::public_gear_row(row)||!(pending_->host_gear==std::optional<personal::Item>{row})||
+        if(!pending_||pending_->host_ammo||!remote_native_gift::public_equipment_row(row)||!(pending_->host_gear==std::optional<personal::Item>{row})||
            !born.alive()||!actual||!owned||!shape(se_)||
            !pending_->transaction.mark().same(receipt.transaction_)||pending_->index>=units_.size())return false;
         const auto& u=units_[pending_->index];

@@ -41,6 +41,7 @@ extern float cammera_into_collision_shift;
 #include "stock_zulus_counter_native.hpp"
 #include "stock_sokolov_note_native.hpp"
 #include "stock_campaign_custody_native.hpp"
+#include "stock_shared_turnin_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -115,6 +116,7 @@ struct Inspection{Snapshot proof;CActor* story{};CGameTask* root{};std::optional
     // The chosen frame remains alive through execute; no pointer is stored
     // in the handoff/late-settlement path (generic has no personal debit).
     const stock_dialogue::Frame* registry_frame{};
+    std::function<bool()> shared_handoff_current{};
 };
 struct RestoreXmlRoot{CUIXml& xml;XML_NODE saved;~RestoreXmlRoot(){xml.SetLocalRoot(saved);}};
 std::optional<stock_quest::View> canonical(){
@@ -1159,6 +1161,10 @@ struct DeferredHandoff{
     Clock::time_point deadline;std::optional<native_guest_dialogue::Outcome> final{};
     std::unique_ptr<stock_quest::Window::Deferred> fence{};
     bool remote{}; // actual retained transport origin, no stored provider/owner pointer
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    std::optional<stock_shared_turnin::Ticket> shared{};
+    std::optional<metadata::InfoRows> shared_before{};
+#endif
 };
 std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> pending;return pending;}
 #endif
@@ -1210,6 +1216,14 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
         }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(const auto* rule=stock_shared_turnin::find(stock_topic)){
+            if(!stock_phrase.empty()||callback!=rule->condition||!g_actor||!canonical_contact||!stock_story_queue_idle(*g_actor))return {};
+            const auto checked=stock_shared_turnin::inspect(*rule,*g_actor,*canonical_contact);
+            if(!checked)return {};
+            identity="stock_shared_turnin:"+std::to_string(canonical_contact->ID())+":"+std::to_string(checked->item_id);return true;
+        }
+#endif
         if(const auto* stock=stock_campaign_custody::find(callback,stock_topic,stock_phrase)){
             if(!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
             const auto checked=stock_campaign_custody::review(GEnv.ScriptEngine->lua(),*stock,*g_actor,*canonical_contact);
@@ -1402,7 +1416,15 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         }
         const auto* chosen=graph->get("0");
         for(std::size_t hops=0;hops<graph->nodes.size()&&chosen&&chosen->text.empty();++hops){
-            if(!eligible.count(chosen->id)||sd::info_effect(*chosen)||!chosen->action.empty()||chosen->finalizer)return {};
+            const auto profile=npc->CharacterInfo().OXRMP_SpecificCharacterId();
+            // Original guide repeats its already-owned canonical flag on
+            // every visit to Pripyat. Read the actual stock no-op only
+            // when host already met him; never grant it from this preview.
+            const bool earned_guide=generic&&profile.c_str()&&stock_route_autosave::route_profile==profile.c_str()&&
+                graph->id=="jup_b43_stalker_assistant_pripyat_start"&&chosen->id=="1"&&
+                chosen->info==stock_route_autosave::remote_known&&chosen->more_info.empty()&&chosen->disable.empty()&&
+                known->count(chosen->info)&&current_story_source(chosen->info).has_value();
+            if(!eligible.count(chosen->id)||(sd::info_effect(*chosen)&&!earned_guide)||!chosen->action.empty()||chosen->finalizer)return {};
             const sd::Node* next=nullptr;
             for(const auto& id:chosen->next)if(eligible.count(id)){if(next)return {};next=graph->get(id);}
             chosen=next;
@@ -1472,7 +1494,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     }
 #endif
     static_assert(sd::topic_offer_limit==native_guest_dialogue::max_options);
-    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs,story_inquiries;
+    std::optional<GraphInspection> result;std::vector<GraphInspection> departure_routes,passive_hubs,story_inquiries;
     std::set<std::string> seen,hub_labels,inquiry_labels;
     std::map<const CUIXml*,bool> source_pins;std::optional<bool> task_sources;
     std::optional<std::set<std::string>> paid_flags;
@@ -1484,6 +1506,27 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+        if(std::string_view(name.c_str())==stock_route_autosave::remote_topic){
+            // Dedicated genuine free departure: display original localized
+            // lines only. The stock save + silent terminal helper are not
+            // treated as a synthetic passive graph or generic info write.
+            if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
+               !stock_route_autosave::remote_available(*contact_match->object))continue;
+            sd::Graph graph{std::string(stock_route_autosave::remote_topic),"",0,{},{},{},{}};
+            bool labels=true;
+            for(const auto* id:{"0","1","11","12"}){
+                auto key=graph.id+"_"+id;const auto text=StringTable().translate(key.c_str());
+                auto label=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
+                if(!text.c_str()||text==key.c_str()||!valid_dialogue_label(label)){labels=false;break;}
+                const std::string_view row=id;
+                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:sd::Strings{},false});
+            }
+            if(!labels)continue;
+            sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},{"0","1","11","12"},{},{},npc_label};
+            frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;
+            if(sd::valid(frame)&&(other_topics||topic))departure_routes.push_back({std::move(frame),g_actor,{},npc_label,community});
+            continue;
+        }
         if(const auto* inquiry=stock_quest_inquiry::find(name.c_str())){
             namespace qi=stock_quest_inquiry;
             // Whole original static graph, not a per-quest replacement.
@@ -1929,6 +1972,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             else break;
         }
     };
+    append_passive(departure_routes); // actual group exit must not lose to flavor conversations
     append_passive(passive_hubs);
     append_passive(story_inquiries);
     const auto check=read_actor(ticket,witness);
@@ -2059,7 +2103,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // An offline adopted world supply and private profile must become one
     // verified public ownership before another original stock mutation.
     // This does not block the motion/ACK or the world-confirmation poll.
-    const bool item_ready=v->proof.definition.item_payment&&npc_handoff_active()&&gate().handoff_ready(receipt);
+    const bool item_ready=(v->proof.definition.item_payment||v->shared_handoff_current)&&npc_handoff_active()&&gate().handoff_ready(receipt);
     if(pending_inventory::managed_world_drop_blocked()&&!item_ready){gate().deny_unstarted(receipt);return Status::unavailable;}
     if(v->proof.definition.item_payment&&!item_ready){quarantine(receipt);return Status::requires_recovery;}
 #else
@@ -2092,6 +2136,11 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             // The chosen frame already owns any successful intermediate
             // stock writes. Reinspect that exact resumed graph and canonical
             // flag set, never pretend it is a brand-new topic.
+            // The one reviewed shared PDA transfer already removed the
+            // original actor_has_item predicate. The immutable accepted
+            // graph, original info vector and exact native destination
+            // receipt stand in for that *consumed* predicate only.
+            if(v->shared_handoff_current)return gate().shared_handoff_ready(receipt)&&v->shared_handoff_current()&&exclusive.clean();
             const auto* resume=v->registry_frame->resumed_gives.empty()?nullptr:&v->registry_frame->graph;
             const auto* committed=resume?&v->registry_frame->resumed_gives:nullptr;
             const auto fresh=inspect_graph(ticket,witness,read_actor,&d.dialogue,nullptr,resume,committed);
@@ -2819,6 +2868,9 @@ void fail_handoff()noexcept{
     handoff()->final=native_guest_dialogue::Outcome{native_guest_dialogue::Status::recovery,{},{},{},{},{}};
     {
         HandoffWindow call;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(handoff()->shared){quarantine(receipt);return;} // never abort an unrelated private bag provider
+#endif
         if(handoff()->remote){
             // During teardown/timeout the owner callback may be absent;
             // fence the retained native global receipt, never an unrelated
@@ -2898,6 +2950,13 @@ int dynamic_reward_due(CGameTask* root,const char* id,double amount,bool no_item
     return stock_dynamic_reward::observe(root,id,amount,no_items);
 #else
     (void)root;(void)id;(void)amount;(void)no_items;return 0;
+#endif
+}
+bool shared_turnin_pending()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    return handoff()&&handoff()->shared&&!handoff()->final;
+#else
+    return false;
 #endif
 }
 bool dynamic_reward_pending()noexcept{
@@ -3161,6 +3220,20 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+        if(inspected->frame.stock_remote_route){
+            const bool accepted=managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&
+                original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner)&&
+                exclusive.clean()&&tq::valid(bound)&&g_actor==inspected->story&&Level().Objects.net_Find(bound.npc)==bound.contact;
+            if(!accepted||step->quest||step->passive_close||step->resume||step->universal_choice||step->inquiry_choice){visit.clear();return {Status::stale,{},{},{},{}};}
+            if(step->stock_route_choice){
+                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact)))return {Status::stale,{},{},{},{}};
+                // The genuine member speech is accepted, not a committed
+                // world effect. Old authority will retire on the deferred
+                // stock save; no invented completion receipt on old lease.
+                return {Status::closed,{},inspected->npc,std::move(step->selected),{},exact};
+            }
+            return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        }
         if(inspected->frame.inquiry){
             namespace qi=stock_quest_inquiry;
             const auto& frame=inspected->frame;const auto& proof=*frame.inquiry;
@@ -3258,6 +3331,43 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             return {Status::personal_effect_unavailable,{},{},{},{}}; // before any canonical claim or delivery
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
         receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!receipt)return {Status::stale,{},{},{},{}};
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(sd::shared_turnin_shape(inspected->frame.graph)){
+            const auto* rule=stock_shared_turnin::find(topic);const auto& proof=terminal.proof;
+            const auto admitted=read_actor(ticket,witness);
+            if(!rule||!managed_visit||!remote_bag_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
+               !original_request||!original_request->live(native_guest_motion::millis())||original_request->request().verb!=native_guest_dialogue::Verb::choose||
+               !original_request->lease().body_lifetime().same(proof.scope.lease)||!admitted||!admitted->actor||!script_read_window(admitted->scope)||
+               admitted->scope.role!=guest_story::Role::managed_host_participant||handoff()||step->resume||proof.definition.phrase!="1"||
+               !registry_task_sources_installed()||!g_actor||g_actor!=terminal.story||!stock_story_queue_idle(*g_actor)||!exclusive.clean()||
+               (rule->paid&&(!remote_wallet_read||!proof.bags.guest.wallet_settlement))){
+                gate().deny_unstarted(*receipt);return {Status::personal_effect_unavailable,{},{},{},{}};
+            }
+            const auto target=contact(*admitted->actor,proof.scope.context,admitted->scope,true);
+            auto source=target&&target->object==proof.scope.contact&&target->agent==proof.scope.agent?
+                stock_shared_turnin::inspect(*rule,*g_actor,*target->object):std::nullopt;
+            const auto before=canonical_info_rows(*g_actor);
+            if(!source||!before){gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};}
+            const Item expected{source->item_id,source->item,source->condition};
+            const auto* v=source->graph->m_PhraseGraph.vertex("0");
+            const auto* action=v&&v->data()?v->data()->GetScriptHelper():nullptr;
+            if(!action||!exclusive.clean()){gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};}
+            handoff().emplace(DeferredHandoff{terminal,std::move(inspected->frame),*receipt,original_request->lease(),original_request->request(),
+                exact,std::move(step->selected),std::move(step->npc_reply),Clock::now()+tq::handoff_timeout});
+            handoff()->remote=true;handoff()->shared=std::move(source);handoff()->shared_before=before;
+            handoff()->terminal.registry_frame=&handoff()->visit;
+            handoff()->fence=std::make_unique<stock_quest::Window::Deferred>(exclusive);
+            if(!handoff()->fence->held()||!gate().begin_shared_handoff(*receipt,proof,expected,Clock::now())){
+                handoff().reset();gate().deny_unstarted(*receipt);return {};
+            }
+            HandoffWindow call;
+            if(stock_shared_turnin::begin(*handoff()->shared,*action)&&exclusive.clean())return {Status::pending,{},{},{},{}};
+            if(!handoff()->shared->entered&&exclusive.clean()){
+                gate().deny_handoff_before_write(*receipt);handoff().reset();return {Status::stale,{},{},{},{}};
+            }
+            fail_handoff();handoff().reset();return {Status::requires_recovery,{},{},{},{}};
+        }
+#endif
         if(terminal.proof.definition.item_payment){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
             const auto admitted=read_actor(ticket,witness);
@@ -3586,12 +3696,47 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
             auto host=gs::verified_managed_dialogue_contact(ticket,current);auto journal=canonical();
             const auto& old=handoff()->terminal.proof;
             auto* actor=journal&&host?current_actor(*host,journal->context):nullptr;
-            const auto target=actor?contact(*actor,journal->context,host->scope):std::nullopt;
+            const auto target=actor?contact(*actor,journal->context,host->scope,true):std::nullopt;
             if(!exclusive.permitted()||!host||!journal||!actor||!target||!journal_unchanged(old.journal,*journal)||
                target->object!=old.scope.contact||target->agent!=old.scope.agent||!host->scope.lease_life.same(old.scope.lease)){
                 if(waiting_handoff_ack(endpoint,lease))return;
                 fail_handoff();
-            }else{
+            }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            else if(handoff()->shared){
+                auto& p=*handoff();const auto& source=*p.shared;
+                const auto result=stock_shared_turnin::observe(source);
+                if(result==stock_shared_turnin::Result::pending&&exclusive.clean())return;
+                const auto gb=bag(*actor,&host->scope);const auto hb=g_actor&&g_actor==p.terminal.story?bag(*g_actor):std::nullopt;
+                const auto& s=host->scope;
+                const tq::Scope fresh{journal->context,s.peer,s.native_actor,s.native_client,target->object->ID(),target->object->story_id(),target->agent,s.member.player(),
+                    s.lease_life,s.actor_life,s.scene_life,s.owner_life,target->object,s.actor,s.native_owner,visit_identity(s),target->script,target->registry_identity};
+                const auto request=handoff_deferred(endpoint,lease);
+                if(result!=stock_shared_turnin::Result::delivered||!gb||!hb||!request||!nd::same_request(*request,p.request)||
+                   !exclusive.clean()||!g_actor||!p.shared_before||canonical_info_rows(*g_actor)!=p.shared_before||
+                   !stock_shared_turnin::sources(*source.rule)||CPhraseDialog::OXRMP_ExistingShared(source.rule->topic)!=source.graph){
+                    fail_handoff();
+                }else if(!stock_story_queue_idle(*g_actor)){
+                    return; // physical take receipt exists; wait for its original stock queue to drain
+                }else if(!gate().claim_shared_handoff(p.receipt,fresh,*journal,{*gb,*hb,old.bags.counterparty},
+                           Item{source.item_id,source.item,source.condition},Clock::now())){
+                    fail_handoff();
+                }else{
+                    p.terminal.proof.bags={*gb,*hb,old.bags.counterparty};
+                    p.terminal.shared_handoff_current=[&]{
+                        const auto req=handoff_deferred(endpoint,lease);
+                        return req&&nd::same_request(*req,p.request)&&g_actor&&canonical_info_rows(*g_actor)==p.shared_before&&
+                            CPhraseDialog::OXRMP_ExistingShared(source.rule->topic)==source.graph&&stock_shared_turnin::sources(*source.rule)&&
+                            stock_shared_turnin::observe(source)==stock_shared_turnin::Result::delivered;
+                    };
+                    const auto committed=execute(&p.terminal,ticket,current,p.receipt,exclusive,gs::verified_managed_dialogue_contact);
+                    p.terminal.shared_handoff_current={}; // no frame references escape the owner update
+                    if(committed!=Status::committed)fail_handoff();
+                    else p.final=nd::Outcome{nd::Status::committed,std::move(p.contact),0,{},std::move(p.selected),std::move(p.npc_reply)};
+                }
+            }
+#endif
+            else{
                 const auto checked=handoff()->remote?
                     (remote_handoff&&remote_handoff_receipt(lease)?remote_handoff->poll(host->scope,*target->object):RemoteHandoffProvider::Outcome{managed_supply::world_drop::Status::recovery}):
                     pending_inventory::managed_npc_handoff_poll(host->scope,*target->object);

@@ -60,9 +60,9 @@ for token in ("F_entity_Create(","grant_removed_supply(","GE_OWNERSHIP_TAKE","CS
 print("REMOTE_SUPPLY_GIFT_NATIVE_SOURCE_OK identical stock CSE/object/birth and fresh Gate child ticket, full both-owner Handoff and unaffected party readback, exact inverse or recovery")
 display=read("adapters/openxray16/remote_private_bag_display.hpp")
 ordered(display,"update_targets","party->poses","corpse_pose::distance_cm2(own,row.cm)>40000u","t.slot,t.birth,t.role",
-        "mouse(int key)","if(key==MOUSE_2)","remote_native_gift::selectable","context_edition_=view_->edition",
-        "if(key!=MOUSE_1","context_edition_!=view_->edition","std::find(targets_.begin()",
-        "view_->serial,view_->edition,logical_,offered_[n]","response(std::optional","S::applied",
+        "mouse(int key)","!painted_current()||gift_blocked()||intent_","if(key==MOUSE_2)","painted_.item_at","remote_native_gift::selectable","context_edition_=painted_.edition",
+        "if(key!=MOUSE_1","context_edition_!=painted_.edition","painted_.serial","painted_.target_at","std::find(targets_.begin()",
+        "serial,context_edition_,logical_,*target","response(std::optional","S::applied",
         "Item transferred","Transfer to player P")
 scene=read("adapters/openxray16/remote_checkpoint_scene_owner.inc")
 # OV8 Frame::sample is optional: this must compile and must not invent an

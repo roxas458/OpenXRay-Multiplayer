@@ -77,6 +77,10 @@ void stock_parent_changing(CGameObject&,IGameObject* target,bool just_before_des
 void stock_destroying(CGameObject&) noexcept;
 // Actual native InventoryOwner::OnItemTake callback observation for the
 // single exact guest→actor0 stock factory transfer. No callback invoked or skipped.
+// Only the pending already-bound new public gear gift may request stock
+// strict ruck placement before the original Take. Every other event is
+// unchanged, including stock trading, normal pickup and actor equipment.
+void stock_host_credit_place_ruck(CActor&,CGameObject&) noexcept;
 void stock_host_credit_take_before(CGameObject&,CInventoryItem&) noexcept;
 void stock_host_credit_take_after(CGameObject&,CInventoryItem&) noexcept;
 // Saving a native world and private bags must not cross a queued ownership

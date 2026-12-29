@@ -5,6 +5,7 @@
 #include "managed_world_drop.hpp"
 #include "managed_supply_debit.hpp"
 #include "oxrmp/campaign.hpp"
+#include "oxrmp/inventory_cell_pack.hpp"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -23,6 +24,18 @@ struct Kit{
 #define CHECK(x) do{if(!(x)){std::cerr<<"pending inventory line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 }
 int main(){
+    // The original 7x14 bag never overlaps rows, loses an item or makes an
+    // out-of-range footprint selectable. A full grid advances exactly once.
+    {
+        inventory_cell_pack::Pack grid;
+        CHECK(!grid.add(0,1)&&!grid.add(8,1)&&!grid.add(1,15));
+        std::array<std::array<bool,98>,3> actual{};
+        for(unsigned n=0;n<40;++n){const auto placed=grid.add(3,2);CHECK(placed&&placed->page<3&&placed->x+3<=7&&placed->y+2<=14);
+            for(unsigned y=placed->y;y<placed->y+2;++y)for(unsigned x=placed->x;x<placed->x+3;++x){CHECK(!actual[placed->page][y*7+x]);actual[placed->page][y*7+x]=true;}}
+        CHECK(grid.pages()==3);inventory_cell_pack::Pack whole;const auto first=whole.add(7,14),second=whole.add(7,14);
+        CHECK(first&&second&&first->page==0&&second->page==1&&whole.pages()==2);
+    }
+
     using observer_action::Kind;using observer_action::Result;
     namespace fs=std::filesystem;
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"pending-actions"),wire_version};
@@ -113,6 +126,35 @@ int main(){
             auto wrong_key=parts;++wrong_key[1].durable.checkpoint.receipt;
             CHECK(!remote_live_group_save::merge(outage,wrong_key));
             auto duplicate=parts;duplicate[1]=duplicate[0];CHECK(!remote_live_group_save::merge(outage,duplicate));
+
+            // The real pre-retirement capture protects a cancelled stock
+            // route independently of the ordinary listener outage lane.
+            // No destination proof has entered a writer; two independently
+            // retired bags and the third untouched row must still match.
+            const save_world_witness::Scope owner{native_world.world,native_world.epoch,checkpoint.level,native_world.actor,{1}};
+            const auto transfer=group_root/"transfer";
+            const std::vector<personal::Guid> approved{low->player(),key->player(),high->player()};
+            auto route_capture=remote_live_group_save::Capture::begin(outage,owner,transfer,approved,parts);
+            CHECK(route_capture);
+            auto destination=profile;destination.adapter="openxray16:jupiter";
+            remote_live_group_save::Travel route(std::move(*route_capture),destination,7,8,1);
+            CHECK(route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,parts));
+            CHECK(!route.cancelled_source_current(*same_package,other_writer,reader,owner,transfer,approved,*initial,parts));
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,{reader.scene,reader.load+1},owner,transfer,approved,*initial,parts));
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,wrong_reader));
+            auto changed_bags=parts;for(auto& row:changed_bags[0].capture.members)if(ri::same(row.key,*key))row.state.money=124;
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,changed_bags));
+            auto removed=parts;removed.pop_back();
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,removed));
+            auto changed_group=*initial;changed_group.front().state.money=1;
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,changed_group,parts));
+            auto revoked=approved;revoked.pop_back(); // even a dormant third row cannot disappear
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,revoked,*initial,parts));
+            auto added=approved;added.back()={33,34}; // a different approval is not original consent
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,added,*initial,parts));
+            // No failed/attempted destination writer can borrow this lane.
+            CHECK(!route.seal_arrival(native_arrival_writer::Proof{},transfer,parts));
+            CHECK(!route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,parts));
 
         }
         CHECK(bank.stash(custody,native_world)&&!custody.engaged()&&bank.contains(*key));

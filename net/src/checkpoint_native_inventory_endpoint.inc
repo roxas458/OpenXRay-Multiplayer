@@ -163,7 +163,12 @@ std::optional<remote_native_held_hud::Held> Endpoint::checkpoint_native_inventor
     // Unworn original default is directly certified by OI. For worn arms
     // require the independent fresh OH image from a read after any actual
     // player mutation dispatch, never a profile guess or a previous edition.
-    if(!value.jacket_active)return remote_native_held_hud::project(value,nullptr);
+    if(!value.jacket_active){
+        const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);
+        const auto& action=source.inventory.held_action;
+        const auto* cue=ack&&action&&remote_native_held_hud::current(*action,*ack,*held,now)?&*action:nullptr;
+        return remote_native_held_hud::project(value,nullptr,cue);
+    }
     if(source.bag_edition.reply_basis<=source.inventory.idle_hud_bag_fence)return {};
     const auto bag=checkpoint_native_bag_view(owner);
     return bag?remote_native_held_hud::project(value,&bag->image):std::nullopt;
@@ -183,7 +188,7 @@ bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::Local
         packet.intent=na::Request{*ack,verb,inv.ordinal+1};bool sent=false;
         if(!p_->checkpoint_inventory_send(p_->remote,*grant,packet,sent)||!sent)return false;
         // Only a genuinely sent action advances the worn-presentation fence.
-        inv.idle_hud_bag_fence=p_->checkpoint_motion_guest->bag_edition.sent;
+        inv.idle_hud_bag_fence=p_->checkpoint_motion_guest->bag_edition.sent;inv.held_action.reset();
         ++inv.sent;++inv.ordinal;inv.pending=packet;inv.sent_at=inv.action_sent_at=now;return true;
     }catch(...){return false;}
 }

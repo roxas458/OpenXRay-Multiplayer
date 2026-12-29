@@ -139,7 +139,7 @@ void send_all(const SyncFrame& f){
     for(auto& row:s.host.peers)if(!native::sync_send(row.first,f)&&f.verb!=SyncVerb::commit)row.second=SyncVerb::failed;
 }
 void release_fence() {
-    arrival_pass.reset();s.arrival_frame.reset();private_route_native::cancel_before_writer();s.private_carry=false;s.menu_carry=false;
+    arrival_pass.reset();s.arrival_frame.reset();private_route_native::cancel_before_writer(!s.native_started);s.private_carry=false;s.menu_carry=false;
     if(s.frozen && s.epoch==native::connection_epoch())native::sync_thaw_travel();
     s.frozen=false;s.unaccompanied=false;s.native_started=false;
 }
@@ -237,7 +237,7 @@ bool gate_exit(NET_Packet& p) {
             }
             s.private_carry=prepared==private_route_native::Preparation::captured;
         }
-        if(!freeze(peers)){private_route_native::cancel_before_writer();s.private_carry=false;return true;}
+        if(!freeze(peers)){private_route_native::cancel_before_writer(true);s.private_carry=false;return true;}
         if(!party_rollback::begin_travel(private_route_native::remote_menu_carry())){release_fence();return true;}
         // An empty roster still uses the verified, immutable arrival-save path.
         // The source is frozen against late joins until the native teardown.

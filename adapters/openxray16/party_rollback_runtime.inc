@@ -200,6 +200,14 @@ struct RemoteSaveRetry {
     remote_live_group_save::Images audited;
 };
 std::optional<RemoteSaveRetry> remote_save_retry;
+// Only a real pre-writer route cancellation can retain this audited source.
+// This is neither a destination receipt nor an active guest role.
+struct CancelledRemoteRoute {
+    dropin_local::Manifest package;
+    std::unique_ptr<remote_live_group_save::Travel> exact;
+};
+std::optional<CancelledRemoteRoute> cancelled_remote_route;
+
 // These are local original stock requests, never remote action commands.
 struct DeferredStockSave {
     stock_save_request::Value value;
@@ -231,6 +239,7 @@ thread_local std::uint64_t cross_dispatch_tag=0;
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
+    cancelled_remote_route.reset(); // a genuine writer/reader or authority fence supersedes any cancelled route
     r.observer_checkpoint.fence();r.remote_death_source.reset();r.remote_arm_attempted=false;r.package.reset();r.proof.reset();r.menu_loaded_group.reset();r.recorded_lineage={};
     native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
 }
@@ -480,6 +489,7 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight,bool remote_ca
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
+    if(typed_stock_quest::native::shared_turnin_pending())return true; // canonical PDA custody and original turn-in are not yet one receipt
     if(typed_stock_quest::native::dynamic_reward_pending())return true; // do not checkpoint the half-settled stock entitlement
     // Original xr_effects.sleep sets sleep_active BEFORE the initial vote,
     // and a declined/expired vote can leave that stock dialog open. Never
@@ -736,6 +746,7 @@ bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
         if(start>packet.B.count||n>packet.B.count-start)return false;
         const auto value=stock_save_request::decode(packet.B.data+start,n);
         if(!value||!FS.path_exist("$game_saves$"))return false;
+        if(stock_route_autosave::remote_capture_required()&&!stock_route_autosave::owns_slot(value->slot))return false;
         const auto* path=FS.get_path("$game_saves$")->m_Path;
         if(!path||std::strlen(path)+value->slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return false;
         const auto history=native_reader_world();const auto world=campaign_world::capture();const auto t=now();
@@ -794,6 +805,7 @@ bool prepare_remote_host_save_now() noexcept{
         const auto transfer=host_package_directory();
         const auto owner=host_writer_scope();const auto history=native_reader_world();
         if(!owner.valid()||owner.members.size()!=1||owner.actor!=0||!history.scene||!history.load)return false;
+        if(stock_route_autosave::remote_capture_required()&&(!r.package||remote_save_retry))return false;
         if(!r.package){
             if(remote_save_retry){
                 auto capture=retry_remote_host_save(owner,transfer,history);
@@ -821,11 +833,19 @@ bool prepare_remote_host_save_now() noexcept{
         if(group.status!=personal::Status::restored||group.members.empty())return false;
         remote_live_group_save::Source source{{package.target,package.world,package.campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
         auto images=native_guest_host_runtime::capture_remote_checkpoint(source);if(!images)return false;
+        // A selected remote departure cannot use an old dormant-only row.
+        // Only the actual captured participant's current personal Handoff
+        // image may survive this synchronous common save retirement.
+        if(stock_route_autosave::remote_capture_required()){
+            for(const auto& image:*images)stock_route_autosave::observe_remote_capture(image.durable.member.key);
+            if(!stock_route_autosave::remote_capture_ready())return false;
+        }
         auto capture=remote_live_group_save::Capture::begin(source,owner,transfer,*approved,std::move(*images));if(!capture)return false;
         if(!(host_writer_scope()==owner)||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return false;
         native::fence_dropin_base();
         const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
         if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(host_writer_scope(),transfer,*retired))return false;
+        stock_route_autosave::confirm_remote_retirement();
         remote_save_retry=RemoteSaveRetry{package,proof,source,*retired};
         r.remote_save.emplace(std::move(*capture));end.keep=true;return true;
     }catch(...){return false;}
@@ -1187,6 +1207,8 @@ std::optional<pending_inventory::ReaderWorld> host_listener_outage_reader(const 
         if(!menu_host_package_requested()||dropin_local::opt_in()||r.remote_packet_owner||r.remote_save||r.late_writer||r.first_writer||
            r.continue_writer||r.menu_loaded_group||remote_manual||remote_save_retry||r.rejoin||r.manual_rejoin||r.rejoin_writing||
            local_stock_save||!deferred_stock_saves.empty()||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return {};
+        const auto* sim=g_ai_space?ai().get_alife():nullptr;
+        if(!sim||sim->OXRMP_ChangingLevel())return {}; // original stock departure, not an outage
         const auto both=host_live_package_proof();const auto history=native_reader_world();
         if(!both||!both->proof.data||!remote_live_group_save::same_listener_reader(exact,history,both->package,history))return {};
         return history;
@@ -1233,6 +1255,34 @@ bool host_listener_reopen_current(const dropin_local::Manifest& exact,pending_in
             !native_write_blocked()&&native_custody_clear();
     }catch(...){return false;}
 }
+bool host_cancelled_route_pending(const dropin_local::Manifest& actual) noexcept{
+    try{return impl::cancelled_remote_route&&impl::cancelled_remote_route->exact&&
+        dropin_local::same(impl::cancelled_remote_route->package,actual);}catch(...){return false;}
+}
+bool host_cancelled_route_reopen_current(const dropin_local::Manifest& actual,
+        const std::vector<personal::Guid>& approved) noexcept{
+    using namespace impl;
+    try{
+        if(!cancelled_remote_route||!cancelled_remote_route->exact||
+           !dropin_local::same(cancelled_remote_route->package,actual))return false;
+        const auto& route=*cancelled_remote_route->exact;
+        const pending_inventory::ReaderWorld before{route.source().world.scene_birth,route.source().world.stock_load};
+        // Reuse every actual host/no-roles/first receipt/archive and local
+        // source guard of the same-reader listener path, then additionally
+        // verify the route's *pre-retirement* image for every enrolled row.
+        if(!host_listener_reopen_current(actual,before,approved))return false;
+        const auto transfer=host_package_directory();
+        const auto owner=read_writer_scope(true);
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(actual.target,actual.campaign,route.source().key,approved);
+        const auto detached=native_guest_host_runtime::detached_remote_checkpoint(route.source());
+        return group.status==personal::Status::restored&&detached&&
+            route.cancelled_source_current(cancelled_remote_route->package,actual,native_reader_world(),owner,transfer,approved,group.members,*detached);
+    }catch(...){return false;}
+}
+// A successful new attachment (or explicit stop) retires only this volatile
+// retry witness. Its already audited Handoffs are consumed solely by the
+// normal independent native actor admission, not by opening a socket.
+void forget_cancelled_remote_route() noexcept{impl::cancelled_remote_route.reset();}
 std::optional<save_world_witness::Proof> host_world_proof() noexcept{
     try{
         const auto both=host_package_proof();
@@ -1249,6 +1299,27 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
     }catch(...){return {};}
 }
 namespace impl {
+void remember_cancelled_remote_route(std::unique_ptr<remote_live_group_save::Travel> exact)noexcept{
+    try{
+        cancelled_remote_route.reset();
+        const auto* sim=g_ai_space?ai().get_alife():nullptr;
+        if(!sim||sim->OXRMP_ChangingLevel()||!exact||!r.package||!r.proof||!r.proof->data||!(r.proof->base==r.package->base)||
+           !exact->source_reader_current(native_reader_world())||!private_owner_retired())return;
+        // The actual freeze may still be set while cancel_before_writer()
+        // runs, and the guide may still be talking. Neither invalidates an
+        // already proven detached value capture. No socket admission here:
+        // the fresh listener rechecks remote_load_no_guests after thaw.
+
+        const auto& source=exact->source();
+        if(r.package->campaign!=source.world.campaign||!(r.package->world==source.world.world)||
+           r.package->base.epoch!=source.world.epoch||r.package->base.level!=source.key.level||
+           r.package->base.receipt!=source.key.receipt||r.package->base.byte_count!=source.key.byte_count)return;
+        // The caller has observed no entry into native change_level. Keep
+        // only its real old immutable source and already checked inverse;
+        // actual idle reader, disk, roster and Handoffs are rechecked later.
+        cancelled_remote_route.emplace(CancelledRemoteRoute{*r.package,std::move(exact)});
+    }catch(...){cancelled_remote_route.reset();}
+}
 std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std::string& target,std::uint64_t nonce,
     std::uint64_t changer,std::uint32_t transaction)noexcept{
     try{
@@ -1256,6 +1327,8 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
            pending_inventory::managed_requested()||pending_inventory::route_enabled()||native_travel_preflight_blocked()||
            !native_custody_clear()||checkpoints::travel_active()||!native::companion_authority().open()||
            !Level().Server||!g_actor||g_actor->ID()!=0)return {};
+        const auto* sim=g_ai_space?ai().get_alife():nullptr;
+        if(!sim||sim->OXRMP_ChangingLevel())return {}; // do not retire a second group during a real native departure
         const auto both=host_live_package_proof();const auto history=native_reader_world();const auto owner=read_writer_scope(true);
         const auto transfer=host_package_directory();
         if(!both||!owner.valid()||!history.scene||!history.load||!dropin_local::io::separate(transfer,directory()))return {};
@@ -1287,6 +1360,7 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
         native::fence_dropin_base();
         const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
         if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(read_writer_scope(true),transfer,*retired))return {};
+        cancelled_remote_route.reset();
         return std::make_unique<remote_live_group_save::Travel>(std::move(*capture),std::move(destination),nonce,changer,transaction);
     }catch(...){return {};}
 }

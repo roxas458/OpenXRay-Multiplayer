@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Source-only native original two-phrase shared quest turn-in contract."""
+import argparse
+import pathlib
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+p=argparse.ArgumentParser()
+p.add_argument('--engine',type=pathlib.Path,required=True)
+p.add_argument('--configs',type=pathlib.Path)
+p.add_argument('--scripts',type=pathlib.Path)
+args=p.parse_args()
+root=pathlib.Path(__file__).resolve().parents[1]
+a=root/'adapters/openxray16'
+rules=(a/'stock_shared_turnin_rules.hpp').read_text()
+native=(a/'stock_shared_turnin_native.hpp').read_text()
+graph=(a/'stock_dialogue_graph.hpp').read_text()
+gate=(a/'typed_stock_quest.hpp').read_text()
+runtime=(a/'typed_stock_native.inc').read_text()
+for snippet in ('root.Action(x->actor,x->npc,t.rule->topic,"0")','t.entered=true','parent(*x,true)','x.item_se->ID_Parent','copies==1&&parents==1','exact_active_root(r.task)','same_prototype(leaf)','binding::exact_object','original_passive_pda'):
+    assert snippet in native,snippet
+for snippet in ('shared_turnin_shape','stock_shared_turnin:', 'f.effects.count("1")==1'):
+    assert snippet in graph,snippet
+for snippet in ('begin_shared_handoff','claim_shared_handoff','items.erase(old)','shared_host_item','same_visit_bags(projected,current,scope)'):
+    assert snippet in gate,snippet
+for snippet in ('original_request->live','stock_shared_turnin::begin','stock_shared_turnin::observe','canonical_info_rows(*g_actor)!=p.shared_before','gate().claim_shared_handoff','gate().shared_handoff_ready','p.terminal.shared_handoff_current={}','shared_turnin_pending()'):
+    assert snippet in runtime,snippet
+assert 'shared_turnin_pending()' in (a/'party_rollback_runtime.inc').read_text()
+assert 'stock_shared_turnin_native.hpp' in (root/'tools/patch_openxray.py').read_text()
+game=args.engine/'src/xrGame'
+assert re.search(r'void Action\(const CGameObject\* pSpeaker1, const CGameObject\* pSpeaker2, LPCSTR dialog_id, LPCSTR phrase_id\) const;', (game/'PhraseScript.h').read_text())
+transfer=(game/'script_game_object_inventory_owner.cpp').read_text()
+fn=transfer.split('void CScriptGameObject::TransferItem(',1)[1].split('u32 CScriptGameObject::Money',1)[0]
+assert fn.index('GE_TRADE_SELL')<fn.index('GE_TRADE_BUY')
+families=[
+('zaton','zat_b22_barmen_about_vampire_actor4','dialogs_zaton.zat_b22_actor_has_proof','dialogs_zaton.zat_b22_transfer_proof','zat_b22_medic_pda','zat_b38_disappearance_stalkers',['zat_b22_barmen_gave_reward']),
+('jupiter','jup_b6_scientist_biochemist_anomalous_plant','dialogs_jupiter.actor_has_plant','dialogs_jupiter.actor_relocate_plant','jup_b206_plant','jup_b206_anomalous_grove',['jup_b206_anomalous_grove_done','jup_b6_scientist_biochemist_anomalous_plant_done'])]
+if args.configs:
+    with zipfile.ZipFile(args.configs) as z:
+        for loc,topic,cond,act,item,task,gives in families:
+            assert all(k in rules for k in (topic,cond,act,item,task,*gives))
+            text=z.read('configs/gameplay/dialogs_'+loc+'.xml').decode('cp1251')
+            raw=re.search(r'<dialog id="'+topic+r'">.*?</dialog>',text,re.S)
+            assert raw
+            node=ET.fromstring(raw[0])
+            assert node.findtext('precondition')==cond
+            phrases=node.findall('phrase_list/phrase')
+            assert [v.get('id') for v in phrases]==['0','1']
+            assert phrases[0].findtext('action')==act and phrases[0].findtext('next')=='1'
+            assert [v.text for v in phrases[1].findall('give_info')]==gives
+            assert phrases[0].find('give_info') is None and phrases[1].find('action') is None
+            ltx=z.read('configs/misc/tm_'+loc+'.ltx').decode('cp1251')
+            section=re.search(r'^\['+task+r'\][^\n]*\n(.*?)(?=^\[|\Z)',ltx,re.M|re.S)
+            assert section and gives[0] in section[1]
+            if loc=='zaton': assert '10000' in section[1]
+if args.scripts:
+    with zipfile.ZipFile(args.scripts) as z:
+        for loc,topic,cond,act,item,*_ in families:
+            text=z.read('scripts/dialogs_'+loc+'.script').decode('cp1251')
+            fn=re.search(r'function '+act.split('.')[1]+r'\([^\n]*\n(.*?)\nend',text,re.S)
+            assert fn and 'dialogs.relocate_item_section_from_actor' in fn[1] and item in fn[1]
+        helper=z.read('scripts/dialogs.script').decode('cp1251')
+        fn=helper.rsplit('function relocate_item_section_from_actor(',1)[1].split('function actor_has_item',1)[0]
+        assert 'actor:transfer_item(actor:object(section), npc)' in fn
+        assert 'news_manager.relocate_item' in fn
+print('STOCK_SHARED_TURNIN_SOURCE_OK original Lua root action, actual NPC custody, once-only signed shared terminal and stock reward')

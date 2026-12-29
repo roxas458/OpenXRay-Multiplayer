@@ -100,6 +100,12 @@ bool host_source_admission_idle() noexcept;
 std::optional<pending_inventory::ReaderWorld> host_listener_outage_reader(const dropin_local::Manifest&) noexcept;
 bool host_listener_reopen_current(const dropin_local::Manifest&,pending_inventory::ReaderWorld,
     const std::vector<personal::Guid>& approved) noexcept;
+// Real route inverse cancelled before native callback/writer, independently
+// re-proven at fresh listener open. No destination or gameplay permit.
+bool host_cancelled_route_pending(const dropin_local::Manifest&) noexcept;
+bool host_cancelled_route_reopen_current(const dropin_local::Manifest&,const std::vector<personal::Guid>& approved) noexcept;
+void forget_cancelled_remote_route() noexcept;
+
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;

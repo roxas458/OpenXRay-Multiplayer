@@ -9,7 +9,7 @@ def ordered(s,*tokens):
         i=s.find(token,p);assert i>=0,token;p=i+len(token)
 A="adapters/openxray16/"
 proto=read("core/include/oxrmp/remote_native_gift.hpp")
-ordered(proto,"public_gear_row","Kind::echo","Kind::jacket","condition_float(row)","selectable_for","target.slot!=1","public_gear_row(*row)")
+ordered(proto,"public_gear_row","Kind::echo","Kind::jacket","condition_float(row)","selectable_for","target.slot!=1","public_equipment_row(*row)")
 script=read(A+"cop_host_credit_script.hpp")
 ordered(script,"outfit_ctor","outfit_registration","echo_ctor","echo_registration","gear_stats","213,243","279,759","15758,15788","15826,16299","16727,16854")
 ordered(script,"registration_statistics","lua_getupvalue","registred_items","plain(vm","gear_stats","lua_rawequal",
@@ -17,8 +17,8 @@ ordered(script,"registration_statistics","lua_getupvalue","registred_items","pla
         "registration_fn","registration_statistics","native_section_accessor(vm,*cls,*native)")
 stock=read(A+"host_ruck_transfer_source.inc")
 ordered(stock,"host_ruck_outfit(","float wear=1.f","condition_word(item.GetCondition())","condition_word(e->m_fCondition)")
-ordered(stock,"host_credit_recipe","public_gear_row","jacket_native::config","jacket_native::mesh_exists","echo_native::config","echo_native::world_loader_ready")
-ordered(stock,"host_credit_gear_placement","ItemFromSlot","eItemPlaceSlot")
+ordered(stock,"host_credit_recipe","public_equipment_row","jacket_native::config","jacket_native::mesh_exists","echo_native::config","echo_native::world_loader_ready")
+ordered(stock,"host_credit_gear_placement","eItemToRuck","ItemFromSlot","return !own","eItemPlaceSlot")
 ordered(stock,"host_credit_entity","condition_float","cop_equipment::ordinary(personal::Kind::jacket","cop_equipment::ordinary(personal::Kind::echo")
 ordered(stock,"prepare_host_supply_credit","host_credit_gear_placement","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster")
 ordered(stock,"spawn_host_gear","CALifeSimulator__spawn_item3","false","ID_to_entity","objects().object","FreeID","F_entity_Destroy",
@@ -26,12 +26,12 @@ ordered(stock,"spawn_host_gear","CALifeSimulator__spawn_item3","false","ID_to_en
 ordered(stock,"begin_host_supply_credit","spawn_host_gear","host_credit_entity","poll_host_supply_credit","host_ruck_outfit","host_ruck_echo","host_ruck_roster","host_ruck_same")
 assert "Process_spawn(" not in stock
 ruck=read(A+"managed_stock_ruck.hpp")
-ordered(ruck,"struct Pending","host_gear","checkout_world","host_gear","public_gear_row","pending_.emplace","begin_host_gear_withdrawal","host_gear_escrow_matches","host_gear","commit_host_gear_escrow","restore_withdrawal")
+ordered(ruck,"struct Pending","host_gear","checkout_world","host_gear","public_equipment_row","pending_.emplace","begin_host_gear_withdrawal","host_gear_escrow_matches","host_gear","commit_host_gear_escrow","restore_withdrawal")
 gift=read(A+"remote_gift_registry.inc")
-ordered(gift,"remote_host_gift_begin","rg::public_gear_row","prepare_host_supply_credit","begin_host_gear_withdrawal","host_gear_escrow_matches","begin_host_supply_credit","restore_withdrawal","S::pending",
+ordered(gift,"remote_host_gift_begin","rg::public_equipment_row","prepare_host_supply_credit","begin_host_gear_withdrawal","host_gear_escrow_matches","begin_host_supply_credit","restore_withdrawal","S::pending",
         "remote_host_gift_settle","host_gear_escrow_matches","poll_host_supply_credit","commit_host_gear_escrow","stock.capture","private_bag_edition","remote_host_gift_removed","note_host_gear_credit","remote_gift_party(false)","finish_host_supply_credit","S::applied")
 handoff=read(A+"managed_supply_checkpoint.hpp")
-ordered(handoff,"note_host_gear_credit","public_gear_row","jacket_expected_","echo_expected_","matches_captured_rows","snapshot_live","captured_=std::move")
+ordered(handoff,"note_host_gear_credit","public_equipment_row","matches_captured_rows","jacket_expected_","echo_expected_","snapshot_live","captured_=std::move")
 ap=argparse.ArgumentParser();ap.add_argument("--engine",type=Path);ap.add_argument("--scripts",type=Path);ap.add_argument("--configs",type=Path);args=ap.parse_args()
 if args.engine:
     eng=args.engine/"src/xrGame/alife_simulator_script.cpp"

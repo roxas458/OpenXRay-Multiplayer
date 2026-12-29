@@ -636,6 +636,41 @@ int main(){
         auto applied=idle;applied.status=na::Status::applied;CHECK(!hud::project(applied,&bag));
         auto unworn=idle;unworn.jacket_active=false;
         const auto c=hud::project(unworn,nullptr);CHECK(c&&c->arms==hud::Arms::unarmored);
+        // A genuine applied receipt can select a finite stock pose. An
+        // idle subscription, speculative debit, duplicate/foreign owner or
+        // old selected item must never animate a new action.
+        namespace ri=remote_native_inventory;
+        const auto now=hud::Clock::now();
+        auto before=unworn;before.capabilities=na::reload_pm_cap;
+        auto after=before;after.status=na::Status::applied;after.weapon.rounds=8;
+        after.weapon.reserve=2;after.weapon.reserves[0]=2;after.capabilities=na::flight_pm_cap;
+        const na::Request reload{ack,na::Verb::reload_pm,201};
+        const auto reload_receipt=ri::receipt(ack,201,after);
+        const auto recharge=hud::action_receipt(reload,reload_receipt,before,now);
+        CHECK(recharge&&recharge->kind==hud::ActionKind::reload&&recharge->before.rounds==3);
+        CHECK(hud::current(*recharge,ack,after.weapon,now)&&hud::same_action(*recharge,*recharge));
+        const auto finite=hud::project(after,nullptr,&*recharge);
+        CHECK(finite&&finite->action&&finite->action->ordinal==201);
+        CHECK(!hud::project(after,nullptr));
+        auto stale=after;stale.weapon.rounds=7;
+        CHECK(!hud::current(*recharge,ack,stale.weapon,now)&&!hud::project(stale,nullptr,&*recharge));
+        CHECK(!hud::current(*recharge,ack,after.weapon,now+hud::action_window));
+        auto foreign=ack;++foreign.scope.identity.birth;
+        CHECK(!hud::current(*recharge,foreign,after.weapon,now));
+        CHECK(!hud::action_receipt(reload,ri::receipt(ack,201,stale),before,now));
+        auto no_effect=after;no_effect.status=na::Status::denied;
+        CHECK(!hud::action_receipt(reload,ri::receipt(ack,201,no_effect),before,now));
+        CHECK(!hud::action_receipt({ack,na::Verb::subscribe,0},ri::receipt(ack,0,unworn),before,now));
+        before=after;before.status=na::Status::idle;
+        auto discharged=before;discharged.status=na::Status::applied;--discharged.weapon.rounds;
+        discharged.native_discharge=421;discharged.native_discharge_flight=true;
+        const na::Request shot{ack,na::Verb::fire_pm_flight,202};
+        const auto fire=hud::action_receipt(shot,ri::receipt(ack,202,discharged),before,now);
+        CHECK(fire&&fire->kind==hud::ActionKind::discharge&&!hud::same_action(*fire,*recharge));
+        discharged.native_discharge_flight=false;
+        CHECK(hud::action_receipt(shot,ri::receipt(ack,202,discharged),before,now));
+        discharged.native_discharge=0;
+        CHECK(!hud::action_receipt(shot,ri::receipt(ack,202,discharged),before,now));
     }
     auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
@@ -756,11 +791,20 @@ int main(){
         for(const auto& spec:nw::private_specs){
             auto state=personal::managed_starter();
             personal::Item row{63,personal::Kind::weapon,1,1000,1};
-            row.native_weapon=nw::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+            row.native_weapon=nw::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,std::uint8_t(spec.mode_count-1),false};
             CHECK(personal::exact_pm_condition(row,.8f));state.items.push_back(row);
-            auto view=rb::project(state,2.f);CHECK(view&&rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
-            view->hand=row.id;CHECK(!rg::selectable_for(*view,row.id,guest_target));
-            view->hand=0;view->rows.back().native_weapon->addons=1;CHECK(!rg::selectable_for(*view,row.id,guest_target));
+            auto view=rb::project(state,2.f);CHECK(view&&rg::selectable_for(*view,row.id,guest_target)&&rg::selectable_for(*view,row.id,host_target));
+            auto received=row;received.id=1;CHECK(rg::matches_public_carrier(row,received));
+            received.rounds=0;CHECK(!rg::matches_public_carrier(row,received));received=row;
+            CHECK(personal::exact_pm_condition(received,.81f)&&!rg::matches_public_carrier(row,received));
+            view->hand=row.id;CHECK(!rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
+            view->hand=0;
+            if(spec.mode_count>1){
+                view->rows.back().native_weapon->fire_mode=0;
+                CHECK(rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
+                view->rows.back().native_weapon->fire_mode=std::uint8_t(spec.mode_count-1);
+            }
+            view->rows.back().native_weapon->addons=1;CHECK(!rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
             view->rows.back().native_weapon->addons=0;view->rows.back().condition_bits.reset();CHECK(!rg::selectable_for(*view,row.id,guest_target));
         }
         for(const auto ammo:nw::private_cartridges){
@@ -777,7 +821,10 @@ int main(){
             CHECK(personal::exact_pm_condition(state.items.front(),1.f));
             const auto view=rb::project(state,2.f);CHECK(view);
             CHECK(rg::selectable_for(*view,1,guest_target)&&rg::selectable_for(*view,2,guest_target));
-            CHECK(!rg::selectable_for(*view,1,host_target)&&rg::selectable_for(*view,2,host_target));
+            CHECK(rg::selectable_for(*view,1,host_target)&&rg::selectable_for(*view,2,host_target));
+            auto public_pm=view->rows[0];public_pm.kind=personal::Kind::weapon;
+            public_pm.native_weapon=nw::Record{nw::Section::pm,nw::Family::pistol,nw::Slot::sidearm,nw::Ammo::fmj9x18,8,0,0,false};
+            CHECK(rg::matches_public_carrier(view->rows[0],public_pm));
             const auto& legacy=view->rows[1];auto public_box=legacy;
             public_box.kind=personal::Kind::ammo;public_box.native_ammo=nw::Ammo::fmj9x18;public_box.id=17;
             CHECK(rg::matches_public_ammo(legacy,public_box));

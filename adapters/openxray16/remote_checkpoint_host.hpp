@@ -80,6 +80,7 @@ class HostTransfer final {
         return source_current()&&party_rollback::host_source_admission_idle()&&party_rollback::native_custody_clear();
     }
     void close(HostState result)noexcept{
+        if(result!=HostState::waiting_resume)party_rollback::forget_cancelled_remote_route();
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
         startup_.clear();
 #endif
@@ -151,6 +152,12 @@ class HostTransfer final {
         try{
             if(!resume_)return false;
             if(bootstrap::newer(actual.base,resume_->previous.base))return true;
+            // An intentional pre-writer route retirement also makes pump
+            // fail, but it MUST use the stronger original capture witness.
+            // Never fall back to ordinary outage continuity if it disagrees.
+            if(party_rollback::host_cancelled_route_pending(actual))
+                return dropin_local::same(actual,resume_->previous)&&
+                    party_rollback::host_cancelled_route_reopen_current(actual,resume_->approved);
             return resume_->same_reader&&dropin_local::same(actual,resume_->previous)&&
                 party_rollback::host_listener_reopen_current(actual,*resume_->same_reader,resume_->approved);
         }catch(...){return false;}
@@ -207,6 +214,7 @@ public:
     // this continuation. No preference survives process exit or new world.
     void scene_lost()noexcept{
         if(resume_)resume_->same_reader.reset(); // an actual stock scene loss always requires a newer writer
+        party_rollback::forget_cancelled_remote_route();
         if(state_==HostState::waiting_resume)return;
         if(resume_&&party_rollback::menu_host_package_requested())suspend();
         else stop();
@@ -328,6 +336,7 @@ public:
                     if(resuming_)suspend();else close(HostState::refused);return;
                 }
                 verified_image_.reset(); // the attached listener now owns the exact immutable bytes
+                party_rollback::forget_cancelled_remote_route();
                 state_=HostState::offering;checked_=Clock::now();checking_deadline_={};next_admission_check_={};remember_resume_plan();resuming_=false;
             }
             if(state_==HostState::offering){

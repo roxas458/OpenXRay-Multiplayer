@@ -91,7 +91,7 @@ assert 'ini.r_line(' in check and 'original_surge_task::fingerprint' in check
 assert 'previous.compare(key)>=0' in check and "canonical.push_back('\\0')" in check
 
 assert 'std::array<std::optional<bool>,monster_files.size()> files' in n
-assert 'field(vm,storage,"ini_filename",monster_files[rule.file].config)' in n
+assert 'field(vm,storage,"ini_filename",file->config)' in n
 assert 'monster_named_line' in n and 'frame.currentline==monster_named_line' in n
 assert 'monster_mob_jump' in n and '"dist_to_actor_le","xr_conditions.script",102,108' in n
 for actual in ('CTushkano','CBurer','CSnork','CChimera','CPseudoGigant','CController','CAI_Dog'):assert 'typeid('+actual+')' in n,actual
@@ -388,3 +388,116 @@ assert not admissible(['+stolen','-found'],['+found'],'',{'stolen','found'},True
 assert not admissible(['+stolen'],['+found'],'',set(),True,True)
 assert not admissible([],['+progress'],'next',set(),True,False)
 print('PASS: 22 original source-state triggers: 11 flags-only rows and 11 exact latched stock squad actions, current native guest cohort (source only)')
+
+# Actual original CAI_Stalker motivation-binder active walker route.
+stalker=r('adapters/openxray16/stock_story_stalker_data.inc')
+assert 'std::array<MonsterFile,9> stalker_files' in stalker
+assert 'std::array<MonsterAnchor,101> stalker_anchors' in stalker
+assert 'std::array<MonsterSection,165> stalker_sections' in stalker
+for want in ['#include "stock_story_stalker_data.inc"','stalker_rule','encounter_file','stalker_next']:
+ assert want in s,want
+for want in ['frame.currentline!=579','frame.linedefined!=547','frame.lastlinedefined!=585',
+ 'frame.currentline!=366','frame.linedefined!=354','frame.lastlinedefined!=469',
+ 'stalker_anchors','stalker_sections','local_at(vm,frames->update,"object")',
+ 'local_at(vm,frames->update,"st")','local_at(vm,frames->update,"switched")',
+ 'local_at(vm,frames->binder,"object")','typeid(npc)==typeid(CAI_Stalker)',
+ 'g_object_factory->OXRMP_MatchesScriptPair','"CAI_Stalker","se_stalker.se_stalker","script_stalker"',
+ 'stalker_xr_motivator','stalker_xr_walker','stalker_se_stalker',
+ 'stalker_underpass_general','cop_cover_callback("xr_walker","set_scheme","xr_walker.script",171,202)',
+ 'cop_cover_callback("xr_motivator","update_logic","xr_motivator.script",547,585)',
+ 'dynamic_cast<CAI_Stalker*>(&script_zone->object())',
+ 'source->birth(monster,stalker)','again->birth(monster,stalker)==birth']:
+ assert want in n,want
+# Reconstruct all explicitly reviewed route metadata from the actual
+# original mounted sources, not a copied generated list. Every admitted
+# row is pure presence→walker, with one destination even for alternatives.
+if args.private_input:
+ paths=('evac/pri_a28_arch_zombied','evac/pri_a28_base_zombied','evac/pri_a28_shop_zombied',
+        'jupiter/jup_b47_merc','pripyat/pri_b306_logic','underpass/pas_b400_elevator',
+        'underpass/pas_b400_track','underpass/pas_b400_way','zaton/zat_b104_zombied_logic')
+ def stamp(blob):
+  v=0xcbf29ce484222325
+  for b in blob:v=(v^b)*1099511628211&0xffffffffffffffff
+  return v
+ def pin(blob):
+  return '{'+str(len(blob))+',{{'+','.join(f'0x{x:02x}' for x in hashlib.sha1(blob).digest())+'}},UINT64_C(0x'+f'{stamp(blob):016x}'+')}'
+ def all_sections(source,own,parents):
+  active=None
+  for line in source.decode('cp1251').splitlines():
+   line=line.split(';',1)[0].strip()
+   if not line or line.startswith('#'):continue
+   if line.startswith('['):
+    active,tail=line[1:].split(']',1)
+    own.setdefault(active,{})
+    parents[active]=[x.strip() for x in tail[1:].split(',')] if tail.startswith(':') else []
+   elif active and '=' in line:
+    key,value=line.split('=',1);own[active][key.strip()]=''.join(value.split())
+ def merged(name,own,parents,trail=()):
+  assert name not in trail,name
+  out={}
+  for parent in parents[name]:out.update(merged(parent,own,parents,trail+(name,)))
+  out.update(own[name]);return out
+ expected_anchors=set();expected_sections=set()
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  parent=archive.read('configs/scripts/underpass/pas_b400_general.ltx')
+  assert 'Pin stalker_underpass_general'+pin(parent) in stalker
+  for i,rel in enumerate(paths):
+   raw=archive.read('configs/scripts/'+rel+'.ltx')
+   level='jupiter_underground' if rel.startswith('underpass/') else 'pripyat' if rel.startswith('evac/') else rel.split('/')[0]
+   assert '{"'+level+'","scripts'+chr(92)*2+rel.replace('/',chr(92)*2)+'.ltx",7,'+pin(raw)+'}' in stalker
+   own={};parents={}
+   if rel.startswith('underpass/'):
+    assert raw.decode('cp1251').splitlines()[0]=='#include "pas_b400_general.ltx"'
+    all_sections(parent,own,parents)
+   all_sections(raw,own,parents)
+   touched=set()
+   for section in own:
+    if not section.startswith('walker@') or section.endswith('_def'):continue
+    values=merged(section,own,parents)
+    logic=sum(bool(re.fullmatch(r'on_(actor_dist_(?:le|ge)(?:_nvis)?|signal|info|timer|game_timer|actor_(?:not_)?in_zone|actor_inside|actor_outside|npc_(?:not_)?in_zone)\d*',key)) for key in values)
+    for key,value in values.items():
+     if not (re.fullmatch(r'on_actor_dist_le_nvis\d*',key) and re.fullmatch(r'\d+\|walker@\w+',value) or
+             re.fullmatch(r'on_actor_in_zone\d*',key) and re.fullmatch(r'\w+\|walker@\w+',value) or
+             re.fullmatch(r'on_info\d*',key) and re.fullmatch(r'(?:\{(?:(?:[=!]actor_in_zone\(\w+\)|[=!]dist_to_actor_le\(\d+\))){1,2}\}walker@\w+,?){1,2}',value)):continue
+     dst=re.findall(r'walker@\w+',value)
+     if len(set(dst))!=1 or any(int(v)>16 for v in re.findall(r'dist_to_actor_le\((\d+)\)',value)):continue
+     expected_anchors.add((str(i),section,key,str(len(values)),str(logic),f'0x{stamp(value.encode("ascii")):016x}'))
+     touched.update([section,dst[0]])
+   for section in touched:
+    values=merged(section,own,parents)
+    # No quoted values/empty fields, exactly matching pinned native
+    # r_line canonical ordering and its original whitespace handling.
+    assert 0<len(values)<=24 and all(v and '"' not in v and len(v)<=1024 for v in values.values()),section
+    canonical=b''.join(k.encode('ascii')+b'\0'+values[k].encode('ascii')+b'\0' for k in sorted(values))
+    assert len(canonical)<=8192
+    expected_sections.add((str(i),section,str(len(values)),f'0x{stamp(canonical):016x}'))
+  actual_anchors=set(re.findall(r'\{monster_files\.size\(\)\+(\d+),"([^"]+)","([^"]+)",(\d+),(\d+),UINT64_C\((0x[0-9a-f]+)\)\}',stalker))
+  actual_sections=set(re.findall(r'\{monster_files\.size\(\)\+(\d+),"([^"]+)",(\d+),UINT64_C\((0x[0-9a-f]+)\)\}',stalker))
+  assert len(expected_anchors)==101 and expected_anchors==actual_anchors,(expected_anchors-actual_anchors,actual_anchors-expected_anchors)
+  assert len(expected_sections)==165 and expected_sections==actual_sections
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  for name in ('xr_motivator','xr_walker','bind_stalker','se_stalker'):
+   raw=archive.read('scripts/'+name+'.script')
+   assert 'Pin stalker_'+name+pin(raw) in stalker,name
+  motivator=archive.read('scripts/xr_motivator.script').decode('cp1251').splitlines()
+  assert motivator[353].startswith('function motivator_binder:update(') and motivator[468].strip()=='end'
+  assert motivator[365].strip()=='update_logic(object)'
+  assert motivator[546]=='function update_logic(object)' and motivator[584].strip()=='end'
+  assert motivator[578].strip()=='xr_logic.try_switch_to_another_section(object, st[st.active_scheme], actor)'
+  assert motivator[563].strip().startswith('if  not xr_logic.try_switch_to_another_section(object, st_combat, actor)')
+  walk=archive.read('scripts/xr_walker.script').decode('cp1251').splitlines()
+  assert walk[170].startswith('function set_scheme(') and walk[201].strip()=='end'
+  assert 'cfg_get_switch_conditions(ini, section, npc)' in walk[175]
+  bind=archive.read('scripts/bind_stalker.script').decode('cp1251').splitlines()
+  assert bind[1].strip()=='xr_motivator.AddToMotivator(obj)' and 'npc:bind_object(this.motivator_binder(npc))' in motivator[531]
+  registration=archive.read('scripts/class_registrator.script').decode('cp1251')
+  assert re.search(r'cs_register\s*\(object_factory,\s*"CAI_Stalker",\s*"se_stalker.se_stalker",\s*"AI_STL_S",\s*"script_stalker"\)',registration)
+ print('PRIVATE_COP_STALKER_ROUTE_ORACLE_OK 101 authored pure walker rows; 165 exact merged source/destination sections; 9 original maps/files and included parent')
+if (engine/'xrGame/ai/stalker/ai_stalker.h').is_file():
+ stalker_file=(engine/'xrGame/ai/stalker/ai_stalker.h').read_text(encoding="utf-8-sig")
+ assert re.search(r'class\s+CAI_Stalker\s*:\s*public\s+CCustomMonster',stalker_file)
+ assert 'bool Alive() const;' in (engine/'xrGame/script_game_object.h').read_text(encoding="utf-8-sig")
+ assert '.def("alive", &CScriptGameObject::Alive)' in (engine/'xrGame/script_game_object_script2.cpp').read_text()
+ assert 'ADD(CAI_Stalker, CSE_ALifeHumanStalker, CLSID_AI_STALKER' in (engine/'xrServerEntities/object_factory_register.cpp').read_text()
+assert 'out.rows.front().next!=next' in s
+print('PINNED_ORIGINAL_STALKER_ROUTE_SOURCE_OK original active motivator only, pure current route, same complete native party and original stock transition')

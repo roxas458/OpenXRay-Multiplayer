@@ -62,6 +62,8 @@ public:
     // First-eye movement is a read-only original clip selected from the
     // actual acknowledged body. These local action edges can only suppress
     // that display, not produce a movement/animation receipt.
+    bool held_hud_presentation()const noexcept{return focused_&&armed_&&last_&&!pending_jump_&&
+        !keys_[jump]&&!keys_[sprint]&&!sprint_latched_;}
     bool ordinary_hud_presentation()const noexcept{return focused_&&armed_&&last_&&!pending_jump_&&
         !keys_[precision]&&!keys_[jump]&&!keys_[sprint]&&!sprint_latched_;}
     bool idle_presentation()const noexcept{return focused_&&armed_&&last_&&!pending_jump_&&

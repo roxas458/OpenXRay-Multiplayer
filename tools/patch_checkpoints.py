@@ -228,6 +228,11 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             return;
         }''')
     change(u,'        new_game(game_name);','        if (!new_only) oxrmp::party_rollback::reject_native_create_fallback();\n        new_game(game_name);')
+    # Same-reader reconnect is not legal while the original stock simulator
+    # already owns a departure, even if the current request is rejected
+    # before the adapter's own route-entry flag. Read-only stock witness.
+    change('alife_update_manager.h','    bool change_level(NET_Packet& net_packet);',
+        '    bool change_level(NET_Packet& net_packet);\n    bool OXRMP_ChangingLevel() const noexcept { return m_changing_level; }')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
     change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
     change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;\n    if (!oxrmp::checkpoints::after_native_route_callback()) return false;')

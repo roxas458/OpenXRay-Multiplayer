@@ -45,3 +45,51 @@ order(closed,'verified_arrival_member(', 'actual.reader.scene==source_.reader.re
 order(rb,'bool publish_local()', 'dropin_local::publish', 'carry_first_receipt(', 'menu_loaded_group_scope()', 'Capture::carry_closed_first(', 'r.package=*m')
 assert 'if(fresh.receipt)return {}' not in rb, 'absent first enrollment cannot indefinitely block original travel'
 print('REMOTE_ACTIVE_TRAVEL_SOURCE_OK actual exact native private Handoff capture, real stock route/writer, immutable same-campaign destination and fresh authenticated reconnect')
+
+# A remote group may be physically retired yet the local freeze / stock
+# route entry vetoes before native change_level runs. Preserve that exact
+# already captured source only in this pre-entry path. Scene teardown,
+# changed ordinary writer, or an entered callback/writer cannot revive it.
+order(route,'void release_fence()', 'private_route_native::cancel_before_writer(!s.native_started)', 'native::sync_thaw_travel()', 's.native_started=false')
+order(route,'if(!freeze(peers)){private_route_native::cancel_before_writer(true)', 'begin_travel(private_route_native::remote_menu_carry())', 's.unaccompanied=true;s.replaying=true')
+order(route,'bool begin_native_route(', 'if(s.native_started || !confirmed_route(p))return false;', 's.native_started=true', 'bool after_native_route_callback()')
+order(route,'void travel_outcome(bool ok)', 'private_route_native::departed(ok)', 'if(s.unaccompanied)', 'if(!ok){release_fence()')
+order(private,'void cancel_before_writer(bool untouched_native=false)', 'if(untouched_native&&remote_group)',
+      'remember_cancelled_remote_route(std::move(remote_group))', 'else remote_group.reset()')
+assert private.count('remember_cancelled_remote_route(')==1
+order(rb,'struct CancelledRemoteRoute','std::unique_ptr<remote_live_group_save::Travel> exact','std::optional<CancelledRemoteRoute> cancelled_remote_route','void fence_local(', 'cancelled_remote_route.reset()')
+order(rb,'bool host_cancelled_route_reopen_current(', 'dropin_local::same(cancelled_remote_route->package,actual)', 'host_listener_reopen_current(actual,before,approved)',
+      'load_closed_checkpoint(actual.target,actual.campaign,route.source().key,approved)', 'detached_remote_checkpoint(route.source())',
+      'group.status==personal::Status::restored&&detached', 'route.cancelled_source_current(cancelled_remote_route->package,actual,native_reader_world(),owner,transfer,approved,group.members,*detached)')
+order(rb,'void remember_cancelled_remote_route(', 'sim->OXRMP_ChangingLevel()', 'r.proof->base==r.package->base', 'source_reader_current(native_reader_world())',
+      'private_owner_retired()', 'r.package->base.epoch!=source.world.epoch', 'r.package->base.receipt!=source.key.receipt',
+      'cancelled_remote_route.emplace(CancelledRemoteRoute{*r.package,std::move(exact)})')
+# The release path records the value capture BEFORE thaw. The actual
+# no-guests witness rejects travel_frozen, so it must run when reattaching,
+# not while escrow is retained inside cancellation.
+remember=rb[rb.index('void remember_cancelled_remote_route('):rb.index('std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(')]
+assert 'native::remote_load_no_guests()' not in remember
+order(rb,'host_listener_outage_reader(const dropin_local::Manifest& exact)', 'sim->OXRMP_ChangingLevel()', 'host_live_package_proof()')
+order(rb,'capture_remote_travel(', 'sim->OXRMP_ChangingLevel()', 'host_live_package_proof()', 'native::fence_dropin_base()')
+patch=(r/'tools/patch_checkpoints.py').read_text()
+assert 'bool OXRMP_ChangingLevel() const noexcept { return m_changing_level; }' in patch
+order(patch, 'route_entry=', 'if (m_changing_level)', 'begin_native_route(net_packet)')
+
+order(cap,'bool cancelled_source_current(', 'attempted_||sealed_||first_', 'same_listener_reader(previous,before,actual,read)',
+      'owner==owner_', 'transfer!=transfer_', 'previous.base.epoch!=source_.world.epoch',
+      'same_checkpoint(key,source_.key)', 'std::includes(approved_', 'same_members(group,source_.original)',
+      'same_images(source_,images_,retired)', 'first_receipt_current()', 'std::binary_search(approved.begin(),approved.end(),member.key.player())')
+order(host,'bool returning_source_ready(', 'bootstrap::newer(actual.base,resume_->previous.base)',
+      'host_cancelled_route_pending(actual)', 'host_cancelled_route_reopen_current(actual,resume_->approved)',
+      'resume_->same_reader&&dropin_local::same(actual,resume_->previous)')
+order(host,'void scene_lost()', 'forget_cancelled_remote_route()', 'if(state_==HostState::waiting_resume)return;')
+order(host,'if(resuming_&&!returning_source_ready(*source_))return;', 'fresh_session()', 'publish_remote_checkpoint_listener',
+      'verified_image_.reset(); // the attached listener now owns', 'forget_cancelled_remote_route()')
+fixture=(r/'tests/pending_inventory_actions.cpp').read_text()
+for expected in ('route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,parts)',
+                 'route.cancelled_source_current(*same_package,other_writer,reader', 'route.cancelled_source_current(*same_package,*same_package,{reader.scene,reader.load+1}',
+                 'route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,changed_bags)',
+                 'route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,approved,*initial,removed)',
+                 'route.cancelled_source_current(*same_package,*same_package,reader,owner,transfer,revoked', 'route.seal_arrival(native_arrival_writer::Proof{}'):
+    assert expected in fixture, expected
+print('REMOTE_CANCELLED_PREWRITER_ROUTE_SOURCE_OK exact same source reader, retired native Handoffs, original approved cohort, no stale destination or role; explicit new attach only')

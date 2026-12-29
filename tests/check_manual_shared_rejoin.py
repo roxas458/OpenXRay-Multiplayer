@@ -23,7 +23,7 @@ def text(name): return (root/'adapters/openxray16'/name).read_text(encoding='utf
 # already been patched. Only a temporary source tree is populated; no build.
 PIN='e973013044fd9afcfa4eb214a811988d14b71a0d'
 files=('GamePersistent.cpp','ui/UIInventoryUtilities.cpp','alife_storage_manager.h','alife_storage_manager.cpp',
-       'alife_update_manager.cpp','game_sv_single.cpp','Level_network_messages.cpp','Level.cpp','Level_network.cpp',
+       'alife_update_manager.h','alife_update_manager.cpp','game_sv_single.cpp','Level_network_messages.cpp','Level.cpp','Level_network.cpp',
        'xrServer.h','xrServer.cpp','xrServer_sls_clear.cpp','xrServer_Disconnect.cpp','xrServer_CL_disconnect.cpp',
        'xrServer_CL_connect.cpp','alife_simulator_base.cpp','console_commands.cpp')
 with tempfile.TemporaryDirectory(prefix='oxrmp-manual-shared-load-source-') as name:
@@ -45,7 +45,23 @@ with tempfile.TemporaryDirectory(prefix='oxrmp-manual-shared-load-source-') as n
     console=checkpoint[stockdir/'console_commands.cpp'].decode()
     server=patched[stockdir/'game_sv_single.cpp'].decode()
     messages=checkpoint[stockdir/'Level_network_messages.cpp'].decode()
+    route_header=checkpoint[stockdir/'alife_update_manager.h'].decode().replace('\r\n','\n')
+    route_stock=checkpoint[stockdir/'alife_update_manager.cpp'].decode().replace('\r\n','\n')
 
+# The read-only same-reader reconnect guard observes the ORIGINAL stock
+# simulator flag, not a local route bookkeeping bit. Verify that the exact
+# pinned declaration and patched change_level preserve the stock ordering.
+ordered(route_header,'bool m_changing_level;','bool change_level(NET_Packet& net_packet);',
+        'bool OXRMP_ChangingLevel() const noexcept { return m_changing_level; }')
+assert route_header.count('OXRMP_ChangingLevel()')==1
+ordered(route_stock,'bool CALifeUpdateManager::change_level(NET_Packet& net_packet)',
+        'if (m_changing_level)', 'return (false);',
+        'if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;',
+        'funct(&net_packet);','if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;',
+        'if (!oxrmp::checkpoints::after_native_route_callback()) return false;',
+        'm_changing_level = true;', 'oxrmp::checkpoints::begin_arrival_witness(autoave_name)',
+        'oxrmp::checkpoints::finish_arrival_witness(coop_saved)', 'm_changing_level=false;')
+print('STOCK_ROUTE_DEPARTURE_FLAG_SOURCE_OK read-only original simulator flag, unchanged route entry/writer order')
 quick=source[source.index('if (E == eQuickLoad)'):source.index('if (E == eDemoStart)')]
 ordered(quick,'engine_before(', 'const bool party_event=', 'if (!party_event)', 'manual_load_requested(', 'ordinary_load_begin()',
         'Level().remove_objects()', 'game->restart_simulator(saved_name)', 'manual_load_event_ended()')

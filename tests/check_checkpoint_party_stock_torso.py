@@ -18,8 +18,8 @@ ordered(capture,"native_owner().visit_visuals(","stock_party_gait::observe(","ma
 ordered(core,"struct Source","party_gait::Torso torso","party_gait::valid(s.torso)","s.torso.hold!=party_gait::Hold::unknown","s.gear->stock.kind","party_gait::valid(s.torso)","f.stamps[n].torso","nc::Kind::idle","static_assert(header+32","d[2]==5","const bool torso_wire","torso_wire?5","party_gait::pack(s.torso)","const bool torso_wire=d[2]>=5","party_gait::unpack","canonical.size()!=n-32","stamp.torso.hold!=party_gait::Hold::unknown","!nc::match(p.gear","stamp.torso={}")
 assert "source.torso" in endpoint
 ordered(render,"class Mesh","party_torso_","bool play_party_torso","stock_party_gait::resolve_torso","observed_.active_parts()","void retire_party_torso","void place(","party_gait::Torso torso","torso_changed","play_party_torso","retire_party_torso","party_torso_=torso","void update_companions","stamp->second.torso")
-assert "capability=0x4f43504fu" in read("core/include/oxrmp/checkpoint_transfer.hpp")
-assert '"OXRMP-REMOTE-MEMBER-OCPO-v1"' in read("core/src/remote_member_auth.cpp")
+assert "capability=0x4f435050u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
+assert '"OXRMP-REMOTE-MEMBER-OCPP-v1"' in read("core/src/remote_member_auth.cpp")
 fixture=read("tests/native_guest_motion_input.cpp")
 ordered(fixture,"auto torso_frame=gait_frame","torso_frame.stamps[0].torso","torso_bytes[2]==5","rp::wire::decode(torso_bytes.data()","!rp::valid(wrong_torso)","torso_mirror.apply(torso_frame","withdrawn_torso.stamps[0].torso","torso_mirror.apply(withdrawn_torso")
 print("CHECKPOINT_PARTY_STOCK_TORSO_SOURCE_OK actual exact custody/rig hold witness, disjoint local paid action; bounded OG5")

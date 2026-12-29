@@ -11,7 +11,8 @@ def hooks(actor, game_object):
     actor = edit(actor, include, include + b'\n#include "ground_loot_hooks.hpp"')
     game_object = edit(game_object, include, include + b'\n#include "ground_loot_hooks.hpp"')
     take = b'            inventory().Take(_GO, false, true);'
-    actor = edit(actor, take, take + b'\n            oxrmp::ground_native::gone(id);')
+    actor = edit(actor, take, b'            if (type == GE_OWNERSHIP_TAKE) oxrmp::ground_native::stock_host_credit_place_ruck(*this, *_GO);\n' +
+                 take + b'\n            oxrmp::ground_native::gone(id);')
     # After the successful DropItem and optional stock MoveTo. Must not report
     # a failed CanTakeItem reject, GE_TRADE_SELL, disposal, or somebody else's drop.
     tail = b'        }\n\n        if (!just_before_destroy)\n            SelectBestWeapon(Obj);'
@@ -67,4 +68,13 @@ def box_ui(ENGINE, prior):
     if b.count(include)!=1 or b.count(taken)!=1: raise SystemExit('Unexpected stock quest box callback context')
     b=b.replace(include,include+bnl+b'#include "ground_loot_hooks.hpp"',1)
     b=b.replace(taken,taken+bnl+b'            oxrmp::stock_quest_pickup::box_taken(*this,GO);',1)
-    return {file:data,header:h,simulator:s,box:b}
+    # The stock weapon CSE constructor leaves these transient fields
+    # uninitialized; STATE-only public creation does not deserialize them.
+    # Deterministic native defaults are required for exact ordinary stock
+    # custody and never alter any authored item/gameplay parameter.
+    cse=ENGINE/'src/xrServerEntities/xrServer_Objects_ALife_Items.cpp'
+    c=prior.get(cse,cse.read_bytes());cnl=b"\r\n" if b"\r\n" in c else b"\n"
+    init=b'CSE_ALifeItemWeapon::CSE_ALifeItemWeapon(LPCSTR caSection) : CSE_ALifeItem(caSection)'+cnl+b'{'
+    if c.count(init)!=1:raise SystemExit('Unexpected stock carrier constructor context')
+    c=c.replace(init,init+cnl+b'    timestamp = 0;'+cnl+b'    m_dwAmmoAvailable = 0;'+cnl+b'    m_bZoom = 0;',1)
+    return {file:data,header:h,simulator:s,box:b,cse:c}

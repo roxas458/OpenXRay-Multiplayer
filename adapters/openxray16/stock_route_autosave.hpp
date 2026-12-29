@@ -6,6 +6,8 @@
 #include <string>
 #include <string_view>
 class CGameObject;
+class CActor;
+namespace oxrmp { namespace guest_story { struct Scope; } namespace native_guest_dialogue { class Accepted; } namespace personal { class Binding; } }
 class CDialogScriptHelper;
 class CPhraseDialog;
 
@@ -35,6 +37,40 @@ inline const Rule* find(std::string_view topic,std::string_view phrase)noexcept{
     for(const auto& r:rules)if(r.topic==topic&&r.phrase==phrase)return &r;
     return nullptr;
 }
+// The free Pripyat -> Jupiter guide has one deterministic original
+// terminal NPC response, no fee or guest-local inventory effect. All
+// paid branches and Zulus retain the host path until their own native
+// payment/cutscene settlement can cross owner retirement.
+inline constexpr std::string_view remote_topic="jup_b43_stalker_assistant_guide_to_jupiter";
+inline constexpr std::string_view remote_flag="jup_b43_teleport_actor_from_pripyat_to_jupiter";
+inline constexpr std::string_view remote_reply="111";
+inline constexpr std::string_view remote_known="pri_a16_stalker_guide_met";
+inline constexpr std::string_view route_profile="jup_b43_stalker_assistant";
+// Native owner-only. No network receiver supplies topic, callbacks, flags,
+// save name or route destination. The ordinary original stock UI remains.
+bool remote_available(const CGameObject&)noexcept;
+bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&)noexcept;
+void tick_remote()noexcept;
+bool remote_capture_required()noexcept;
+void observe_remote_capture(const personal::Binding&)noexcept;
+bool remote_capture_ready()noexcept;
+void confirm_remote_retirement()noexcept;
+// Entire route is synchronous after the authenticated visitor unwinds.
+// A proved old role can be retired ONLY by the exact stock writer. A
+// stale member, absent capture, old serial, or failed common save is not
+// permission to run the original subsequent NPC helper.
+class RemoteEscrow final {
+    enum class Phase {selected,captured,retired,consumed,failed};
+    Phase phase_{Phase::selected};
+public:
+    void capture()noexcept {phase_=phase_==Phase::selected?Phase::captured:Phase::failed;}
+    void retire()noexcept {phase_=phase_==Phase::captured?Phase::retired:Phase::failed;}
+    bool captured()const noexcept{return phase_==Phase::captured;}
+    bool consume(bool exact_save,bool exact_scene)noexcept {
+        if(phase_!=Phase::retired||!exact_save||!exact_scene){phase_=Phase::failed;return false;}
+        phase_=Phase::consumed;return true;
+    }
+};
 // The only proof of completion is a *new* matching successful original
 // common writer feedback during this actual native Action call. An already
 // existing save, older feedback, missing save, wrong slot or re-entry is

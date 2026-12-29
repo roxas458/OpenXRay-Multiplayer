@@ -8,7 +8,7 @@ def ordered(source,*keys):
     for k in keys:p=source.index(k,p)+len(k)
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert '(d.item_payment&&d.kind!=Kind::finish)' in model and 'compound&&(story||d.kind==Kind::grant||d.symbolic_effect||' in model
-assert 'inflight_->before.definition.item_payment&&!handoff_ready(r)' in model and '*base==bags&&transition' in model
+assert '(inflight_->before.definition.item_payment||inflight_->shared_host_item)&&!handoff_ready(r)' in model and '*base==bags&&transition' in model
 assert '((b.definition.outcome_source||b.definition.conjunction_source)&&!inflight_->progress_confirmed)' in model
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
 assert '(!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))' in graph
@@ -26,7 +26,9 @@ ordered(execute,'gate().handoff_ready(receipt)','exact_handoff_action','gate().p
 assert execute.count('SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)')==1
 poll=native[native.index('bool waiting_handoff_output_queue('):native.index('bool conversation_update_managed(')]
 assert '(!old.definition.outcome_source&&!old.definition.conjunction_source)' in poll
-ordered(poll,'managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','handoff_outputs_preflight','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish')
+personal=poll[poll.index('const auto checked=handoff()->remote?'):]
+assert 'gate().claim_shared_handoff' in poll
+ordered(personal,'managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','handoff_outputs_preflight','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish')
 fixture=read('tests/typed_stock_quest.cpp')
 for phrase in ('group_handoff_paid','group_handoff_frame','group_handoff_receipt','group_handoff_partial','group_handoff_no_credit','group_handoff_progress'):
     assert phrase in fixture,phrase

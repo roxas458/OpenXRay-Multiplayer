@@ -54,6 +54,27 @@ inline bool public_gear_row(const personal::Item& row)noexcept{
     return row.kind==personal::Kind::jacket&&(!row.native_outfit||*row.native_outfit==personal::OutfitSection::sunrise)&&
         (row.condition_bits?personal::condition_float(row).has_value():!row.native_outfit&&row.condition==1000);
 }
+// Only a passive native game's authored initial mode can cross the
+// stock spawn STATE. A different live mode is UPDATE-only (and that
+// packet would quantize exact wear); never invent an alternate mode.
+inline bool public_carrier_row(const personal::Item& row)noexcept{
+    if(!personal::weapon_kind(row.kind)||!private_stock_row(row))return false;
+    if(row.kind==personal::Kind::pm)return true; // historical stock PM
+    const auto* stock=native_weapon::private_spec(row.native_weapon->section);
+    return stock&&row.native_weapon->fire_mode==stock->mode_count-1;
+}
+inline bool matches_public_carrier(const personal::Item& wanted,const personal::Item& actual)noexcept{
+    if(!public_carrier_row(wanted)||!public_carrier_row(actual)||actual.kind!=personal::Kind::weapon||
+       wanted.rounds!=actual.rounds)return false;
+    const auto a=personal::condition_float(wanted),b=personal::condition_value(actual);
+    if(!a||!b||personal::condition_word(*a)!=personal::condition_word(*b))return false;
+    if(wanted.native_weapon)return wanted.native_weapon==actual.native_weapon;
+    const auto& w=*actual.native_weapon;
+    return wanted.kind==personal::Kind::pm&&w.section==native_weapon::Section::pm&&w.capacity==8&&w.fire_mode==0;
+}
+inline bool public_equipment_row(const personal::Item& row)noexcept{
+    return public_gear_row(row)||public_carrier_row(row);
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(!rb::valid(image)||row==image.rows.end())return false;
@@ -64,14 +85,14 @@ inline bool selectable(const rb::Image& image,std::uint16_t logical){
         (jacket?personal::condition_value(*row).has_value():(row->condition==1000&&!row->condition_bits))&&!row->rounds)&&
         row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
 }
-// Exact same prior OH image. Public conversion supports one stock supply
-// a whole reserve box or exact passive Echo/novice/Sunrise. Other gear
-// still requires distinct native public lifecycle proofs.
+// Exact same prior OH image. Public conversion supports one stock supply,
+// a whole reserve box or exact passive equipment in a supported stock
+// spawn state. Other gear still requires distinct native lifecycle proofs.
 inline bool selectable_for(const rb::Image& image,std::uint16_t logical,const Target& target){
     if(!valid(target)||!selectable(image,logical))return false;
     if(target.slot!=1)return true;
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return row!=image.rows.end()&&(ordinary_supply(row->kind)||public_ammo_row(*row)||public_gear_row(*row));
+    return row!=image.rows.end()&&(ordinary_supply(row->kind)||public_ammo_row(*row)||public_equipment_row(*row));
 }
 struct Frame{
     Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{},reply_to{};

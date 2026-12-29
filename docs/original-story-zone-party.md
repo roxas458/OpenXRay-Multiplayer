@@ -113,3 +113,34 @@ with guests rather than the host entering first. Verify ordinary
 single-player behavior, original story outcomes and complete party travel
 remain unchanged. Source-only private archive checks passed; the game and
 build were not run.
+
+## Original scripted-stalker party presence
+
+The host also supports **101 authored pure humanoid walker transitions**
+across nine original configuration files (165 verified merged source and
+destination sections). These cover Zaton zombied approach, Jupiter mercenary
+movement, Pripyat floor/evacuation routes and the original Zulus, Vano,
+Sokolov and Wanderer underground escort paths. The original included
+underground general path/restriction configuration is independently pinned.
+These are route transitions, not new quests, creatures or scripted attacks.
+
+The native bridge recognizes the actual CAI_Stalker and the original CoP
+AI_STL_S factory pair only with the current canonical registered host
+body, server identity, life state and native incarnation. Only the original
+live motivator binder's active-scheme update can enter this route. Its
+current NPC/actor Lua wrappers, active scheme, installed source bytes,
+actual native merged INI sections and the running parsed condition must
+match. All confirmed same-world native party bodies must pass the existing
+solved-physics/session proof; the host's own original predicate remains
+first and the host position must stay unchanged during the fallback.
+
+Only pure positive physical route conditions are admitted. Multiple
+original alternatives are permitted only when they select the identical
+walker destination. The actual original walker scheme, paths, restrictions
+and stock transition remain responsible for movement; there is no new Lua
+execution or actor substitution. The combat override branch, personal
+conditions, remark/cutscene handoffs and unreviewed NPC effects remain
+unchanged. This does not claim full AI target selection or player-driven
+story action support. Private source oracle and macro audit verify the
+bound metadata and API sites; Windows compilation and the actual
+four-player campaign routes are not yet tested by this change.

@@ -11,7 +11,7 @@ struct HostCreditPlan{
     lifetime::Mark bag;personal::Kind kind{};
     std::shared_ptr<const managed_supply::world_pickup::HostRuck> before;
     std::optional<personal::Item> ammo; // complete audited private box row, no peer amount/NETID
-    std::optional<personal::Item> gear; // exact private suit/Echo row and condition
+    std::optional<personal::Item> gear; // exact private passive suit/Echo/carrier row and condition
 };
 struct HostCreditKey{
     HostCreditPlan plan;const void* entity{};std::uint16_t id{};

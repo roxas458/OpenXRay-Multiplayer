@@ -83,6 +83,7 @@ bool registered_wallet_contact(const guest_story::Scope&,const typed_stock_quest
 // this callback; no packet carries a task ID or amount for mutation.
 int dynamic_reward_due(CGameTask*,const char*,double,bool)noexcept;
 bool dynamic_reward_pending()noexcept;
+bool shared_turnin_pending()noexcept;
 bool dynamic_reward_faulted()noexcept;
 void dynamic_reward_tick()noexcept;
 void dynamic_reward_verified_load(personal::Guid,const party_profile::World&,std::uint64_t)noexcept;

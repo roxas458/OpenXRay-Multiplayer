@@ -48,6 +48,27 @@ int main(){
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
     {
+        namespace route=stock_route_autosave;
+        auto r=f;r.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        r.scope.script=script_dialogue::Person::registered;r.scope.story=UINT32_MAX;r.scope.registry_identity=47;
+        r.registry_source="gameplay\\dialogs_jupiter.xml";r.stock_remote_route=true;r.effects.clear();
+        r.eligible={"0","1","11","12"};r.graph={std::string(route::remote_topic),"",0,{},{},{},{}};
+        for(const auto* id:{"0","1","11","12"}){
+            const std::string_view row=id;
+            r.graph.nodes.push_back({id,r.graph.id+"_"+id,id,{},{},{},"",row=="0"?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:sd::Strings{},false});
+        }
+        CHECK(sd::valid(r));sd::Session visit;auto topic=visit.begin_topics({r},now);CHECK(topic&&topic->options.size()==1);
+        auto question=visit.choose(r,topic->token,r.graph.id,now);CHECK(question&&question->next&&question->npc_reply=="1"&&question->next->options.size()==2);
+        auto confirmed=visit.choose(r,question->next->token,"11",now);CHECK(confirmed&&confirmed->stock_route_choice&&!confirmed->quest&&!confirmed->next&&confirmed->npc_reply.empty());
+        CHECK(!visit.choose(r,question->next->token,"11",now));
+        topic=visit.begin_topics({r},now);CHECK(topic);question=visit.choose(r,topic->token,r.graph.id,now);CHECK(question&&question->next);
+        auto refused=visit.choose(r,question->next->token,"12",now);CHECK(refused&&!refused->stock_route_choice&&!refused->quest&&!refused->next);
+        auto wrong=r;wrong.stock_remote_route=false;CHECK(!sd::valid(wrong));
+        wrong=r;wrong.graph.nodes.back().action="dialogs.break_dialog";CHECK(!sd::valid(wrong));
+        wrong=r;wrong.graph.nodes.front().next={"11"};CHECK(!sd::valid(wrong));
+        wrong=r;wrong.scope.managed.reset();CHECK(!sd::valid(wrong));
+    }
+    {
         namespace qi=stock_quest_inquiry;
         const auto* smart_rule=qi::terrain_rule("dialogs.squad_not_in_smart_b6");
         const auto* base_rule=qi::terrain_rule("dialogs.squad_in_smart_jup_b25");
