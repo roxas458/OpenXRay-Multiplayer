@@ -20,10 +20,13 @@ offer=read(A+'stock_quest_pickup_native.hpp')
 ordered(source,'OXRMP_StockQuestPickupUseCallback()', 'm_callbacks->find(GameObject::eUseObject)','OXRMP_CallbackFunctor()', 'box::installed()', 'cs::code(l,lua_gettop(l),0)','cs::environment', 'luabind::get_back_reference(l,p->binder)&&lua_rawequal')
 ordered(source,'task_target(', 'stock_quest::owner_rows(registry)', 'OXRMP_TaskRows()', 'OXRMP_MapLocationRows()', 'task->GetTaskState()!=eTaskStateInProgress', 'objective.GetTaskState()!=eTaskStateInProgress','objective.m_map_object_id!=id','!spot||found','native.location==spot','native.object_id!=id','spot->ObjectID()!=id','spot->m_owner_task_id!=task->m_ID','OXRMP_MapProjectionCurrent','spot->OXRMP_MapOwnerEntity()!=&entity')
 ordered(source,'original_passive_pda(', 'box::no_treasure(obj.ID())', 'cs::exact_instance(l,lua_gettop(l),cls,"se_pda")', 'cs::no_secret', 'box::native_relcase', 'box::inert_storage')
-ordered(source,'aimed(CActor& guest)', 'host_ruck_anchor()', 'guest.cam_FirstEye()->Direction()', 'RayPick(eye.origin,eye.direction,3.f', 'smart_cast<CPda*>(direct.O)', 'geom::in_range', 'obj->IsQuestItem()', 'obj->H_Parent()', 'r_bool(section,"quest_item")', 'r_bool(section,"can_trade")', 'OXRMP_MatchesScriptPair','campaign_native::host_world_row', 'entity->ID_Parent!=UINT16_MAX','passive_ini', 'inv.CanTakeItem(obj)', 'task_target(id,*entity)','obj->OXRMP_StockQuestPickupUseCallback()', 'original_passive_pda(*obj,*entity)', 'other->children.begin()', 'return Source{')
+ordered(source,'aimed(CActor& guest)', 'host_ruck_anchor()', 'guest.cam_FirstEye()->Direction()', 'RayPick(eye.origin,eye.direction,3.f', 'smart_cast<CPda*>(direct.O)', 'geom::in_range', 'obj->H_Parent()', 'bool(obj->IsQuestItem())', 'r_bool(section,"quest_item")', 'r_bool(section,"can_trade")', 'OXRMP_MatchesScriptPair','campaign_native::host_world_row', 'entity->ID_Parent!=UINT16_MAX','passive_ini', 'inv.CanTakeItem(obj)', 'task_target(id,*entity)','!obj->IsQuestItem()&&!package_lineage(*obj,*task->first)','obj->OXRMP_StockQuestPickupUseCallback()', 'original_passive_pda(*obj,*entity)', 'other->children.begin()', 'return Source{')
 ordered(offer,'struct Offer','const void* task','std::string section,task_id','task==o.task&&marker==o.marker','task_id==o.task_id&&received==o.received')
 ordered(source,'bool begin(CActor& guest','role.alive()', 'source->same(offered)', 'same_scene(p)','active()=p;','Game().SendPickUpEvent(g_actor->ID(),source->id)')
 ordered(source,'Result observe(', 'pending->role.same(role)', 'same_scene(p)', 'item->spawn_time()!=p.source.spawn', 'entity!=p.source.entity','entity->ID_Parent==UINT16_MAX','Result::pending','entity->ID_Parent!=g_actor->ID()', 'item->H_Parent()!=g_actor', 'std::count(inv.m_all.begin()', 'inv.GetItemFromInventory', 'std::count_if(inv.m_all.begin()', 'count!=1||e!=host||++parents!=1','parents!=1','pending.reset();return Result::delivered;')
+ordered(source,'bool package_lineage(CPda& obj,const CGameTask& task)','zat_b33_safe_container','std::strcmp(task.m_ID.c_str(),"zat_b33_zaporojec")','g_actor->HasInfo("zat_b33_find_package")','g_actor->HasInfo("zat_b33_refuse_task")','g_actor->HasInfo("zat_b33_package_returned")','text("story_id",section)','cop_resource','observe_registered_pair(GEnv.ScriptEngine->lua(),section,obj.ID(),true)==trace::Pair::matched')
+assert 'bool(item->IsQuestItem())!=p.source.quest_flag' in source and 'quest_flag==o.quest_flag' in offer
+assert 'zat_b57_gas' not in source # stock task targets a box; not the gas item
 assert source.count('Game().SendPickUpEvent(')==1
 for forbidden in ['Process_spawn(', 'DestroyObject(', 'H_SetParent(', 'TransferInfo(', 'GiveItem(', 'GiveMoney(', 'u_EventGen(', 'inventory().Take(', 'lua_call(']:
  assert forbidden not in source, forbidden
@@ -55,6 +58,15 @@ if a.configs:
               if parent.strip()==':device_pda' and fields(body,'quest_item') and fields(body,'quest_item')[1].strip()=='true'
               and fields(body,'can_trade') and fields(body,'can_trade')[1].strip()=='false']
   assert len(qualifying)>=50
+  package=re.search(r'(?ms)^\[zat_b33_safe_container\](:device_pda)[^\n]*\n(.*?)(?=^\[)',quest)[2]
+  assert all(fields(package,k)[1].strip()==v for k,v in [('quest_item','false'),('can_trade','false'),('story_id','zat_b33_safe_container')])
+  import hashlib
+  blob=z.read('configs/misc/quest_items.ltx')
+  assert len(blob)==29903 and hashlib.sha1(blob).hexdigest()=='db174733e72824c31356a02fc1b7ab36acd04d48'
+  targets=z.read('configs/misc/tm_zaton.ltx').decode('cp1251')
+  task=re.search(r'(?ms)^\[zat_b33_zaporojec\][^\n]*\n(.*?)(?=^\[)',targets)[1]
+  assert '{+zat_b33_find_package !actor_has_item(zat_b33_safe_container)} zat_b33_safe_container' in fields(task,'target')[1]
+  for flag in ['zat_b33_refuse_task','zat_b33_package_returned']: assert flag in task
 if a.scripts:
  with zipfile.ZipFile(a.scripts) as z:
   assert re.search(rb'cs_register\s*\(\s*object_factory\s*,\s*"CPda"\s*,\s*"se_item.se_pda"\s*,\s*"S_PDA"\s*,\s*"obj_pda_s"\s*\)',z.read('scripts/class_registrator.script'))

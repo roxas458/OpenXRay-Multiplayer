@@ -25,7 +25,10 @@ inline constexpr Pin snag{2125,{{0x0c,0x3f,0x4a,0x50,0xb7,0x58,0x60,0x1b,0x5f,0x
 // Only current positive physical observations with pure original
 // shared story flags. Actor-specific cutscenes, puzzles, health, item
 // effects, exits and reversible presence states remain on their stock path.
-inline constexpr std::array<Rule,9> rules{{
+inline constexpr Pin damaged_rooms{312,{{0x9e,0x70,0x45,0x9e,0x3d,0xfa,0xf3,0xf5,0x08,0x51,0xc1,0x35,0xe0,0xe9,0xe2,0xf1,0x4f,0x09,0x90,0x7b}},UINT64_C(0xb0aa6f25858057bb)};
+inline constexpr std::array<Rule,11> rules{{
+    {"jupiter","jup_b203_sr_zombied","jup_b203_zombied_restr_1","scripts\\jupiter\\jup_b203_sr_zombied.ltx","on_actor_in_zone","sr_idle@start","sr_idle@one",1,damaged_rooms},
+    {"jupiter","jup_b203_sr_zombied","jup_b203_zombied_restr_2","scripts\\jupiter\\jup_b203_sr_zombied.ltx","on_actor_in_zone","sr_idle@one","sr_idle@nil",1,damaged_rooms},
     {"zaton","zat_b22_stalker_cop_place","zat_b22_stalker_cop_place","scripts\\zaton\\zat_b22_stalker_cop_place.ltx","on_actor_inside","sr_idle@1","sr_idle@2",1,
         {174,{{0x8f,0xa2,0xea,0xd5,0xbf,0xc9,0x3a,0x44,0xde,0xa1,0x74,0x6b,0xcd,0xaa,0x2a,0x5d,0x70,0x61,0x04,0x47}},UINT64_C(0x9a88ca5056fc9675)}},
     {"zaton","zat_b38_actor_jump_down","zat_b38_actor_jump_down","scripts\\zaton\\zat_b38_actor_jump_down.ltx","on_actor_inside","sr_idle@1","sr_idle@2",1,
@@ -71,13 +74,21 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
         if(n==std::string_view::npos||text.substr(0,n)!=safety.zone)return {};
         text.remove_prefix(n+1);
     }
+    // Stock parse_condlist extracts braces before interpreting the destination;
+    // these two active restrictors place the signed check AFTER the state name.
+    // Accept only the complete fixed destination at that boundary, never two
+    // destinations or an empty check; the parsed Lua row must still agree.
+    const std::string_view next(safety.next);
+    const bool target_first=!next.empty()&&text.size()>next.size()&&
+        text.compare(0,next.size(),next)==0&&text[next.size()]=='{';
+    if(target_first)text.remove_prefix(next.size());
     if(!text.empty()&&text.front()=='{'){
         const auto n=text.find('}');
         if(n==std::string_view::npos||!parse_flags(text.substr(1,n-1),d.required,false)||d.required.empty())return {};
         text.remove_prefix(n+1);
     }
     const auto effect=text.find('%');
-    if(effect==std::string_view::npos||text.substr(0,effect)!=safety.next||text.back()!='%')return {};
+    if(effect==std::string_view::npos||text.substr(0,effect)!=(target_first?std::string_view{}:next)||text.back()!='%')return {};
     text.remove_prefix(effect+1);if(text.empty())return {};text.remove_suffix(1);
     if(!parse_flags(text,d.give,true)||d.give.empty())return {};
     return d;

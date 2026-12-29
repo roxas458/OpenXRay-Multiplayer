@@ -495,12 +495,15 @@ int main(int argc,char** argv){
     auto dialogue_tick=[&]{native_tick();if(const auto feedback=reader.checkpoint_native_motion_view(source_local)){
         if(feedback->grant.sequence>installed&&reader.acknowledge_checkpoint_native_motion(source_local,*feedback))installed=feedback->grant.sequence;
     }(void)primary.enable_checkpoint_native_dialogue_host(attached_receipt,*lease);};
+    auto submit_when_live=[&](nd::Verb verb,std::uint64_t token){
+        return attached_wait([&]{dialogue_tick();return reader.submit_checkpoint_native_dialogue(*approval,source_local,verb,token,0);});
+    };
     CHECK(!reader.subscribe_checkpoint_native_dialogue(attached_receipt,source_local)&&
           !primary.enable_checkpoint_native_dialogue_host(attached_receipt,*wrong_lease));
     CHECK(attached_wait([&]{dialogue_tick();return reader.subscribe_checkpoint_native_dialogue(*approval,source_local);}));
     CHECK(attached_wait([&]{dialogue_tick();const auto value=reader.checkpoint_native_dialogue_view(*approval,source_local);
         return value&&value->status==nd::Status::idle;}));
-    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0)&&
+    CHECK(submit_when_live(nd::Verb::begin,0)&&
           !reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0));
     CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
         ++calls;if(intent.lease().same_lifetime(*lease)&&intent.request().verb==nd::Verb::begin)
@@ -534,12 +537,12 @@ int main(int argc,char** argv){
     // An actual native provider can defer only the originally consumed
     // exact offered choice. There is no signed pending receipt or second
     // callback; eventual immutable actual completion is delivered once.
-    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0));
+    CHECK(submit_when_live(nd::Verb::begin,0));
     CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
         ++calls;if(intent.request().verb==nd::Verb::begin)return nd::Outcome{nd::Status::offered,guide,766,{"Fixture payment"}};
         return nd::Outcome{nd::Status::denied};
     });const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&view->token==766;}));
-    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0));
+    CHECK(submit_when_live(nd::Verb::choose,766));
     CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
         ++calls;if(intent.request().verb==nd::Verb::choose&&intent.request().token==766)return nd::Outcome{nd::Status::pending};
         return nd::Outcome{nd::Status::denied};

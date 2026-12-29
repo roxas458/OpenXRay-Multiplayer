@@ -1,7 +1,7 @@
 #pragma once
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/observer_journal.hpp"
-#include "oxrmp/native_guest_role.hpp"
+#include "oxrmp/remote_native_motion.hpp"
 
 namespace oxrmp::remote_native_journal {
 namespace oj=observer_journal;namespace nr=native_guest_role;
@@ -16,6 +16,31 @@ inline bool follows_ack(const nr::Frame& a,const nr::Frame& b){
     return nr::valid(a)&&nr::valid(b)&&a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
         nr::follows(a.scope,b.scope)&&a.solved.role==b.solved.role&&a.solved.step<=b.solved.step&&a.sequence<=b.sequence;
 }
+// A transport read never grants gameplay input. An expired genuine motion
+// ACK can consume the ordered request number, but cannot create or advance
+// a subscription. Reliable retransmission must never rewind a stream cursor.
+enum class Admission { invalid, consumed, attach };
+template<class Ring>
+Admission read_admission(const nr::Frame& wanted,const std::optional<nr::Frame>& actual,
+        const nr::Scope& latest,const nr::Solved& solved,std::uint32_t first,std::uint32_t last,
+        std::uint32_t confirmed,const Ring& issued,remote_native_motion::Clock::time_point now,
+        std::uint64_t serial,std::uint64_t seen,const std::optional<nr::Frame>& floor){
+    namespace rm=remote_native_motion;
+    if(!serial||(serial>seen&&serial-seen!=1))return Admission::invalid;
+    const bool exact=actual&&actual->op==nr::Op::acknowledge&&wanted.op==nr::Op::acknowledge&&
+        follows_ack(wanted,*actual)&&wanted.sequence==actual->sequence&&wanted.solved==actual->solved&&
+        native_guest_motion::exact_scope(wanted.scope,actual->scope);
+    if(!exact&&rm::classify_ack(wanted,latest,solved,first,last,confirmed,issued,now).kind!=rm::AckDisposition::stale)
+        return Admission::invalid;
+    if(serial<=seen||!exact)return Admission::consumed;
+    if(floor&&!follows_ack(*floor,wanted))return Admission::invalid;
+    return floor?Admission::consumed:Admission::attach;
+}
+constexpr auto retry_period=std::chrono::milliseconds(750);
+inline bool waiting_for_read(std::uint64_t sent,remote_native_motion::Clock::time_point last,
+        remote_native_motion::Clock::time_point now)noexcept{
+    return sent&&(now<last||now-last<retry_period);
+}
 struct Frame{
     Op op;bootstrap::Token checkpoint,native;std::uint64_t request{},serial{};nr::Frame ack;
     std::optional<oj::Frame> journal;Digest tag{};std::vector<JournalPiece> run;
@@ -26,7 +51,7 @@ inline bool valid(const Frame& f){
     if(f.op==Op::rows)return !f.journal&&valid_journal_run(f.run)&&f.serial<=UINT32_MAX-f.run.size()+1&&
         f.run.front().epoch==f.ack.scope.world;
     if(!f.run.empty())return false;
-    if(f.op==Op::subscribe)return !f.journal&&f.serial==1;
+    if(f.op==Op::subscribe)return !f.journal; // positive monotone request serial, independent of host editions
     if(f.op!=Op::part||!f.journal||f.journal->sequence!=f.serial||!(f.journal->token==f.native))return false;
     switch(f.journal->part){
     case oj::Part::header:return f.journal->header.epoch==f.ack.scope.world&&!f.journal->header.omitted&&valid_journal_header(f.journal->header);

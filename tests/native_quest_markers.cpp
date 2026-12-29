@@ -46,6 +46,20 @@ int main(){
     wrong_outer=packet;wrong_outer.marker.op=qm::Op::subscribe;CHECK(!rm::valid(wrong_outer));
     wrong_outer=packet;wrong_outer.marker={ack,qm::Op::subscribe,0,0,29,0,false,{}};
     CHECK(rm::valid(wrong_outer)&&!rm::host_to_guest(wrong_outer));
+    wrong_outer.serial=2;
+    const auto retry_bytes=rm::wire::encode(wrong_outer);
+    const auto retried=rm::wire::decode(retry_bytes.data(),retry_bytes.size());CHECK(retried&&retried->serial==2);
+    // Each of the three guest streams has an independent base proof and
+    // counter; another guest's canonical edition alone is insufficient.
+    std::array<qm::Mirror,3> viewers;
+    for(unsigned i=0;i<viewers.size();++i){
+        auto owner=ack;owner.scope.identity.member[1]+=i;auto display=frame;display.ack=owner;
+        CHECK(viewers[i].apply(owner,owner,display,book,1500));
+        CHECK(viewers[i].fresh(owner,book,29,1501));
+        auto foreign=owner;++foreign.scope.identity.member[0];
+        CHECK(!viewers[i].fresh(foreign,book,29,1501));
+        CHECK(!viewers[i].apply(owner,owner,display,book,1501));
+    }
     CHECK(rm::host_to_guest(packet));
 
     qm::Mirror mirror;

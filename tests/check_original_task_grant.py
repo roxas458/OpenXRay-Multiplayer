@@ -59,3 +59,40 @@ if len(sys.argv)>1:
                 for match in re.finditer(rb'\bgive_task\(([A-Za-z0-9_]+)\)',line):targets[match[1]]+=1
         assert targets and set(targets)<=sections
         print('PRIVATE_COP_TASK_EFFECTS_OK',sum(targets.values()),'stock calls;',len(targets),'distinct original task sections')
+
+
+# End-to-end source binding and generated metadata reproducibility. A match in
+# the lookup index is never proof by itself. Exercise collisions and excluded
+# secondary effects with synthetic files; this runs even without retail data.
+import importlib.util
+import io
+import zipfile
+modspec=importlib.util.spec_from_file_location('stock_grant_index',t/'index_stock_grants.py')
+index=importlib.util.module_from_spec(modspec);modspec.loader.exec_module(index)
+def index_rows(text):
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,'w') as archive:archive.writestr('configs/scripts/probe.ltx',text)
+    with zipfile.ZipFile(stream) as archive:return index.generate(archive)
+demo='[sr_idle]\non_info = {+ready -once} sr_idle@next %=give_task(task_a) +once%\n'
+value,counts=index_rows(demo)
+assert counts==(1,1,1,1,1) and 'task_a' not in value and 'ready' not in value
+assert index_rows(demo+'on_info2 = {+ready} sr_idle@other %=give_task(task_b)%\n')[1][3]==0
+assert index_rows(demo+'on_info2 = {+ready =a_pred} %=give_task(task_a)%\n')[1][3]==0
+assert index_rows('[sr_idle]\non_info = {+ready} %=give_task(task_a)%')[1][3]==0
+guest=(a/'stock_task_grant_guest.inc').read_text()
+order(guest,'lua_getstack','f.currentline!=653','f.currentline!=767','f.currentline==26','zone::local_at(vm,change,"st")','zone::same_field(vm,c,"condlist",condlist)','CSpaceRestrictor','zone_current','"active_section"','"ini_filename"','registered_class<CScriptIniFile>','cop_resource("$game_config$"','authored_row(','"infop_check"','"infop_set"','lua_rawequal(vm,-1,set)','"params"','observe(const Proof&','actual_row(vm','witness->observed=proof.root')
+order(n,'auto actual=pass->finish','ledger().publish(*actual','observe(*actual)','void arm_guest_flag','current_cursor()','q.flag==flag','rows.size()>=16','void guest_receipts_tick','consume(it->cursor','proof->root==*it->observed','stock_quest::events::owner().mark(scope->manager)')
+order((a/'typed_stock_native.inc').read_text(),'!gate().finish(receipt,fresh','registry_pure_effect(d)','stock_task_grant::arm_guest_flag')
+for new in ['stock_task_grant_row.hpp','stock_task_grant_index.hpp','stock_task_grant_guest.inc']:
+    assert new in (t/'patch_openxray.py').read_text()
+if len(sys.argv)>1:
+    with zipfile.ZipFile(private/'configs.zip') as archive: rendered, stats = index.generate(archive)
+    assert rendered==(a/'stock_task_grant_index.hpp').read_text()
+    assert stats[:3]==(118,94,60)
+    with zipfile.ZipFile(private/'scripts.zip') as archive:
+        logic=archive.read('scripts/xr_logic.script').decode('cp1251').splitlines()
+        assert 'xr_effects[infop.func](actor, npc, infop.params)' in logic[652]
+        assert 'pick_section_from_condlist(actor, npc, c.condlist)' in logic[766]
+        assert 'function give_task(actor, obj, p)' in lines[1607]
+    print('PRIVATE_COP_GUEST_GRANT_INDEX_OK',stats[3],'candidate trigger families;',stats[4],'pinned original rows, not end-to-end quest coverage')
+print('GUEST_TASK_ACCEPTANCE_SOURCE_OK authentic flag -> executing native restrictor and authored row -> native active root and Lua owner')

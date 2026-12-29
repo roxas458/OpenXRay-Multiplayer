@@ -45,6 +45,38 @@ int main(){
  const nr::Frame ack{nr::Op::acknowledge,{{1,2,3,4},5,3,9,10,{11,12,13,{14,15}}},16,{17,18}};
  const bootstrap::Token checkpoint{90,2,4,8};rj::Frame subscribe{rj::Op::subscribe,checkpoint,ack.scope.token,44,1,ack};subscribe.tag.fill(0x5a);
  const auto sub=rj::wire::encode(subscribe);CHECK(rj::wire::decode(sub.data(),sub.size())&&!rj::host_to_guest(subscribe.op));
+ // The original ordered ACK and subsequent read reach the host after
+ // expiry. Consume only the read serial, do not revoke or install the role.
+ namespace motion=remote_native_motion;using Ms=std::chrono::milliseconds;
+ using Decision=rj::Admission;using Time=motion::Clock::time_point;
+ struct Sample{nr::Frame frame;Time at;};
+ for(const int rtt:{180,200}){
+   const Time sent{Ms(1000)};const auto delayed=sent+Ms(700+rtt/2);
+   std::array<std::optional<Sample>,motion::active_feedback_receipts> ring{};
+   auto first_grant=ack;first_grant.op=nr::Op::grant;ring[0]=Sample{first_grant,sent};
+   auto next=ack;++next.sequence;++next.solved.step;++next.scope.actor_sequence;++next.scope.game_sequence;
+   auto next_grant=next;next_grant.op=nr::Op::grant;ring[1]=Sample{next_grant,delayed};
+   auto admit=[&](const nr::Frame& wanted,const std::optional<nr::Frame>& installed,std::uint64_t serial,
+                   std::uint64_t seen,const std::optional<nr::Frame>& floor){
+     return rj::read_admission(wanted,installed,next.scope,next.solved,ack.sequence,next.sequence,
+        installed?installed->sequence:0,ring,delayed+Ms(rtt/2),serial,seen,floor);
+   };
+   CHECK(admit(ack,{},1,0,{})==Decision::consumed);
+   CHECK(admit(next,{},2,1,{})==Decision::invalid); // issued, not confirmed
+   CHECK(admit(next,next,2,1,{})==Decision::attach);
+   CHECK(admit(next,next,2,2,next)==Decision::consumed);
+   CHECK(admit(next,next,3,2,next)==Decision::consumed); // no rebase, no cursor reset
+   CHECK(admit(next,next,5,2,next)==Decision::invalid);
+   auto other=ack;other.scope.identity.member[0]++;CHECK(admit(other,next,3,2,next)==Decision::invalid);
+   other=ack;other.scope.world+=2;CHECK(admit(other,next,3,2,next)==Decision::invalid);
+   other=ack;other.sequence+=5;CHECK(admit(other,next,3,2,next)==Decision::invalid);
+   other=ack;other.solved.step--;CHECK(admit(other,next,3,2,next)==Decision::invalid);
+   CHECK(!rj::waiting_for_read(0,sent,sent)&&rj::waiting_for_read(1,sent,sent+Ms(749)));
+   CHECK(!rj::waiting_for_read(1,sent,sent+Ms(750))&&rj::waiting_for_read(1,sent,sent-Ms(1)));
+   auto retry=subscribe;retry.serial=2;retry.ack=next;
+   auto bytes=rj::wire::encode(retry);auto decoded=rj::wire::decode(bytes.data(),bytes.size());
+   CHECK(decoded&&decoded->serial==2&&decoded->ack.sequence==next.sequence);
+ }
  oj::Frame part;part.token=ack.scope.token;part.sequence=1;part.part=oj::Part::header;part.header=sh;
  rj::Frame signed_header{rj::Op::part,checkpoint,ack.scope.token,44,1,ack};signed_header.journal=part;signed_header.tag.fill(0x5a);
  const auto signed_bytes=rj::wire::encode(signed_header);const auto decoded_header=rj::wire::decode(signed_bytes.data(),signed_bytes.size());

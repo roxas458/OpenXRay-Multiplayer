@@ -2,11 +2,14 @@
 // CRandomTask.give_task -> CGeneralTask.give_task -> stock native manager.
 // Strict local observation only; do not invoke the Lua task manager.
 #include "stock_task_grant.hpp"
+#include "stock_task_grant_index.hpp"
+#include "stock_task_grant_row.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "cop_world_supply_script.hpp"
 #include "private_route_hooks.hpp"
 #include "GameTask.h"
 #include "GametaskManager.h"
+#include "alife_registry_wrappers.h"
 #include <lua.hpp>
 namespace oxrmp::stock_task_grant {
 namespace {
@@ -160,6 +163,7 @@ bool manager_bound(const Root& root)noexcept{
     }catch(...){return false;}
 }
 Ledger& ledger(){static thread_local Ledger receipts;return receipts;}
+#include "stock_task_grant_guest.inc"
 }
 std::optional<Pass> begin(CGameTaskManager* manager,CGameTask* task,std::uint32_t time,bool check,std::uint32_t timer)noexcept{
     try{
@@ -178,8 +182,12 @@ void finish(std::optional<Pass>& pass,CGameTaskManager* manager,CGameTask* task)
         auto actual=pass->finish(*after);
         // Only dereference the actual returned root if the canonical native
         // registry still contains that exact new instance after callbacks.
-        if(actual&&exact_script_root(*task)&&ledger().publish(std::move(*actual),Clock::now()))
+        if(actual&&exact_script_root(*task)&&ledger().publish(*actual,Clock::now())){
             stock_quest::events::owner().mark(manager); // ordinary canonical owner frame publishes the actual journal
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            observe(*actual);
+#endif
+        }
     }catch(...){}
 }
 std::optional<Cursor> current_cursor()noexcept{
@@ -192,4 +200,48 @@ std::optional<Proof> consume(const Cursor& cursor,std::string_view expected)noex
         return actual?ledger().consume(cursor,*actual,expected,Clock::now(),manager_bound):std::nullopt;}
     catch(...){return {};}
 }
+void arm_guest_flag(GuestClaim guest,std::string_view flag,std::uint64_t received)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        if(!guest.live()||!key_ok(flag)||!zone::owner_ready())return;
+        const auto key=original_surge_task::fingerprint(flag);
+        bool supported=false;for(const auto& r:index::rules)if(r.trigger==key){supported=true;break;}
+        if(!supported)return;
+        const auto cursor=current_cursor();if(!cursor||!(cursor->scope.story==guest.story))return;
+        const auto now=Clock::now();auto& rows=waiting();
+        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto& q){return !current(q,cursor->scope,now);}),rows.end());
+        for(const auto& q:rows)if(q.flag==flag)return; // actual native flag can only have one accepted writer
+        if(rows.size()>=16)return;
+        Waiting entry{std::move(guest),std::string(flag),received,*cursor,now,{}};
+        if(current(entry,cursor->scope,now))rows.push_back(std::move(entry));
+    }catch(...){}
+#else
+    (void)guest;(void)flag;(void)received;
+#endif
+}
+void guest_receipts_tick()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        auto& rows=waiting();if(rows.empty())return;
+        const auto scope=g_pGameLevel?current_scope(&Level().GameTaskManager()):std::nullopt;
+        if(!scope||!zone::owner_ready()){rows.clear();return;}
+        const auto now=Clock::now();
+        for(auto it=rows.begin();it!=rows.end();){
+            if(!current(*it,*scope,now)){it=rows.erase(it);continue;}
+            if(!it->observed){++it;continue;}
+            // CGeneralTask can bind self.t only after the native hook has
+            // returned. Consume against the *current* stock manager root.
+            const auto proof=consume(it->cursor,it->observed->id);
+            if(!proof){++it;continue;}
+            if(proof->root==*it->observed){
+                stock_quest::events::owner().mark(scope->manager);
+                Msg("OXRMP: stock task %s accepted for the party by peer %llu",proof->root.id.c_str(),
+                    static_cast<unsigned long long>(it->guest.peer));
+            }
+            it=rows.erase(it); // no extra task, payment or journal row
+        }
+    }catch(...){}
+#endif
+}
+
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_quest_witness.hpp"
+#include "oxrmp/local_lifetime.hpp"
 #include <chrono>
 #include <deque>
 #include <set>
@@ -121,4 +122,14 @@ std::optional<Pass> begin(CGameTaskManager*,CGameTask*,std::uint32_t,bool,std::u
 void finish(std::optional<Pass>&,CGameTaskManager*,CGameTask*)noexcept;
 std::optional<Cursor> current_cursor()noexcept;
 std::optional<Proof> consume(const Cursor&,std::string_view expected)noexcept;
+// Authority is retained only inside the host; weak marks never prolong a
+// disconnected actor or rebind a returned guest to an earlier claim.
+struct GuestClaim {
+    stock_quest::Context story; party_profile::Guid member{};std::uint64_t peer{};
+    lifetime::Mark lease,actor,scene,owner;
+    bool live()const noexcept{return story.valid()&&peer&&(member[0]||member[1])&&lease.alive()&&actor.alive()&&scene.alive()&&owner.alive();}
+};
+void arm_guest_flag(GuestClaim,std::string_view,std::uint64_t)noexcept;
+void guest_receipts_tick()noexcept;
+
 }

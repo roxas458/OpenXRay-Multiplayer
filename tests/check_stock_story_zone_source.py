@@ -10,10 +10,10 @@ for want in ['insertion=31200','named_insertion=30281','logic_line=798,named_log
              'matches(logic,source,digest)','source.substr(insertion,5)!=" then"','source.substr(named_insertion,5)!=" then"',
              'out.insert(insertion,fallback);out.insert(named_insertion,fallback)',
              " or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))",
-             'std::array<Rule,9>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
+             'std::array<Rule,11>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
              'jup_b202_logic','zat_b33_logic','zat_b22_stalker_medic_identified',
              'std::optional<Descriptor> describe(', 'std::string_view text(compact);Descriptor d;',
-             'text.substr(0,n)!=safety.zone','text.substr(0,effect)!=safety.next',
+             'text.substr(0,n)!=safety.zone','text.substr(0,effect)!=(target_first?std::string_view{}:next)',
              'parse_flags(text.substr(1,n-1),d.required,false)','parse_flags(text,d.give,true)',
              "sign!='+'&&(sign!='-'||effects)",'out.size()>=8','std::string_view(f.name)==token']:
  assert want in s,want
@@ -45,6 +45,8 @@ assert 'def("oxrmp_story_party_inside"' in patch and 'stock_story_zone::party_in
 # Every admitted rule is an explicit current-state contract, not all uses
 # of the same zone or a predicate rewritten globally.
 rows=[
+ *[('jupiter/jup_b203_sr_zombied','sr_idle@'+src,'on_actor_in_zone','jup_b203_zombied_restr_'+str(n),1,'sr_idle@'+dst,
+    '-jup_b203_damaged_room_'+str(n),'+jup_b203_damaged_room_'+str(n)) for n,src,dst in [(1,'start','one'),(2,'one','nil')]],
  ('zaton/zat_b22_stalker_cop_place','sr_idle@1','on_actor_inside','',1,'sr_idle@2',
   '+zat_b38_disappearance_stalkers_meet_cop_24h_past_give','+zat_b22_stalker_cop_place'),
  ('zaton/zat_b38_actor_jump_down','sr_idle@1','on_actor_inside','',1,'sr_idle@2',
@@ -98,6 +100,7 @@ if args.private_input:
     else:
      key,value=line.split('=',1);entries[section][key.strip()]=''.join(value.split())
    value=(zone+'|' if zone else '')+('{'+checks+'}' if checks else '')+next_+'%'+sets+'%'
+   if path=='jupiter/jup_b203_sr_zombied': value=zone+'|'+next_+'{'+checks+'}%'+sets+'%'
    assert len(entries[state])==count and entries[state][condition]==value,(path,state)
    assert not next_ or next_ in entries
 # Reference parser checks the allowed descriptor shape. The actual engine
@@ -107,6 +110,10 @@ def parse_descriptor(text,zone,next_):
  if zone:
   if not text.startswith(zone+'|'):return None
   text=text[len(zone)+1:]
+ if next_ and text.startswith(next_+'{'):
+  end=text.find('}')
+  if end<0 or text[end+1:end+2]!='%':return None
+  text=text[len(next_):end+1]+next_+text[end+1:]
  match=re.fullmatch(r'(?:\{([+-][A-Za-z0-9_]+(?:[+-][A-Za-z0-9_]+)*)\})?([^%]*)%([+][A-Za-z0-9_]+(?:[+][A-Za-z0-9_]+)*)%',text)
  if not match or match[2]!=next_:return None
  out=[]
@@ -116,6 +123,9 @@ def parse_descriptor(text,zone,next_):
   out.append(flags)
  return tuple(out)
 assert parse_descriptor('zone | {-notyet +ready} sr_idle@next %+shared%', 'zone','sr_idle@next')==([('-', 'notyet'),('+','ready')],[('+','shared')])
+assert parse_descriptor('zone | sr_idle@next {-a} %+a%','zone','sr_idle@next')==([('-', 'a')],[('+','a')])
+assert parse_descriptor('sr_idle@next {-a}sr_idle@next %+a%','','sr_idle@next') is None
+assert parse_descriptor('sr_idle@next {=f()} %+a%','','sr_idle@next') is None
 assert parse_descriptor('{+a} %+b%', '', '')==([('+','a')],[('+','b')])
 for text in ['{=actor_has_item(x)} %+b%', '%=teleport_actor(x)%','%+a -b%','%+a +a%','%+a%, %+b%', '%~20%', '%+a% trailing']:
  assert parse_descriptor(text,'','') is None,text
@@ -128,4 +138,4 @@ assert admissible(['+stolen','-found'],['+found'],'',{'stolen'},True,True)
 assert not admissible(['+stolen','-found'],['+found'],'',{'stolen','found'},True,True)
 assert not admissible(['+stolen'],['+found'],'',set(),True,True)
 assert not admissible([],['+progress'],'next',set(),True,False)
-print('PASS: nine original exact source-state trigger rules, named and direct zones, one stock flags-only condlist, current native guest cohort (source only)')
+print('PASS: eleven original exact source-state trigger rules, named and direct zones, one stock flags-only condlist, current native guest cohort (source only)')

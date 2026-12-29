@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_registry_xml_pins.hpp"
+#include "stock_registry_world_reads.hpp"
 #include "typed_stock_quest.hpp"
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
@@ -649,14 +650,14 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
 // disable-info, staged effects, random replies and hidden actions are not
 // silently converted to successful choices.
 inline bool registry_source_topic(const Graph& g){
-    if(g.generic_npc_opening||registry_start_id(g.id)||!g.topic_action.empty()||!g.conditions.empty()||has_silent_nodes(g))return false;
+    if(g.generic_npc_opening||registry_start_id(g.id)||!g.topic_action.empty()||!std::all_of(g.conditions.begin(),g.conditions.end(),shared_world_condition_name)||has_silent_nodes(g))return false;
     const auto parity=roles(g);if(!parity)return false;
     std::set<std::string> active,done;
     const auto visit=[&](auto&& self,const Node& n)->bool{
         if(active.count(n.id))return false;
         if(done.count(n.id))return true;
         active.insert(n.id);
-        if(n.finalizer||!n.action.empty()||!n.conditions.empty()||!n.disable.empty()||!n.more_info.empty()||
+        if(n.finalizer||!n.action.empty()||!std::all_of(n.conditions.begin(),n.conditions.end(),shared_world_condition_name)||!n.disable.empty()||!n.more_info.empty()||
            (!n.info.empty()&&!n.next.empty()&&(!parity->at(n.id)||!pure_closing_replies(g,n))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
         active.erase(n.id);done.insert(n.id);return true;
@@ -695,19 +696,37 @@ struct Frame{
 inline bool registry_source_frame(const Frame& f){
     if(!f.scope.managed||f.scope.script==script_dialogue::Person::none||f.registry_source.empty()||
        !stock_registry_xml::source(f.registry_source)||!registry_source_topic(f.graph)||!f.passive_closes.empty()||
-       !f.resumed_gives.empty()||!f.reviewed.empty()||f.bags.counterparty)return false;
+       !f.resumed_gives.empty()||f.bags.counterparty)return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
         bool all=true;
         for(const auto& id:required){const auto it=f.info_reads.find(id);if(it==f.info_reads.end())return {};all=all&&(it->second==expected);}
         return all;
     };
+    stock_registry_world::Snapshot world;std::size_t reviewed_rows=0;
+    const auto flag=[&](std::string_view id)->std::optional<bool>{
+        const auto it=f.info_reads.find(std::string(id));if(it==f.info_reads.end())return {};return it->second;
+    };
+    const auto conditions=[&](const std::string& id,const Strings& callbacks)->std::optional<bool>{
+        const auto row=f.reviewed.find(id);
+        if(callbacks.empty()){if(row!=f.reviewed.end())return {};return true;}
+        if(row==f.reviewed.end()||row->second.size()!=callbacks.size())return {};
+        ++reviewed_rows;bool all=true;
+        for(std::size_t i=0;i<callbacks.size();++i){
+            const auto& read=row->second[i];
+            if(!stock_registry_world::matches(world,callbacks[i],read.shape,read.passed,flag))return {};
+            if(!read.passed)all=false;
+        }
+        return all;
+    };
+    const auto topic=conditions("",f.graph.conditions);
     const auto h=reads(f.graph.have,true),l=reads(f.graph.lacks,false);
-    if(!h||!*h||!l||!*l)return false;
+    if(!topic||!*topic||!h||!*h||!l||!*l)return false;
     const auto parity=roles(f.graph);if(!parity)return false;
     std::size_t expected_effects=0;
     for(const auto& n:f.graph.nodes){
         const auto have=reads(n.have,true),lacks=reads(n.lacks,false);
-        if(!have||!lacks||bool(f.eligible.count(n.id))!=(*have&&*lacks))return false;
+        const auto pass=conditions(n.id,n.conditions);
+        if(!have||!lacks||!pass||bool(f.eligible.count(n.id))!=(*have&&*lacks&&*pass))return false;
         if(!f.eligible.count(n.id))continue;
         // Multiple authored conditional answers are fine when the current
         // canonical flags choose exactly one. Never replace a stock random
@@ -721,7 +740,7 @@ inline bool registry_source_frame(const Frame& f){
         if(!tq::registry_pure_effect(d)||d.dialogue!=f.graph.id||d.phrase!=n.id||d.give_info!=n.info||d.have!=n.have||d.lacks!=n.lacks)return false;
         ++expected_effects;
     }
-    return expected_effects==f.effects.size();
+    return reviewed_rows==f.reviewed.size()&&expected_effects==f.effects.size();
 }
 // Only an actor-initiated, wholly spoken inquiry unlocked by the canonical
 // campaign. Check the original graph, not merely an empty derived effect

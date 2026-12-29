@@ -110,6 +110,7 @@ struct CheckpointMotionHostLane{
 #include "checkpoint_native_sleep_state.inc"
 struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
+    std::uint64_t journal_read_serial{},marker_read_serial{};
     std::optional<native_guest_role::Frame> journal_subscription;JournalStream journal_cursor;
     observer_journal::Supersession journal_supersession;std::uint32_t journal_sequence{};Clock::time_point journal_pulse{};
     std::optional<native_guest_role::Frame> marker_subscription;std::uint32_t marker_sequence{};
@@ -145,6 +146,7 @@ struct CheckpointMotionGuest{
     std::uint32_t wish_ordinal{},continuity_sequence{};std::uint64_t continuity_role{},continuity_step{};
     std::optional<remote_native_motion::Feedback> feedback,acknowledged;
     native_solved_body::Mirror mirror;
+    std::uint64_t journal_read_serial{},marker_read_serial{};Clock::time_point journal_requested_at{},marker_requested_at{};bool marker_displayable{};
     std::optional<native_guest_role::Frame> journal_subscription,journal_last_ack;observer_journal::Mirror journal_mirror;Clock::time_point journal_received{};
     std::optional<native_guest_role::Frame> marker_subscription;native_quest_markers::Mirror marker_mirror;std::uint32_t marker_received_serial{};
     struct Watch{std::uint64_t request{},received{};bool joined{},skipping{};remote_dialogue_watch::Mirror mirror;} watch;

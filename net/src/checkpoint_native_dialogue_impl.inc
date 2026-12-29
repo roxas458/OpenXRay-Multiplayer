@@ -10,12 +10,12 @@ std::optional<native_guest_role::Frame> checkpoint_dialogue_host_ack(const Check
        lane.acknowledged->frame.solved.step>lane.solved.step)return {};
     auto ack=lane.acknowledged->frame;ack.op=nr::Op::acknowledge;return nr::valid(ack)?std::optional<nr::Frame>(ack):std::nullopt;
 }
-std::optional<native_guest_role::Frame> checkpoint_dialogue_guest_ack(Clock::time_point now,bool latest=true)const{
+std::optional<native_guest_role::Frame> checkpoint_dialogue_guest_ack(Clock::time_point now,bool latest=true,bool fresh=true)const{
     namespace rm=remote_native_motion;namespace nr=native_guest_role;
     if(!checkpoint_client_current(now)||!checkpoint_selected||!checkpoint_guest_grant()||!checkpoint_motion_guest||
        checkpoint_native.phase!=CheckpointNativePhase::active||!checkpoint_motion_guest_open(now))return {};
     const auto& local=*checkpoint_motion_guest;
-    if(!local.feedback||!local.acknowledged||now<local.ack_at||now-local.ack_at>=rm::source_ttl||
+    if(!local.feedback||!local.acknowledged||now<local.ack_at||(fresh&&now-local.ack_at>=rm::source_ttl)||
        (latest&&!rm::same(*local.feedback,*local.acknowledged)))return {};
     auto ack=local.acknowledged->grant;ack.op=nr::Op::acknowledge;return nr::valid(ack)?std::optional<nr::Frame>(ack):std::nullopt;
 }

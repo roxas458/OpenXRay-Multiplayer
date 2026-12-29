@@ -2506,6 +2506,18 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // later task evaluation. No guest payment has occurred in this choice.
     if(dynamic_claim&&!stock_dynamic_reward::arm(std::move(*dynamic_claim),*after,*scope)){
         quarantine(receipt);return Status::requires_recovery;}
+    // This witness is armed only after Gate accepted a source-proven single
+    // stock info append. Its later task ID will come from the original LTX
+    // scheduler and the host's actual task registry, never the network.
+    if(v->registry_frame&&registry_expected_info&&!registry_expected_info->empty()&&registry_pure_effect(d)){
+        const auto& accepted=registry_expected_info->back();
+        if(accepted.first==d.give_info){
+            const auto& witness=v->proof.scope;
+            stock_task_grant::arm_guest_flag({after->context,witness.member,witness.peer,witness.lease,
+                witness.actor_life,witness.scene_life,witness.owner_life},accepted.first,accepted.second);
+        }
+    }
+
 #endif
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.

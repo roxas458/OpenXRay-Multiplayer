@@ -128,6 +128,40 @@ int main(){
         effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
         effect.passive_roots=std::vector<tq::PassiveRoot>{};generic.effects.emplace("3",effect);
         CHECK(sd::registry_source_topic(generic.graph)&&sd::registry_source_frame(generic)&&sd::valid(generic));
+        // One pinned registry topic uses the host's actual level and surge state.
+        // Another original condition is read even on an already-masked answer.
+        auto conditioned=generic;
+        const std::string flag_cb="dialogs_jupiter.jup_b47_actor_can_take_task";
+        conditioned.graph.conditions={"dialogs.level_jupiter",flag_cb};
+        conditioned.reviewed[""]={{"stock_level_is=jupiter;current=jupiter",true},{"stock_alife_info:"+flag_cb,true}};
+        conditioned.info_reads["jup_b6_task_done"]=true;conditioned.info_reads["jup_b6_task_fail"]=false;
+        conditioned.graph.nodes[3].conditions={"dialogs.is_surge_not_running"};
+        conditioned.reviewed["3"]={{"stock_surge_finished:01",true}};
+        conditioned.graph.nodes[4].conditions={"dialogs.not_level_pripyat","dialogs.is_surge_running"};
+        conditioned.reviewed["4"]={{"stock_level_not=pripyat;current=jupiter",true},{"stock_surge_running:01",false}};
+        CHECK(sd::registry_source_topic(conditioned.graph)&&sd::registry_source_frame(conditioned)&&sd::valid(conditioned));
+        auto stale=conditioned;stale.info_reads.erase("jup_b6_task_fail");CHECK(!sd::valid(stale));
+        stale=conditioned;stale.info_reads["jup_b6_task_fail"]=true;CHECK(!sd::valid(stale));
+        stale=conditioned;stale.reviewed["4"][0].shape="stock_level_not=pripyat;current=zaton";CHECK(!sd::valid(stale));
+        stale=conditioned;stale.reviewed["4"][1]={"stock_surge_running:10",true};CHECK(!sd::valid(stale));
+        stale=conditioned;stale.reviewed["4"].pop_back();CHECK(!sd::valid(stale));
+        stale=conditioned;stale.reviewed["x"]=stale.reviewed["4"];CHECK(!sd::valid(stale));
+        stale=conditioned;std::swap(stale.reviewed["4"][0],stale.reviewed["4"][1]);CHECK(!sd::valid(stale));
+        stale=conditioned;stale.graph.conditions[0]="unreviewed_script";CHECK(!sd::registry_source_topic(stale.graph));
+        // A missing stock story object is not proof of death when the
+        // engine's registry/readback is unavailable. Only the exact native
+        // review can emit "absent:dead"; ordinary frame consistency also
+        // rejects two identities or conflicting life states for one leader.
+        namespace story=stock_story_life_condition;
+        const std::string living="dialogs.monolith_leader_is_alive",dead="dialogs.monolith_leader_dead_or_hired";
+        conditioned.info_reads[std::string(story::freedom)]=false;conditioned.info_reads[std::string(story::duty)]=false;
+        conditioned.info_reads[std::string(story::hired)]=false;
+        conditioned.graph.nodes[3].conditions.push_back(living);conditioned.reviewed["3"].push_back({"stock_monolith:"+living+":0:23:alive",true});
+        conditioned.graph.nodes[4].conditions.push_back(dead);conditioned.reviewed["4"].push_back({"stock_monolith:"+dead+":0:23:alive",false});
+        CHECK(sd::valid(conditioned));
+        stale=conditioned;stale.reviewed["4"].back()={"stock_monolith:"+dead+":0:24:alive",false};CHECK(!sd::valid(stale));
+        stale=conditioned;stale.reviewed["4"].back()={"stock_monolith:"+dead+":0:absent:dead",true};CHECK(!sd::valid(stale));
+        stale=conditioned;stale.info_reads[std::string(story::hired)]=true;CHECK(!sd::valid(stale));
         auto wrong=generic;wrong.registry_source.clear();CHECK(!sd::valid(wrong));
         wrong=generic;wrong.registry_source="gameplay\\edited.xml";CHECK(!sd::valid(wrong));
         wrong=generic;wrong.graph.nodes[3].action="unknown.lua";CHECK(!sd::valid(wrong));

@@ -12,8 +12,8 @@ struct Frame {bootstrap::Token checkpoint,native;std::uint64_t request{},serial{
 inline bool valid(const Frame& f){
     if(!bootstrap::wire::codec::token_ok(f.checkpoint)||!bootstrap::wire::codec::token_ok(f.native)||f.checkpoint==f.native||
        !f.request||!f.serial||!qm::valid(f.marker)||!(f.marker.ack.scope.token==f.native))return false;
-    return f.marker.op==qm::Op::subscribe?f.serial==1:
-        f.marker.op==qm::Op::snapshot&&f.serial==f.marker.sequence;
+    return f.marker.op==qm::Op::subscribe||
+        (f.marker.op==qm::Op::snapshot&&f.serial==f.marker.sequence);
 }
 inline bool host_to_guest(const Frame& f)noexcept{return f.marker.op==qm::Op::snapshot;}
 namespace wire {

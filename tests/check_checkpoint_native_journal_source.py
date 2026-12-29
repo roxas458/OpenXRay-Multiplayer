@@ -14,11 +14,11 @@ require(core,"d[1]=='K'","'O','K',1",'enum class Op:std::uint8_t {subscribe=1,pa
         'f.journal->header.epoch==f.ack.scope.world&&!f.journal->header.omitted','f.journal->row.epoch==f.ack.scope.world',
         'f.journal->epoch==f.ack.scope.world','oj::wire::decode(r.d,data)','canonical.size()!=n-32','static_assert(header+oj::wire::limit+32<=checkpoint_transfer::packet_limit)')
 require(impl,'checkpoint_dialogue_host_ack(row,now)','checkpoint_dialogue_guest_ack(now,false)','checkpoint_host_grant(row)',
-        'checkpoint_guest_grant()','native_guest_dialogue::same_ack(packet->ack,*ack)','packet->request!=row.native.request_serial',
+        'checkpoint_guest_grant()','checkpoint_read_admit(row,packet->ack,packet->serial','packet->request!=row.native.request_serial',
         'packet->request!=checkpoint_native.request_serial','grant->verify(ra::Direction::guest_to_host','grant->verify(ra::Direction::host_to_guest',
         'rj::follows_ack(*local.journal_subscription,packet->ack)','local.journal_last_ack&&!rj::follows_ack(*local.journal_last_ack,packet->ack)',
         'local.journal_mirror.apply(local.admitted,*packet->journal,true)',
-        'local.journal_received=local.journal_mirror.view()?now:Clock::time_point{}','journal_host.book()',
+        'local.journal_received=local.journal_mirror.view()&&checkpoint_dialogue_guest_ack(now,false)?now:Clock::time_point{}','journal_host.book()',
         'current->omitted','current->epoch!=ground_generation','now-journal_observed>=rj::view_ttl','oj::Part::withdraw',
         'journal_supersession.ready(cursor.active,current,now)','journal_plan(level(),cursor.sent,current)',
         'cursor.active=current;cursor.header=header;cursor.pos=header.prefix','journal_run_max','cursor.active->rows[pos]',
@@ -31,4 +31,8 @@ require(ep,'checkpoint_native_guest_receipt()','owner.scene.same(receipt->instal
 require(read('adapters/openxray16/observer_journal_display.hpp'),'void update(JournalPtr next)','!observer_journal_display::live(next)','paged_.update(next)')
 require(read('tests/checkpoint_transfer_enet.cpp'),'primary.observe_journal(completed)','!reader.checkpoint_native_journal_view(source_local)',
         'current->rows==completed.rows','primary.invalidate_journal_observation()','current->revision==exact_revision')
+require(core,'serial>seen&&serial-seen!=1','native_guest_motion::exact_scope','rm::classify_ack','rm::AckDisposition::stale','if(serial<=seen||!exact)return Admission::consumed','floor?Admission::consumed:Admission::attach','std::chrono::milliseconds(750)')
+require(impl,'if(action==rj::Admission::attach)floor=wanted','if(serial>seen)seen=serial','checkpoint_dialogue_guest_ack(now,false,false)')
+require(ep,'local.journal_last_ack||rj::waiting_for_read','local.journal_read_serial+1','if(!local.journal_subscription)local.journal_subscription=*ack','++local.journal_read_serial;local.journal_requested_at=now')
+assert 'journal_cursor=' not in impl.split('bool service_checkpoint_journal')[0]
 print('CHECKPOINT_NATIVE_JOURNAL_SOURCE_OK signed read-only exact active role, real canonical Stock journal complete/withdraw, bounded supersession')

@@ -9,6 +9,22 @@ bool checkpoint_journal_send(ENetPeer* peer,const remote_member_auth::Grant& gra
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     if(!send_bytes(peer,rj::wire::encode(frame),0))return false;sent=true;return true;
 }
+// Called only after direction, checkpoint, request and signature validation.
+bool checkpoint_read_admit(CheckpointPeer& row,const native_guest_role::Frame& wanted,std::uint64_t serial,
+        std::uint64_t& seen,std::optional<native_guest_role::Frame>& floor,Clock::time_point now){
+    namespace rj=remote_native_journal;
+    if(!row.control.lane||!row.pending_link||!row.pending_link->armed||
+       !checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||!checkpoint_actor_row_open(row,now))return false;
+    const auto& lane=*row.control.lane;const auto* grant=checkpoint_host_grant(row);
+    if(!grant||!observer_action::same(grant->binding(),lane.member)||!row.pending_link->armed->same_lifetime(lane.lease))return false;
+    const auto actual=checkpoint_dialogue_host_ack(row,now);
+    const auto action=rj::read_admission(wanted,actual,lane.scope,lane.solved,lane.first_issued_sequence,lane.feedback_sequence,
+        lane.acknowledged?lane.acknowledged->frame.sequence:0,lane.issued,now,serial,seen,floor);
+    if(action==rj::Admission::invalid)return false;
+    if(action==rj::Admission::attach)floor=wanted;
+    if(serial>seen)seen=serial;
+    return true;
+}
 bool service_checkpoint_journal(const ENetEvent& event,const std::uint8_t* d,std::size_t n){
     namespace rj=remote_native_journal;namespace ra=remote_member_auth;
     const auto packet=rj::wire::decode(d,n);if(!packet||event.channelID!=0)return false;
@@ -16,14 +32,14 @@ bool service_checkpoint_journal(const ENetEvent& event,const std::uint8_t* d,std
     const auto now=Clock::now();
     if(server){
         const auto found=checkpoint_peers.find(event.peer);if(found==checkpoint_peers.end()||packet->op!=rj::Op::subscribe)return false;
-        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!grant||!ack||!row.selected||row.control.journal_subscription||!(packet->checkpoint==row.selected->offer.token)||
-           packet->request!=row.native.request_serial||!native_guest_dialogue::same_ack(packet->ack,*ack)||
+        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);
+        if(!grant||!row.selected||!(packet->checkpoint==row.selected->offer.token)||
+           packet->request!=row.native.request_serial||
            !grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
-        row.control.journal_subscription=packet->ack;return true;
+        return checkpoint_read_admit(row,packet->ack,packet->serial,row.control.journal_read_serial,row.control.journal_subscription,now);
     }
     if(event.peer!=remote||!rj::host_to_guest(packet->op)||!checkpoint_motion_guest||!checkpoint_selected)return false;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!local.journal_subscription||!(packet->checkpoint==checkpoint_selected->offer.token)||
        packet->request!=checkpoint_native.request_serial||!rj::follows_ack(*local.journal_subscription,packet->ack)||
        (local.journal_last_ack&&!rj::follows_ack(*local.journal_last_ack,packet->ack))||
@@ -33,7 +49,7 @@ bool service_checkpoint_journal(const ENetEvent& event,const std::uint8_t* d,std
     }else if(!local.journal_mirror.apply(local.admitted,*packet->journal,true))return false;
     // Never paint a partial, omitted or withdrawn old edition. Only a
     // completely checked host book (or its exact pulse) refreshes display.
-    local.journal_last_ack=packet->ack;local.journal_received=local.journal_mirror.view()?now:Clock::time_point{};return true;
+    local.journal_last_ack=packet->ack;local.journal_received=local.journal_mirror.view()&&checkpoint_dialogue_guest_ack(now,false)?now:Clock::time_point{};return true;
 }
 bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){
     namespace rj=remote_native_journal;namespace oj=observer_journal;

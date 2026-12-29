@@ -1,9 +1,21 @@
 #include "stock_task_grant.hpp"
+#include "stock_task_grant_row.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace g=stock_task_grant;
 #define CHECK(x) do{if(!(x)){std::cerr<<"stock task grant failure "<<__LINE__<<'\n';return 1;}}while(false)
 int main(){
+    const auto simple=g::authored_row("{+flag -seen} sr_idle@next %=give_task(demo) +seen%","flag","demo","sr_idle");
+    CHECK(simple&&simple->task=="demo"&&simple->latch=="seen"&&simple->required.size()==2);
+    CHECK(g::authored_row("{+flag} sr_idle@next %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(g::authored_row("{-seen +flag} %=give_task(demo) +seen%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+other} idle %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag +other} idle %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} sr_idle %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} idle %=give_task(demo) +unfenced%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} idle %=give_task(demo) =anything%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} idle %=give_task(other)%","flag","demo","sr_idle"));
     int actor{},manager{},registry{},old{},body{},other{};
     const g::Scope scope{{{{1,2},{3,4}},7,19,3,&actor,&registry},&manager,2,0};
     g::Snapshot before{scope,{{"finished_before",&old,10,QuestPhase::completed}}};

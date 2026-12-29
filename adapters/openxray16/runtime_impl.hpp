@@ -302,6 +302,7 @@ void frame(CActor* actor,const char* level) {
     managed_stalker_contact_native::clear();
     if(!playtest_enabled()){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
+    stock_task_grant::guest_receipts_tick();
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     typed_stock_quest::native::dynamic_reward_tick();
 #endif

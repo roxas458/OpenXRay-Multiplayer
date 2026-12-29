@@ -28,8 +28,9 @@ inside conditions and 125 positive named-zone conditions. Much of that
 catalog is actor-specific (teleports, cutscenes, puzzles, tutorial UI,
 health, inventory, hostility or reversible actor-presence flags). A
 generic any-player rewrite would incorrectly trigger actor0 effects.
-The present source-state safety anchors admit nine reviewed stock rows:
+The present source-state safety anchors admit eleven reviewed stock rows:
 
+* Jupiter science investigation: two distinct damaged-room entries; disarmed once the original shared flag is set. Both use a destination followed by the condition list.
 * Disappearance: two original direct triggers and four original named
   medic-location investigation states.
 * Plateau: the original armed arrival trigger, not the teleport itself.
@@ -42,6 +43,6 @@ These anchors refer to exact owner-supplied configuration hashes and
 original active sections, not custom quest definitions. Other uses of
 the same zone and all negative/outside conditions remain unmodified.
 The source checks optionally inspect the private script/config archives
-and verify all nine descriptions and both insertion lines. Raw game
+and verify all eleven descriptions and both insertion lines. Raw game
 resources are not distributed. Windows compilation and campaign
 playthrough are still acceptance gates.

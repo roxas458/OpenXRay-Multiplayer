@@ -15,15 +15,14 @@ bool service_checkpoint_markers(const ENetEvent& event,const std::uint8_t* data,
     const auto now=Clock::now();const auto& frame=packet->marker;
     if(server){
         const auto found=checkpoint_peers.find(event.peer);if(found==checkpoint_peers.end()||frame.op!=qm::Op::subscribe)return false;
-        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!grant||!ack||!row.selected||!row.control.journal_subscription||row.control.marker_subscription||
+        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);
+        if(!grant||!row.selected||!row.control.journal_subscription||
            !(packet->checkpoint==row.selected->offer.token)||packet->request!=row.native.request_serial||frame.level!=level()||
-           !native_guest_dialogue::same_ack(frame.ack,*ack)||
            !grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
-        row.control.marker_subscription=frame.ack;return true;
+        return checkpoint_read_admit(row,frame.ack,packet->serial,row.control.marker_read_serial,row.control.marker_subscription,now);
     }
     if(event.peer!=remote||frame.op!=qm::Op::snapshot||!checkpoint_motion_guest||!checkpoint_selected)return false;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!local.marker_subscription||!(packet->checkpoint==checkpoint_selected->offer.token)||
        packet->request!=checkpoint_native.request_serial||frame.level!=local.admitted.base.level||
        packet->serial!=std::uint64_t(local.marker_received_serial)+1||!qm::follows(*local.marker_subscription,frame.ack)||!qm::follows(frame.ack,*ack)||
@@ -32,6 +31,7 @@ bool service_checkpoint_markers(const ENetEvent& event,const std::uint8_t* data,
     // marker for an omitted/different canonical edition or guest task.
     const auto book=local.journal_mirror.view();
     if(!local.marker_mirror.apply(*local.marker_subscription,*ack,frame,book,native_guest_motion::millis(now)))return false;
+    local.marker_displayable=checkpoint_dialogue_guest_ack(now,false).has_value();
     local.marker_received_serial=frame.sequence;return true;
 }
 bool flush_checkpoint_markers(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){

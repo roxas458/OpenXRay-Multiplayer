@@ -10,6 +10,9 @@
 #include "map_manager.h"
 #include "map_location.h"
 #include "stock_quest_witness.hpp"
+#include "stock_story_life_native.hpp"
+#include "stock_task_party_script.hpp"
+#include "original_surge_task_adapter_native.hpp"
 #include "private_route_hooks.hpp"
 #include "managed_scripted_emission.hpp"
 
@@ -131,6 +134,31 @@ bool original_passive_pda(CPda& obj,const CSE_ALifeItemPDA& entity){
     },&p);
     lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);return !result&&p.ok;
 }
+// Snag's original dropped package is unusual: a real story PDA with
+// quest_item=false. Once the stock script has awarded it, the task can
+// point directly at that very package if it was dropped. This is not a
+// substitute for the original first award, box opening, hand-in or reward.
+bool package_lineage(CPda& obj,const CGameTask& task){
+    constexpr char section[]="zat_b33_safe_container";
+    namespace trace=stock_story_life_condition::contact_trace;
+    const auto text=[&](const char* key,const char* expected){
+        const char* value=pSettings->line_exist(section,key)?pSettings->r_string(section,key):nullptr;
+        return value&&!std::strcmp(value,expected);};
+    if(!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),section)||
+       !task.m_ID.c_str()||std::strcmp(task.m_ID.c_str(),"zat_b33_zaporojec")||
+       !Level().name().c_str()||std::strcmp(Level().name().c_str(),"zaton")||
+       !g_actor||!g_actor->HasInfo("zat_b33_find_package")||g_actor->HasInfo("zat_b33_refuse_task")||
+       g_actor->HasInfo("zat_b33_package_returned")||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||
+       obj.GetClassId()!=xray::make_clsid("S_PDA   ")||!text("story_id",section)||
+       !text("visual","dynamics\\equipments\\quest\\safe_container.ogf")||
+       !text("script_binding","bind_physic_object.init")||pSettings->line_exist(section,"play_function")||
+       !xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+    constexpr original_surge_task::cop::Pin items{29903,{{0xdb,0x17,0x47,0x33,0xe7,0x28,0x24,0xc3,0x13,0x56,0xa0,0x2f,0xc1,0xb7,0xab,0x36,0xac,0xd0,0x4d,0x48}},UINT64_C(0xbce1fd27ec8fca7d)};
+    const auto& tasks=stock_task_party::dependencies[6]; // pinned tm_zaton.ltx, actual branch read by the stock task manager
+    return original_surge_task::cop_resource("$game_config$","misc\\quest_items.ltx",items)&&
+        original_surge_task::cop_resource(tasks.alias,tasks.path,tasks.pin)&&
+        trace::observe_registered_pair(GEnv.ScriptEngine->lua(),section,obj.ID(),true)==trace::Pair::matched;
+}
 std::optional<Source> aimed(CActor& guest){
     auto* host=ground_native::host_ruck_anchor();
     if(!host||!g_actor||&guest==g_actor||!guest.g_Alive()||!g_actor->g_Alive()||g_actor->IsTalking()||g_actor->IsTrading()||
@@ -146,14 +174,15 @@ std::optional<Source> aimed(CActor& guest){
     if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&guest)||!direct.O||
        !std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f)return {};
     auto* obj=smart_cast<CPda*>(direct.O);
-    if(!obj||typeid(*obj)!=typeid(CPda)||!geom::in_range(eye,obj->Position())||!obj->IsQuestItem()||!obj->CanTake()||
+    if(!obj||typeid(*obj)!=typeid(CPda)||!geom::in_range(eye,obj->Position())||!obj->CanTake()||
        obj->is_helper_item()||obj->GetDropManual()||obj->CanPlayScriptFunction()||!obj->IsOff()||
        !obj->Local()||!obj->is_spawned()||!obj->getReady()||obj->getDestroy()||obj->object_removed()||!obj->getVisible()||
        !obj->getEnabled()||!obj->Visual()||obj->H_Parent()||obj->m_pInventory||
        Level().m_feel_deny.is_object_denied(obj))return {};
     const auto id=obj->ID();const auto* section=obj->cNameSect().c_str();
     if(!section||!*section||std::strlen(section)>127||!id||id==UINT16_MAX||!pSettings->section_exist(section)||
-       !pSettings->line_exist(section,"quest_item")||!pSettings->r_bool(section,"quest_item")||
+       !pSettings->line_exist(section,"quest_item")||bool(obj->IsQuestItem())!=pSettings->r_bool(section,"quest_item")||
+       (!obj->IsQuestItem()&&std::strcmp(section,"zat_b33_safe_container"))||
        !pSettings->line_exist(section,"can_trade")||pSettings->r_bool(section,"can_trade")||
        !pSettings->line_exist(section,"class")||pSettings->r_clsid(section,"class")!=obj->GetClassId())return {};
     const auto cls=obj->GetClassId();
@@ -183,16 +212,21 @@ std::optional<Source> aimed(CActor& guest){
        ai().alife().graph().level().object(id,true)!=entity)return {};
     auto& inv=g_actor->inventory();
     if(!g_actor->getReady()||g_actor->getDestroy()||inv.GetOwner()!=static_cast<CInventoryOwner*>(g_actor)||
-       inv.GetItemFromInventory(section)||!inv.CanTakeItem(obj)||inv.m_all.size()>1024||!ground_native::exact_stock_ruck_places(inv))return {};
+       inv.m_all.size()>1024||!ground_native::exact_stock_ruck_places(inv))return {};
+    // Vanilla CanTakeItem VERIFYs duplicate IDs. Reject a stale actor row
+    // before dereferencing inventory via either of the stock lookup paths.
+    for(const auto* row:inv.m_all)if(!row||row->object().ID()==id)return {};
+    if(inv.GetItemFromInventory(section)||!inv.CanTakeItem(obj))return {};
     const auto task=task_target(id,*entity);
-    if(!task||!task->first->m_ID.c_str()||!obj->OXRMP_StockQuestPickupUseCallback()||!original_passive_pda(*obj,*entity))return {};
+    if(!task||!task->first->m_ID.c_str()||(!obj->IsQuestItem()&&!package_lineage(*obj,*task->first))||
+       !obj->OXRMP_StockQuestPickupUseCallback()||!original_passive_pda(*obj,*entity))return {};
     // The full canonical registry must agree that this is a single
     // unparented object. A local alias, missing server row or stale task
     // reference never causes a new grant.
     const auto& rows=ai().alife().objects().objects();if(rows.size()>UINT16_MAX)return {};
     for(const auto& row:rows){const auto* other=row.second;if(!other||other->ID!=row.first||
         std::find(other->children.begin(),other->children.end(),id)!=other->children.end())return {};}
-    return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(obj),host,entity,task->first,task->second,id,obj->spawn_time(),section,task->first->m_ID.c_str(),task->first->m_ReceiveTime};
+    return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(obj),host,entity,task->first,task->second,id,obj->spawn_time(),section,task->first->m_ID.c_str(),task->first->m_ReceiveTime,bool(obj->IsQuestItem())};
 }
 }
 bool checkpoint_blocked()noexcept{
@@ -240,7 +274,7 @@ Result observe(const lifetime::Mark& role)noexcept{
         if(!item->H_Parent()&&!item->m_pInventory)return Result::pending;
         auto& inv=g_actor->inventory();
         if(item->H_Parent()!=g_actor||item->m_pInventory!=&inv||std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1||
-           inv.GetItemFromInventory(p.source.section.c_str())!=item||!item->IsQuestItem()||!ground_native::exact_stock_ruck_places(inv))return fail();
+           inv.GetItemFromInventory(p.source.section.c_str())!=item||bool(item->IsQuestItem())!=p.source.quest_flag||!ground_native::exact_stock_ruck_places(inv))return fail();
         if(std::count_if(inv.m_all.begin(),inv.m_all.end(),[&](const auto* row){return row&&row->object().cNameSect().c_str()&&
               p.source.section==row->object().cNameSect().c_str();})!=1)return fail();
         unsigned parents=0;
