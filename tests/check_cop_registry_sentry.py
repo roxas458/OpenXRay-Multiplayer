@@ -14,7 +14,7 @@ for x in ('remote_dialogue_receipt->live()', 'observer_action::same(remote_dialo
           'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)'):
     assert x in a,x
 assert 'script_dialogue::valid(s.story,s.script)' in q and 's.scope.script==script_dialogue::Person::none||(registry_effect_allowed(s.scope.script,s.definition)' in q
-assert 'a.script==b.script' in q and 'colonel_plain_greeting' in g and 'if(registry_start_id(f.graph.id)||f.graph.generic_npc_opening)return false;' in g
+assert 'a.script==b.script' in q and 'colonel_plain_greeting' in g and 'if((registry_start_id(f.graph.id)||f.graph.generic_npc_opening)&&!automatic_intro)return false;' in g
 assert all(x in r for x in ('pass!=2','if(named!=same)return 0','if(matches!=1)return 0','if(++seen>65534','lua_next(vm,table)'))
 assert '!script_dialogue::permits_commit(o.contact.script)' in w
 assert 'if(out.story==UINT32_MAX)' in w and 'if(script_only(o.contact))++size;' in w

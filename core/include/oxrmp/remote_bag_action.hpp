@@ -22,8 +22,11 @@ inline std::vector<Verb> choices(const rb::Image& image,const na::Outcome& actua
     const auto unique=std::count_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.kind==row->kind;})==1;
     const bool match_medkit=actual.medkits&&row->count==actual.medkits;
     const auto add=[&](Verb v){if(remote_native_inventory::available(v,actual))result.push_back(v);};
-    if(actual.repair_quote&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt&&
-       native_repair::matches(*actual.repair_quote,*row,image.money))add(Verb::repair_passive);
+    // The independently signed OH active equipment must agree with OI.
+    // The original mechanic menu can repair an item without moving its slot.
+    if(actual.repair_quote&&!image.detector&&!actual.echo_active&&row->id!=image.belt&&
+       bool(image.outfit)==actual.jacket_active&&bool(image.belt)==actual.medusa_belt_active&&
+       bool(image.hand)==actual.weapon.hand&&native_repair::matches(*actual.repair_quote,*row,image.money))add(Verb::repair_passive);
     switch(row->kind){
     case Kind::medkit:if(unique&&match_medkit){add(Verb::use_medkit);add(Verb::drop_medkit);}break;
     case Kind::bandage:if(unique&&actual.bandages_known&&row->count==actual.bandages){add(Verb::use_bandage);add(Verb::drop_bandage);}break;

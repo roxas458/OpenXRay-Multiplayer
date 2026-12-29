@@ -102,6 +102,41 @@ int main(){
     }};
     tq::Definition grant{tq::Kind::grant,"guide_topic","4","accept_info","stock_task","done_info","Thank you",{}, {},{},{"source", "caption","task","objective","1"}};
     sd::Frame f{scope,graph,journal,bags,{"0","1","2","3","4"},{{"4",grant}}, {},"Guide"};
+    {
+        // Actual original Pripyat medic introduction, including the
+        // later three passive variants. The new flag is automatic, never
+        // a clickable NPC line, and cannot be granted after re-entry.
+        const std::string topic="pri_a25_army_medic_start_dialog",meet="pri_a25_army_medic_acquaintance_done",
+            fifth="pri_b305_fifth_cam_end",instructions="pri_a28_colonel_instructions_sound_end";
+        auto first=f;first.scope.story=UINT32_MAX;first.scope.script=script_dialogue::Person::registered;
+        first.scope.registry_identity=47;first.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        first.registry_source="gameplay\\dialogs_pripyat.xml";
+        first.graph={topic,"",0,{},{},{},{
+            {"0","","",{},{},{},"",{"1"},false},
+            {"1","","",{},{},{},"",{"11","12","14","13"},false},
+            {"11",topic+"_11","Greeting",{},{meet},{},meet,{},false},
+            {"12",topic+"_12","Already met",{meet},{fifth},{},"",{},false},
+            {"14",topic+"_14","Later",{fifth},{instructions},{},"",{},false},
+            {"13",topic+"_13","Evacuation",{instructions},{},{},"",{},false}},"",true};
+        first.info_reads={{meet,false},{fifth,false},{instructions,false}};
+        first.eligible=sd::intro_eligible(first.graph,{});
+        tq::Definition effect{tq::Kind::story,topic,"11",meet,{},{},"Greeting",{},{meet},{},
+            {topic+"_11",topic+"_11","pure_original_info",meet,"0"}};
+        int index=0,data=0;effect.story_info=tq::StoryInfo{&index,&data,{}};effect.passive_roots=std::vector<tq::PassiveRoot>{};
+        first.effects={{"11",effect}};
+        const auto* introductory=sd::intro_terminal(first.graph,first.eligible);
+        CHECK(sd::intro_shape(first.graph)&&sd::roles(first.graph)&&introductory&&introductory->id=="11");
+        CHECK(sd::registry_source_frame(first)&&sd::automatic_intro(first)&&sd::valid(first));
+        CHECK(sd::opening_text_key(first)==std::optional<std::string>(topic+"_11"));
+        sd::Session forbidden;CHECK(!forbidden.begin(first,tq::Clock::now())&&!forbidden.begin_topics({first},tq::Clock::now()));
+        auto changed=first;changed.info_reads[meet]=true;changed.eligible=sd::intro_eligible(changed.graph,{meet});
+        CHECK(!sd::automatic_intro(changed)&&!sd::valid(changed));
+        changed=first;changed.eligible.insert("12");CHECK(!sd::automatic_intro(changed));
+        changed=first;changed.scope.script=script_dialogue::Person::beard;CHECK(!sd::automatic_intro(changed));
+        changed=first;changed.registry_source="gameplay\\dialogs_zaton.xml";CHECK(!sd::automatic_intro(changed));
+        changed=first;changed.graph.nodes[2].info="wrong_flag";CHECK(!sd::intro_shape(changed.graph)&&!sd::automatic_intro(changed));
+        changed=first;changed.effects.clear();CHECK(!sd::automatic_intro(changed));
+    }
     CHECK(sd::valid(f));sd::Session s;auto now=tq::Clock::now();
     auto offer=s.begin(f,now);CHECK(offer&&offer->options.size()==1&&offer->options.front().id=="0");
     auto first=s.choose(f,offer->token,"0",now);

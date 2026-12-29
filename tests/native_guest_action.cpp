@@ -1021,9 +1021,33 @@ int main(){
     const auto repaired_state=native_repair::project(repair_state,*repair_before.repair_quote);
     CHECK(repaired_state&&repaired_state->money==900&&repaired_state->items.front().condition==1000&&
           repaired_state->items.front().rounds==repair_state.items.front().rounds&&repaired_state->items.front().native_weapon==repair_state.items.front().native_weapon);
-    auto wrong_repair_state=repair_state;wrong_repair_state.hand=1;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
-    wrong_repair_state=repair_state;wrong_repair_state.money=1199;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
+    auto held_repair_state=repair_state;held_repair_state.hand=1;
+    auto held_expected=*repaired_state;held_expected.hand=1;
+    CHECK(native_repair::project(held_repair_state,*repair_before.repair_quote)==std::optional<personal::State>{held_expected});
+    auto wrong_repair_state=repair_state;wrong_repair_state.money=1199;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
     CHECK(!native_repair::project(*repaired_state,*repair_before.repair_quote));
+    // The exact same quote/receipt format may now repair a real wearing
+    // guest. No active slot, ammunition or belt may change as a side effect.
+    {
+        auto wearing=repair_before;auto repaired=repair_after;
+        for(auto* o:{&wearing,&repaired.value}){
+            o->jacket_known=o->jacket_carried=o->jacket_active=true;o->jacket_activation_available=false;
+            o->jacket_pickup_available=o->jacket_drop_available=o->echo_activation_available=o->echo_pickup_available=o->echo_drop_available=o->medusa_pickup_available=false;
+            o->echo_active=false;o->box_mask=0;o->extended_mask=0;o->capabilities=na::refresh_weapon_cap;
+            o->medusa_known=o->medusa_carried=o->medusa_belt_active=true;
+            o->weapon_mode_available=o->weapon_cycle_available=false;
+        }
+        CHECK(na::valid(wearing)&&na::valid(repaired));
+        const auto bytes=na::wire::encode(repaired);CHECK(!bytes.empty());
+        const auto read=na::wire::receipt(bytes.data(),bytes.size());
+        CHECK(read&&remote_native_inventory::follows(repair_request,*read,wearing));
+        auto changed=repaired;changed.value.medusa_belt_active=false;
+        CHECK(!remote_native_inventory::follows(repair_request,changed,wearing));
+        changed=repaired;changed.value.weapon.rounds--;
+        CHECK(!remote_native_inventory::follows(repair_request,changed,wearing));
+        changed=repaired;changed.value.native_jacket_deactivate=true;
+        CHECK(!na::valid(changed));
+    }
     {
         using Shop=native_repair::Provider;
         const auto half=*personal::condition_word(.5f);

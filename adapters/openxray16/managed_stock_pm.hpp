@@ -585,11 +585,14 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
     }
     bool set_repair_condition(CSE_ALifeItem& base,const personal::Item& prior,const personal::Item& target)override{
         const auto wear=personal::condition_float(target),old=personal::condition_float(prior);
-        if(equipped_||!wear||!old||!prior.condition_bits||!target.condition_bits||!(row_==prior)||
+        // The original upgrade menu can repair the exact equipped cell.
+        // exact() proves idle held/hidden state, slot and magazine before
+        // either condition write; no equip/holster or ammo mutation here.
+        if(!wear||!old||!prior.condition_bits||!target.condition_bits||!(row_==prior)||
            !exact(base,prior.id))return false;
         auto expected=prior;if(!personal::exact_pm_condition(expected,*wear)||!(expected==target))return false;
         // Exact original inventory menu SetCondition operation, on THIS
-        // protected passive stock object, followed by its actual CSE mirror.
+        // protected stock object, followed by its actual CSE mirror.
         this->SetCondition(*wear);base.m_fCondition=this->GetCondition();row_=target;
         try{const auto audited=exact(base,target.id);if(audited&&*audited==target)return true;}catch(...){}
         this->SetCondition(*old);base.m_fCondition=this->GetCondition();row_=prior;return false;

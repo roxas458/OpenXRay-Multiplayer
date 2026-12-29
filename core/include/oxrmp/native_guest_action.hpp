@@ -221,10 +221,10 @@ inline unsigned extended_units(const Outcome& o){
         (o.weapon.known?(weapon_count(o.weapon)+reserve_boxes(o.weapon)):0u)+unsigned(o.jacket_known&&o.jacket_carried)+unsigned(o.echo_known&&o.echo_carried)+unsigned(o.medusa_known&&o.medusa_carried);
 }
 inline bool valid(Outcome o){
-    if(o.repair_quote&&(!native_repair::valid(*o.repair_quote)||!o.inventory_known||!o.weapon.known||!o.extended.known||!o.jacket_known||o.jacket_active||o.echo_active))return false;
+    if(o.repair_quote&&(!native_repair::valid(*o.repair_quote)||!o.inventory_known||!o.weapon.known||!o.extended.known||!o.jacket_known||o.echo_active))return false;
     if(o.native_repair_paid){
         const auto& q=*o.native_repair_paid;
-        if(!native_repair::valid(q)||o.status!=Status::applied||!o.inventory_known||!o.weapon.known||!o.extended.known||!o.jacket_known||o.jacket_active||o.echo_active||
+        if(!native_repair::valid(q)||o.status!=Status::applied||!o.inventory_known||!o.weapon.known||!o.extended.known||!o.jacket_known||o.echo_active||
            o.repair_money_after!=q.money-q.price||o.native_shared_quest_pickup||o.native_weapon_mode||o.native_weapon_cycle||
            o.native_weapon_pickup||o.native_ammo_pickup!=native_weapon::Ammo::none||o.native_discharge||o.native_discharge_flight||
            o.native_bandage_before||o.native_box_code||o.native_consumed_code||o.native_extended_code||

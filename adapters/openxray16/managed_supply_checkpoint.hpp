@@ -645,6 +645,10 @@ public:
         static_assert(std::is_nothrow_move_assignable_v<std::optional<personal::State>>);
         std::optional<personal::State> captured{audited};
         if(row->kind==personal::Kind::jacket)jacket_expected_=*row;
+        // Only this exact quoted and paid native repair may improve the
+        // retained worn condition. Projection already proved unchanged rig,
+        // armor profile, active slot, belt and condition clocks.
+        worn_expected_=audited.native_worn;
         captured_=std::move(captured);return true;
     }
     bool note_weapon_mode(lifetime::Mark owner,const personal::State& before,const personal::State& audited){

@@ -677,9 +677,61 @@ inline bool duty_opening_shape(const Graph& g){
     }
     return true;
 }
+// Authenticated original first-contact / campaign-lead greetings. Only
+// these mounted retail graphs may include a PURE terminal give on an NPC
+// automatic path. Their complete installed XML pin and loaded CPhrase graph
+// are checked natively; these are identity metadata, not copied Lua/XML.
+struct IntroRule{std::string_view topic,profile,level,faction,phrase,flag;std::size_t nodes,source;script_dialogue::Person person;};
+inline constexpr IntroRule intro_rules[]={
+    {"jup_b217_stalker_tech_start","jup_b217_stalker_tech","jupiter","stalker","11","jup_b200_tech_materials_mentioned",7,2,script_dialogue::Person::registered},
+    {"jup_b220_trapper_start","jup_b220_trapper","jupiter","stalker","11","jup_b200_trapoer_first_meet",8,2,script_dialogue::Person::registered},
+    {"jup_b220_trapper_start","jup_b220_trapper","jupiter","stalker","13","jup_b212_jupiter_chimera_hunt_told",8,2,script_dialogue::Person::registered},
+    {"pri_a25_army_medic_start_dialog","pri_a25_army_medic","pripyat","army","11","pri_a25_army_medic_acquaintance_done",6,3,script_dialogue::Person::registered},
+    {"zat_b51_stalker_nimble_start","zat_a2_stalker_nimble","zaton","stalker","11","zat_b51_nimble_intro",7,1,script_dialogue::Person::registered},
+    {"zat_a2_stalker_barmen_start_dialog","zat_a2_stalker_barmen","zaton","stalker","11","zat_a2_stalker_barmen_setup",13,1,script_dialogue::Person::beard},
+    {"zat_b3_stalker_tech_start","zat_a2_stalker_mechanic","zaton","stalker","15","zat_b3_tech_first_meet",23,1,script_dialogue::Person::registered},
+    {"zat_b3_stalker_tech_start","zat_a2_stalker_mechanic","zaton","stalker","16","zat_a23_stalker_tech_told_about_battery",23,1,script_dialogue::Person::registered},
+};
+inline const IntroRule* intro_rule(std::string_view topic,std::string_view phrase={})noexcept{
+    for(const auto& row:intro_rules)if(row.topic==topic&&(phrase.empty()||row.phrase==phrase))return &row;
+    return nullptr;
+}
+inline bool intro_give(const Graph& g,const Node& n){
+    const auto* rule=intro_rule(g.id,n.id);
+    return rule&&rule->flag==n.info&&n.next.empty()&&!n.text.empty()&&n.more_info.empty()&&n.disable.empty()&&
+        n.action.empty()&&n.more_actions.empty()&&!n.finalizer;
+}
+inline bool intro_shape(const Graph& g){
+    const auto* rule=intro_rule(g.id);if(!rule||!g.generic_npc_opening||rule->nodes!=g.nodes.size()||g.priority||!g.caption.empty()||
+       !g.have.empty()||!g.lacks.empty()||!g.conditions.empty()||!g.topic_action.empty())return false;
+    for(const auto& row:intro_rules)if(row.topic==g.id){const auto* n=g.get(std::string(row.phrase));if(!n||!intro_give(g,*n))return false;}
+    for(const auto& n:g.nodes)if(!n.conditions.empty()||!n.action.empty()||!n.more_actions.empty()||n.finalizer||
+       (info_effect(n)&&!intro_give(g,n))||(!n.text.empty()&&n.text!=g.id+"_"+n.id))return false;
+    return true;
+}
+// Never choose a different branch from the stock engine. If a silent
+// decision has multiple valid paths or a terminal is ambiguous, refuse
+// this mutation; passive stock RNG remains in the existing opening lane.
+inline const Node* intro_terminal(const Graph& g,const std::set<std::string>& eligible){
+    if(!intro_shape(g))return nullptr;
+    const auto* node=g.get("0");
+    for(std::size_t hops=0;hops<g.nodes.size()&&node&&eligible.count(node->id);++hops){
+        if(!node->text.empty())return intro_give(g,*node)?node:nullptr;
+        const Node* next=nullptr;
+        for(const auto& id:node->next)if(eligible.count(id)){if(next)return nullptr;next=g.get(id);if(!next)return nullptr;}
+        node=next;
+    }
+    return nullptr;
+}
+inline std::set<std::string> intro_eligible(const Graph& g,const std::set<std::string>& known){
+    std::set<std::string> result;if(!intro_shape(g))return result;
+    for(const auto& n:g.nodes)if(std::all_of(n.have.begin(),n.have.end(),[&](const auto& id){return known.count(id)!=0;})&&
+       std::none_of(n.lacks.begin(),n.lacks.end(),[&](const auto& id){return known.count(id)!=0;}))result.insert(n.id);
+    return result;
+}
 inline std::optional<std::map<std::string,bool>> source_opening_roles(const Graph& g){
     if(!g.generic_npc_opening||g.priority<0||!g.topic_action.empty()||!duty_opening_shape(g)||
-       !std::all_of(g.conditions.begin(),g.conditions.end(),world_condition_name))return {};
+       !std::all_of(g.conditions.begin(),g.conditions.end(),world_condition_name)||(intro_rule(g.id)&&!intro_shape(g)))return {};
     const auto* entry=g.get("0");if(!entry)return {};
     std::map<std::string,bool> parity;std::set<std::string> active;
     const auto visit=[&](auto&& self,const Node& n,bool member)->bool{
@@ -695,7 +747,7 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
         const bool dormant_reward=g.id=="jup_b43_stalker_assistant_pripyat_start"&&n.id=="14"&&n.action=="dialogs_pripyat.transfer_artifact_af_baloon";
         const bool pilot=g.id==stock_route_autosave::pilot_start;
         const bool first_pilot=pilot&&(n.id=="11"||n.id=="61")&&n.info==stock_route_autosave::pilot_met&&n.more_info.empty()&&n.disable.empty();
-        if((info_effect(n)&&!repeat_guide&&!dormant_gift&&!first_pilot)||(!n.action.empty()&&!dormant_reward)||n.finalizer||
+        if((info_effect(n)&&!repeat_guide&&!dormant_gift&&!first_pilot&&!intro_give(g,n))||(!n.action.empty()&&!dormant_reward)||n.finalizer||
            !std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& cb){const auto* faction=stock_faction_dialogue::find(cb);
                return world_condition_name(cb)||(pilot&&surge_condition_name(cb))||
                    (!member&&faction&&stock_faction_dialogue::allows_start(*faction,g.id,n.id));})||
@@ -891,6 +943,7 @@ inline bool registry_source_topic(const Graph& g){
     // actor menu topics. Evacuation also contains authored dummy lines.
     // The ordinary source policy still refuses every other silent/first-NPC
     // effect; roles() checks the full original special graph before entry.
+    if(g.generic_npc_opening&&intro_rule(g.id))return intro_shape(g)&&bool(roles(g));
     const bool pripyat_first=stock_pripyat_start::topic(g.id);
     if(g.generic_npc_opening||registry_start_id(g.id)||
        (!g.topic_action.empty()&&(!stock_party_recruitment::topic(g.id)||!recruitment_topic_shape(g)))||
@@ -1074,6 +1127,10 @@ inline bool registry_source_frame(const Frame& f){
     // installed NPC happens to expose the same XML topic.
     if((stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&
        (f.scope.script!=script_dialogue::Person::kovalsky||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[3]))return false;
+    if(f.graph.generic_npc_opening){
+        const auto* rule=intro_rule(f.graph.id);
+        if(!rule||f.scope.script!=rule->person||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->source])return false;
+    }
     if(stock_raid::topic(f.graph.id)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[1])return false;
     if(const auto* lead=stock_campaign_custody::lead(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[lead->level=="zaton"?1:2])return false;
@@ -1450,7 +1507,14 @@ inline bool valid(const Frame& f){
     if(f.inquiry)return stock_inquiry_frame(f);
     if(stock_quest_inquiry::find(f.graph.id))return false;
     if(f.universal)return stock_universal_frame(f);
-    if(registry_start_id(f.graph.id)||f.graph.generic_npc_opening)return false; // never a member option
+    const bool automatic_intro=f.graph.generic_npc_opening&&intro_shape(f.graph);
+    if((registry_start_id(f.graph.id)||f.graph.generic_npc_opening)&&!automatic_intro)return false; // never a member option
+    if(automatic_intro){
+        const auto* terminal=intro_terminal(f.graph,f.eligible);
+        if(!terminal||f.registry_source.empty()||!f.resumed_gives.empty()||!f.passive_closes.empty()||f.effects.size()!=1)return false;
+        const auto effect=f.effects.find(terminal->id);
+        if(effect==f.effects.end()||effect->second.give_info!=terminal->info||!tq::registry_pure_effect(effect->second))return false;
+    }
     if(f.farewell){if(!stock_farewell_frame(f))return false;}
     else if(!f.registry_source.empty()){
         if(!registry_source_frame(f))return false;
@@ -1481,7 +1545,7 @@ inline bool valid(const Frame& f){
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
-    if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
+    if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation&&!automatic_intro&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
     for(const auto& [id,member_first]:f.passive_closes){
         const auto* n=f.graph.get(id);
         if(!f.scope.managed||!n||!f.eligible.count(id)||f.effects.count(id)||member_first!=parity->at(id)||
@@ -1567,6 +1631,11 @@ inline bool valid(const Frame& f){
 // has no member choice at all. The stock GUI automatically says both
 // dummy lines. The caller must still own the exact live begin request
 // and native Gate receipt before committing this one actual effect.
+inline const tq::Definition* automatic_intro(const Frame& f){
+    if(!f.graph.generic_npc_opening||!intro_rule(f.graph.id)||!valid(f))return nullptr;
+    const auto* terminal=intro_terminal(f.graph,f.eligible);
+    return terminal?&f.effects.at(terminal->id):nullptr;
+}
 inline const tq::Definition* automatic_evacuation(const Frame& f){
     namespace p=stock_pripyat_start;
     if(f.graph.id!=p::evacuation||!valid(f)||!f.scope.managed)return nullptr;
@@ -1580,6 +1649,7 @@ inline const tq::Definition* automatic_evacuation(const Frame& f){
 // is an authored dummy; never put its blank label on the wire.
 inline std::optional<std::string> opening_text_key(const Frame& f){
     namespace p=stock_pripyat_start;
+    if(const auto* intro=automatic_intro(f)){const auto* line=f.graph.get(intro->phrase);return line?std::optional<std::string>(line->text):std::nullopt;}
     if(!p::topic(f.graph.id)||!valid(f)||!f.scope.managed)return {};
     const auto* line=f.graph.get(f.graph.id==p::evacuation?"11":"0");
     if(!line||line->text.empty()||!f.eligible.count(line->id)||info_effect(*line)||!line->action.empty()||
@@ -1725,7 +1795,7 @@ public:
     void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();candidates_.clear();until_={};}}
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
-        try{if(!valid(f)||!f.resumed_gives.empty()||f.universal||f.inquiry||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
+        try{if(!valid(f)||f.graph.generic_npc_opening||!f.resumed_gives.empty()||f.universal||f.inquiry||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
             // An actual NPC starter speaks original phrase zero before its
             // first authored member alternatives. Never offer an NPC line
             // as if the member had said it.
@@ -1751,6 +1821,7 @@ public:
     // an NPC starter or a post-choice continuation. A verified effect on a
     // descendant does not imply the actor can reach it from the topic root.
     static bool reachable_topic_root(const Frame& f){
+        if(f.graph.generic_npc_opening)return false;
         if(f.inquiry)return stock_inquiry_frame(f);
         if(f.universal)return stock_universal_frame(f);
         const auto* entry=f.graph.get("0");std::map<std::string,bool> memo;
@@ -1772,7 +1843,7 @@ public:
             std::vector<std::size_t> admitted;
             for(std::size_t i=0;i<frames.size();++i){
                 const auto& f=frames[i];
-                if(!valid(f)||!f.resumed_gives.empty()||(f.farewell&&!f.farewell->seed)||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
+                if(!valid(f)||f.graph.generic_npc_opening||!f.resumed_gives.empty()||(f.farewell&&!f.farewell->seed)||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
                    base.journal.roots!=f.journal.roots||base.journal.book.rows!=f.journal.book.rows||!ids.insert(f.graph.id).second)return {};
                 if(!reachable_topic_root(f))continue;
                 const auto& label=f.graph.get("0")->label;

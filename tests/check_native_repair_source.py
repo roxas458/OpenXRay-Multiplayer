@@ -1,4 +1,4 @@
-"""Original Cardan quote, actual protected native item/cash transaction, exact OI receipt.
+"""Original mechanic quote, actual protected native item/cash transaction, exact OI receipt.
 Optional private archived metadata verifies the authored callbacks; never emits retail scripts.
 """
 from pathlib import Path
@@ -13,7 +13,7 @@ def ordered(s,*tokens):
         at=s.find(token,at);assert at>=0,token;at+=len(token)
 rules=read('core/include/oxrmp/native_repair.hpp')
 ordered(rules,'struct Quote','wear{},price{},money{}','q.price<=q.money','row.condition_bits','if(flags&1)return .65','if(flags&2)return .8','if(flags&4)return .9','actual==1.',
-        'std::floor(double(cost)*(1.-double(wear))*.6*percent)','row.id==q.logical','money==q.money','prior.hand==q.logical','exact_jacket_condition(*row,1.f)','exact_pm_condition(*row,1.f)','next.money=q.money-q.price')
+        'std::floor(double(cost)*(1.-double(wear))*.6*percent)','row.id==q.logical','money==q.money','bool(prior.outfit)!=bool(prior.native_worn)','exact_jacket_condition(*row,1.f)','exact_pm_condition(*row,1.f)','next.native_worn->condition_bits=*row->condition_bits','next.money=q.money-q.price')
 source=read(A+'stock_repair_native.hpp')
 ordered(source,'inventory_upgrades.script",8308','misc\\stalkers_upgrade_info.ltx','zat_a23_actor_has_access_card_to_testing_workshop','zat_b3_tech_discount_2','zat_b3_tech_discount_1',
         'cop_resource("$game_config$"','{6318,6530,1','{6625,6828,1','{7491,7641,2','{7693,7922,2','{7952,8242,2','{8274,8306,1','src::code(scratch.vm,1,range.count)',
@@ -27,21 +27,21 @@ reg=read(A+'remote_inventory_registry.inc')
 ordered(reg,'remote_repair_contact','RayPick(eye.origin','npc->IsTalking()','npc->IsTrading()',
         'IsTradeEnabled()','upgrade_mechanic()','stock_repair_native::mechanic_at','OXRMP_SpecificCharacterId()','tfGetRelationType(&a)','host_world_row(stock','geom::visible','stock_registered_contact::review','current_discount(*g_actor,*mechanic)',
         'remote_repair_offer','ruck->repair_quote','remote_repair_readiness','++active.box_edition','value.repair_quote=active.repair_offer->quote',
-        'remote_inventory_repair','offer->quote==*readiness.repair_quote','remote_repair_offer(r,before)','remote_inventory_peers','merchant->get_money()!=npc->m_dwMoney',
+        'remote_inventory_repair','offer->quote==*readiness.repair_quote','remote_repair_offer(r,before,step)','remote_inventory_peers','merchant->get_money()!=npc->m_dwMoney',
         'gear::journal().begin','bag.repair_passive','same_independent_equipment_peers','g_actor->get_money()!=host_money','merchant->get_money()!=npc_money','custody.note_repair',
         'remote_inventory_capture','gear::journal().finish','reply.native_repair_paid=offer->quote','reply.repair_money_after=*after->money')
 ruck=read(A+'managed_stock_ruck.hpp')
-ordered(ruck,'repair_quote(const personal::State& prior','actor_.InfinitiveMoney()','capture(actual)','owned(*u.entity,*u.ticket,u.born.mark())','prior.hand==row.id',
-        'item.CurrPlace()!=eItemPlaceRuck','personal::condition_word(item.GetCondition())','item.CInventoryItem::Cost()','native_repair::price','native_repair::project',
+ordered(ruck,'repair_quote(const personal::State& prior','actor_.InfinitiveMoney()','capture(actual)','owned(*u.entity,*u.ticket,u.born.mark())','const auto layout=stock_layout()','prior.hand==row.id','layout->outfit==index',
+        'item.CurrPlace()!=(active?eItemPlaceSlot:eItemPlaceRuck)','personal::condition_word(item.GetCondition())','item.CInventoryItem::Cost()','native_repair::price','native_repair::project',
         'repair_passive(const personal::State& prior','repair_quote(prior','native_repair::project(prior,quote)','pm->set_repair_condition',
         'jacket->SetCondition(*wear)','unit->entity->m_fCondition=jacket->GetCondition()','jacket->row_=to','condition(*old,*target)',
         'actor_.set_money(*next->money,false)','se_.m_dwMoney=money_','capture(actual)','actor_.set_money(*prior.money,false)','condition(*target,*old)')
 carrier=read(A+'managed_stock_pm.hpp')
-ordered(carrier,'set_repair_condition(CSE_ALifeItem& base','equipped_','exact(base,prior.id)','exact_pm_condition(expected,*wear)','this->SetCondition(*wear)',
+ordered(carrier,'set_repair_condition(CSE_ALifeItem& base','exact(base,prior.id)','exact_pm_condition(expected,*wear)','this->SetCondition(*wear)',
         'base.m_fCondition=this->GetCondition()','row_=target','exact(base,target.id)','this->SetCondition(*old)','row_=prior')
 durable=read(A+'managed_supply_checkpoint.hpp')
 ordered(durable,'note_repair(lifetime::Mark owner','snapshot_live(*base_,owner,before)','native_repair::project(before,quote)','gift_condition_continuity(audited)',
-        'jacket_expected_=*row','captured_=std::move(captured)')
+        'jacket_expected_=*row','worn_expected_=audited.native_worn','captured_=std::move(captured)')
 codec=read('core/include/oxrmp/native_guest_action.hpp')
 ordered(codec,'repair_passive=0x78','repair_quote,native_repair_paid','repair_money_after!=q.money-q.price','o.native_repair_paid&&!repair_verb(v)','repair?28:typed_box?27:',
         'put(r.value.repair_quote);put(r.value.native_repair_paid)','ack=read(d,n,28)','repair?33:0','native_repair::valid(offered)','native_repair::valid(paid)','repair_flags&2u')
@@ -83,7 +83,7 @@ if args.scripts and args.configs:print('PRIVATE_COP_REPAIR_ORACLE_OK: original e
 # New provider identity survives both UI confirmation and native settlement.
 ordered(rules,'enum class Provider','cardan=1,yar=2,signaller=3','story_free','provider==b.provider&&story_free==b.story_free','q.story_free?(story_provider(q.provider)&&!q.price):q.price!=0','if(earned)return 0.')
 ordered(source,'"jup_b19_freedom_yar",Provider::yar','"pri_a22_army_signaller",Provider::signaller','level=="jupiter"||level=="pripyat"','cfg->line_exist(mechanic,"discount_condlist")','n==which.bytes&&digest==which.digest','expected_condlist(vm,config,*q->mechanic)','story.HasInfo("pri_a25_free_repair")')
-ordered(reg,'!npc->IsTradeEnabled()','npc->SpecificCharacter().upgrade_mechanic()','stock_repair_native::mechanic_at','OXRMP_SpecificCharacterId()','specific.c_str(),mechanic->section','CharacterInfo().Profile().c_str(),mechanic->section','current_discount(*g_actor,*mechanic)','mechanic->provider','contact->discount,contact->provider','const auto live=remote_repair_offer(r,before)')
+ordered(reg,'!npc->IsTradeEnabled()','npc->SpecificCharacter().upgrade_mechanic()','stock_repair_native::mechanic_at','OXRMP_SpecificCharacterId()','specific.c_str(),mechanic->section','CharacterInfo().Profile().c_str(),mechanic->section','current_discount(*g_actor,*mechanic)','mechanic->provider','contact->discount,contact->provider','const auto live=remote_repair_offer(r,before,step)')
 ordered(codec,'provider_repair?29:repair?28:','service(r.value.repair_quote);service(r.value.native_repair_paid)','read(d,n,29)','(provider_repair?2:0)','q.provider=native_repair::Provider(tag&0x7fu)','!native_repair::story_provider(offered.provider)&&!native_repair::story_provider(paid.provider)')
 assert 'q.story_free=(tag&0x80u)!=0' in codec
 layout=(args.engine/'src/xrGame/ui/UITalkDialogWnd.cpp').read_text(encoding='utf-8-sig')
@@ -109,3 +109,24 @@ if args.configs:
             assert b'<mechanic_mode>1</mechanic_mode>' in profile
         assert b'+pri_a25_free_repair' in z.read('configs/misc/tm_pripyat.ltx')
     print('PRIVATE_COP_STORY_REPAIR_ORACLE_OK: two distinct stock registered mechanics, original waiver driven by the host story, genuine vanilla menu gating.')
+
+# Original native upgrade mode shows the equipped stock slots, and repair
+# writes just condition. The real target remains exactly in its owner slot.
+stock_ui=(args.engine/'src/xrGame/ui/UIActorMenuUpgrade.cpp').read_text(encoding='utf-8-sig')
+ordered(stock_ui,'void CUIActorMenu::InitUpgradeMode()', 'InitInventoryContents(m_pLists[eInventoryBagList])')
+stock_slots=(args.engine/'src/xrGame/ui/UIActorMenuInventory.cpp').read_text(encoding='utf-8-sig')
+ordered(stock_slots,'void CUIActorMenu::InitInventoryContents(', 'if (onlyBagList)', 'InitCellForSlot(INV_SLOT_2)', 'InitCellForSlot(INV_SLOT_3)', 'InitCellForSlot(OUTFIT_SLOT)')
+assert 'void SetCondition(float val) { m_fCondition = val; }' in (args.engine/'src/xrGame/inventory_item.h').read_text(encoding='utf-8-sig')
+ordered(reg,'remote_repair_offer(Row& r,const personal::State& prior,u64 step)', 'remote_inventory_mutation_ready(r,prior,step)',
+    'exact_worn_jacket', 'exact_active_medusa_belt', 'remote_repair_contact(r)', 'ruck->repair_quote')
+ordered(reg,'remote_inventory_repair(Row& r', 'participant.actor_->Visual()', 'private_bag_edition(before,exact,owned)',
+    'expected_source=*source', 'native_repair::matches', 'expected_source.image.money=', 'gear::journal().begin(role)',
+    'bag.repair_passive', 'participant.actor_->Visual()!=visual', 'private_bag_edition(*result.state,exact,owned)',
+    'expected_source.same(*unit_proof)', 'custody.note_repair')
+ordered(ruck,'repair_quote(const personal::State& prior','layout->held==index','layout->outfit==index',
+    'item.CurrPlace()!=(active?eItemPlaceSlot:eItemPlaceRuck)','IsQuestItem()','has_any_upgrades()',
+    'repair_passive(const personal::State& prior','bool(jacket->worn_entity_)!=(prior.outfit==from.id)',
+    'jacket->wear_capture_ready()','jacket->SetCondition(*wear)')
+ordered(guard,'bool(image.outfit)==actual.jacket_active','bool(image.belt)==actual.medusa_belt_active',
+    'bool(image.hand)==actual.weapon.hand','native_repair::matches')
+print('NATIVE_EQUIPPED_REPAIR_SOURCE_OK: original slots, exact same child/rig/payment and independent OH/OI active gear.')

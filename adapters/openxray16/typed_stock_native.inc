@@ -1382,18 +1382,34 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         names->clear();names->emplace_back(stock_route_autosave::zulus_topic.data());
     }
     // Vanilla NPC-start dialogue is chosen by its live AI manager, not
-    // CharacterInfo.ActorDialogs. Admit only these two exact authored
+    // CharacterInfo.ActorDialogs. Admit only the exact authored
     // starters; a real current starter precedes the ordinary topic menu.
     const auto start_dialog=[&]()->std::optional<std::string>{
-        if(!s->managed||contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)||
-           !g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"pripyat")||
-           typeid(*contact_match->object)!=typeid(CAI_Stalker))return {};
+        if(!s->managed||!script_read_window(*s)||!g_pGameLevel||!Level().name().c_str()||
+           typeid(*contact_match->object)!=typeid(CAI_Stalker)||!stock_story_queue_idle(*g_actor))return {};
         const auto& info=contact_match->owner->CharacterInfo();
         const auto profile=info.OXRMP_SpecificCharacterId();const auto group=info.Community().id();
-        if(!profile.c_str()||std::strcmp(profile.c_str(),stock_kovalsky::profile)||!group.c_str()||std::strcmp(group.c_str(),"army"))return {};
+        if(!profile.c_str()||!group.c_str())return {};
         auto* matched=dynamic_cast<CAI_Stalker*>(contact_match->object);if(!matched)return {};
-        const auto actual=matched->GetStartDialog();
-        if(!actual.c_str()||!stock_pripyat_start::topic(actual.c_str()))return {};
+        const auto actual=matched->GetStartDialog();if(!actual.c_str())return {};
+        // Inspect only the live AI-selected original greeting. A passive
+        // later visit falls through to simple_opening. No client chooses
+        // this ID, reply, flag, or branch and preview performs no write.
+        if(const auto* rule=sd::intro_rule(actual.c_str())){
+            if(contact_match->script!=rule->person||contact_match->simulation||rule->profile!=profile.c_str()||
+               rule->faction!=group.c_str()||rule->level!=Level().name().c_str())return {};
+            const auto* src=unique<CPhraseDialog>(actual);if(!src||!src->_xml)return {};
+            auto& xml=*src->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+            if(stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[rule->source]||!registry_xml_installed(xml.m_xml_file_name))return {};
+            const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",src->pos_in_file),actual.c_str(),true);
+            if(!graph||!sd::intro_shape(*graph))return {};
+            CPhraseDialog loaded;loaded.Load(actual);if(!metadata::loaded_graph(loaded,*graph))return {};
+            const auto* terminal=sd::intro_terminal(*graph,sd::intro_eligible(*graph,*known));
+            if(!terminal||known->count(terminal->info)||!current_story_source(terminal->info))return {};
+            return std::string(actual.c_str());
+        }
+        if(contact_match->script!=script_dialogue::Person::kovalsky||std::strcmp(Level().name().c_str(),"pripyat")||
+           std::strcmp(profile.c_str(),stock_kovalsky::profile)||std::strcmp(group.c_str(),"army")||!stock_pripyat_start::topic(actual.c_str()))return {};
         return std::string(actual.c_str());
     };
     // Resolve the exact active endgame NPC starter BEFORE the passive
@@ -1422,9 +1438,17 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         }
         const auto* source=unique<CPhraseDialog>(start_name);if(!source||!source->_xml)return {};
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
-        if(generic&&!registry_xml_installed(xml.m_xml_file_name))return {};
-        const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),start_name.c_str(),generic);
-        if(!graph||(generic?!sd::source_opening_roles(*graph):!sd::registry_start_graph(*graph)))return {};
+        const auto* intro=sd::intro_rule(start_name.c_str());
+        if(intro){
+            const auto profile=npc->CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=npc->CharacterInfo().Community().id();
+            if(contact_match->script!=intro->person||contact_match->simulation||!profile.c_str()||!faction.c_str()||
+               intro->profile!=profile.c_str()||intro->faction!=faction.c_str()||intro->level!=Level().name().c_str()||
+               stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[intro->source])return {};
+        }
+        const bool source_opening=generic||intro;
+        if(source_opening&&!registry_xml_installed(xml.m_xml_file_name))return {};
+        const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),start_name.c_str(),source_opening);
+        if(!graph||(source_opening?!sd::source_opening_roles(*graph):!sd::registry_start_graph(*graph)))return {};
         CPhraseDialog actual;actual.Load(start_name);if(!metadata::loaded_graph(actual,*graph))return {};
         sd::InfoReads reads;std::set<std::string> eligible;
         std::map<std::string,bool> world;
@@ -1735,7 +1759,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});
             continue; // no unreviewed dynamic text, action or default greeting
         }
-        auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
+        const bool intro_start=start&&*start==name.c_str()&&sd::intro_rule(name.c_str());
+        auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str(),intro_start);
         if(!graph)continue;
         if(contact_match->simulation&&!sd::simulation_skadovsk_topic(*graph))continue;
         bool source_derived=false;
@@ -1780,6 +1805,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         }
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
+        std::string intro_phrase;
+        if(intro_start){
+            const auto* terminal=sd::intro_terminal(*graph,sd::intro_eligible(*graph,*known));
+            if(!source_derived||!terminal||known->count(terminal->info)||!paid_flags||paid_flags->count(terminal->info))continue;
+            intro_phrase=terminal->id;
+        }
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
         if(source_derived)frame.registry_source=xml.m_xml_file_name;
         sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape,s->managed?contact_match->object:nullptr,frame.graph.id);
@@ -1811,11 +1842,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         for(auto& n:frame.graph.nodes){
             const auto& raw=(n.id=="0"&&!frame.graph.caption.empty())?frame.graph.caption:n.text;
             const bool silent_evacuation=frame.graph.id==stock_pripyat_start::evacuation&&n.text.empty();
-            if(n.text.empty()&&!silent_evacuation){
+            if(n.text.empty()&&!silent_evacuation&&!intro_start){
                 // Exact original passive automatic routing vertex.
                 n.label.clear();frame.eligible.insert(n.id);continue;
             }
-            if(silent_evacuation)n.label.clear();
+            if(n.text.empty())n.label.clear();
             else{
                 n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
                 if(!valid_dialogue_label(n.label)){unsupported=true;break;}
@@ -1827,7 +1858,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!pass){unsupported=true;break;}
             if(!n.conditions.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
-            if(!*pass)continue;
+            if(!*pass||(intro_start&&n.id!=intro_phrase))continue;
             const auto* shared_turnin=stock_shared_turnin::find(frame.graph.id);
             const bool split_handoff=shared_turnin&&shared_turnin->split_flags()&&source_derived&&s->managed&&
                 sd::shared_turnin_shape(frame.graph);
@@ -2025,7 +2056,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // Filter only while building a new managed actor-topic catalogue.
         // Entries for NPC-first dummy paths and actual in-progress topic
         // reinspection still obey their own exact entry/continuation rules.
-        if(other_topics&&!topic&&!stock_pripyat_start::topic(frame.graph.id)&&!sd::Session::reachable_topic_root(frame))continue;
+        if(other_topics&&!topic&&!intro_start&&!stock_pripyat_start::topic(frame.graph.id)&&!sd::Session::reachable_topic_root(frame))continue;
         if(frame.effects.empty()){
             // Do not change legacy one-topic resolution or displace any
             // previously supported task when adding optional conversation.
@@ -3175,7 +3206,9 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
             const auto row=Random.randI(0,static_cast<int>(static_variants->lines.size()));
             selected_static_opening=static_variants->lines[row].second;return true;
         };
-        if(const auto* automatic=sd::automatic_evacuation(inspected->frame)){
+        const auto* automatic=sd::automatic_evacuation(inspected->frame);
+        if(!automatic)automatic=sd::automatic_intro(inspected->frame);
+        if(automatic){
             // The original supplied start contains a stock automatic
             // effect, not a clickable quest choice. Only this authenticated
             // native BEGIN for the exact actual NPC can run that one proven
@@ -3183,7 +3216,7 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
             if(!managed_visit||!original_request||original_request->request().verb!=native_guest_dialogue::Verb::begin||
                !original_request->live(native_guest_motion::millis())||!original_request->lease().body_lifetime().same(bound.lease)||
                !candidates.empty()||!exclusive.clean())return {};
-            const auto native=inspected->roots.find("1011");
+            const auto native=inspected->roots.find(automatic->phrase);
             if(native==inspected->roots.end()||native->second)return {};
             Inspection terminal{{bound,*automatic,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
             // Execute rechecks the exact mounted source frame (including
@@ -3197,14 +3230,17 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
             // Actual flag is now irreversible, even if the next real menu
             // image cannot be presented yet. Reopening may only inspect the
             // post-flag stock greeting/actor topics, never rerun the dummy.
-            if(!g_actor||g_actor!=terminal.story||!g_actor->HasInfo(stock_pripyat_start::ready)){
+            if(!g_actor||g_actor!=terminal.story||!g_actor->HasInfo(automatic->give_info.c_str())){
                 quarantine(*auto_receipt);auto_receipt.reset();return {Status::requires_recovery,{},{},{},{}};
             }
             auto_receipt.reset();automatically_committed=true;
             candidates.clear();
             inspected=inspect_graph(ticket,witness,read_actor,nullptr,&candidates);
             if(!inspected||!exclusive.clean()||!tq::same_scope(bound,inspected->frame.scope)||
-               !managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit))return {Status::stale,{},{},{},{}};
+               !managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit)||sd::automatic_intro(inspected->frame)||sd::automatic_evacuation(inspected->frame))return {Status::stale,{},{},{},{}};
+            // Commit changed canonical flags; do not speak or consume RNG
+            // for a second (new visit) greeting in this same Begin.
+            inspected->hello.reset();inspected->opening_variants.reset();
         }
         candidates.push_back(std::move(inspected->frame));
         // A genuine stock farewell requires the original Lua label seed.

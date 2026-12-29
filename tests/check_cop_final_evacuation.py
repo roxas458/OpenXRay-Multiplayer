@@ -37,5 +37,5 @@ print('PASS: original final evacuation dummy routing and genuine ready/cover fla
 
 # The automatic path is now held to the same exact original source Gate as
 # a selected quest choice; it cannot bypass execute()'s live source recheck.
-automatic=native.split('if(const auto* automatic=sd::automatic_evacuation(inspected->frame))',1)[1]
+automatic=native.split('const auto* automatic=sd::automatic_evacuation(inspected->frame)',1)[1]
 assert automatic.index('sd::registry_source_frame(inspected->frame)')<automatic.index('terminal.registry_frame=&inspected->frame')<automatic.index('gate().publish')<automatic.index('execute(&terminal')

@@ -314,6 +314,63 @@ int main(){
         CHECK(mode_custody.snapshot_live(mode_source,mode_owner.mark(),*mode_after)&&!mode_custody.snapshot_live(mode_source,mode_owner.mark(),mode_before));
         CHECK(!mode_custody.note_weapon_mode(mode_owner.mark(),mode_before,*mode_after)&&mode_custody.retire(mode_owner.mark(),*mode_after));
         CHECK(mode_custody.acquire(mode_source,other.mark())==*mode_after);
+        // Real owner-bound repair projection retains a held item, the
+        // worn native rig identity, Medusa dose and other exact carry.
+        // The Handoff may admit only the single paid repair, never a generic
+        // increase of condition, cash, or replacement of an armor rig.
+        {
+            auto wearing=mode_before;wearing.money=1200;wearing.wounds=managed_wound::Snapshot{};
+            wearing.metabolism=managed_metabolism::capture(.5f,.5f,.6f,.7f);wearing.psy_health_bits=managed_metabolism::one;
+            personal::Item suit{11,personal::Kind::jacket,1,1000,0};suit.native_outfit=personal::OutfitSection::sunrise;
+            CHECK(personal::exact_jacket_condition(suit,.75f));wearing.items.push_back(suit);
+            wearing.items.push_back({12,personal::Kind::medusa,1,1000,0});wearing.outfit=11;wearing.belt=12;
+            wearing.native_worn=personal::NativeWornOutfit{11,*suit.condition_bits,11,22,33,44,55};
+            const auto dose=managed_medusa_belt::advance(managed_medusa_belt::Clock{},.05f,managed_medusa_belt::stock_rate);
+            CHECK(dose);wearing.medusa_clock=dose->next;
+            CHECK(pi::managed_worn_checkpoint_state(wearing));
+            const native_repair::Quote armor_quote{11,*suit.condition_bits,150,1200};
+            const auto repaired=native_repair::project(wearing,armor_quote);CHECK(repaired);
+            auto expected=wearing;expected.money=1050;expected.native_worn->condition_bits=personal::max_condition_bits;
+            CHECK(personal::exact_jacket_condition(expected.items[expected.items.size()-2],1.f));
+            CHECK(*repaired==expected&&pi::managed_worn_checkpoint_state(*repaired));
+            auto legacy=wearing;legacy.native_worn.reset();CHECK(!native_repair::project(legacy,armor_quote));
+            auto stale=wearing;stale.money=1199;CHECK(!native_repair::project(stale,armor_quote));
+            auto wrong_clock=wearing;wrong_clock.medusa_clock.reset();CHECK(!native_repair::project(wrong_clock,armor_quote));
+            auto repair_source=previous;repair_source.member.state=wearing;
+            managed_supply::Handoff repair_custody;lifetime::Owner repair_owner;
+            CHECK(repair_custody.acquire(repair_source,repair_owner.mark())==std::optional<personal::State>{wearing});
+            CHECK(!repair_custody.snapshot_live(repair_source,repair_owner.mark(),*repaired));
+            auto fake=*repaired;fake.native_worn->armor_profile++;
+            CHECK(!repair_custody.note_repair(repair_owner.mark(),wearing,armor_quote,fake));
+            fake=*repaired;fake.money=1200;CHECK(!repair_custody.note_repair(repair_owner.mark(),wearing,armor_quote,fake));
+            CHECK(!repair_custody.note_repair(other.mark(),wearing,armor_quote,*repaired));
+            CHECK(repair_custody.note_repair(repair_owner.mark(),wearing,armor_quote,*repaired));
+            CHECK(repair_custody.snapshot_live(repair_source,repair_owner.mark(),*repaired));
+            CHECK(!repair_custody.note_repair(repair_owner.mark(),wearing,armor_quote,*repaired));
+            const auto weapon_row=std::find_if(repaired->items.begin(),repaired->items.end(),[&](const auto& row){return row.id==repaired->hand;});
+            CHECK(weapon_row!=repaired->items.end()&&weapon_row->condition_bits);
+            const native_repair::Quote held_quote{weapon_row->id,*weapon_row->condition_bits,200,*repaired->money};
+            const auto repaired_held=native_repair::project(*repaired,held_quote);CHECK(repaired_held&&repaired_held->money==850);
+            auto held_expected=*repaired;held_expected.money=850;
+            const auto held_row=std::find_if(held_expected.items.begin(),held_expected.items.end(),[&](const auto& row){return row.id==held_expected.hand;});
+            CHECK(held_row!=held_expected.items.end()&&personal::exact_pm_condition(*held_row,1.f));
+            CHECK(*repaired_held==held_expected&&!repair_custody.snapshot_live(repair_source,repair_owner.mark(),*repaired_held));
+            CHECK(repair_custody.note_repair(repair_owner.mark(),*repaired,held_quote,*repaired_held));
+            CHECK(repair_custody.retire(repair_owner.mark(),*repaired_held)&&repair_custody.acquire(repair_source,other.mark())==repaired_held);
+            // Right click on the exact worn row must match independent OH
+            // cash and active slots, not a stale quote for another item.
+            namespace rb=remote_native_bag;namespace na=native_guest_action;namespace ba=remote_bag_action;
+            const auto image=rb::project(wearing,1.f);CHECK(image);
+            rb::View view{7,*image,41};na::Outcome ready{na::Status::idle};ready.inventory_known=ready.bandages_known=true;
+            const auto held_summary=na::weapon_state(wearing);CHECK(held_summary);ready.weapon=*held_summary;ready.extended.known=true;
+            ready.jacket_known=ready.jacket_carried=ready.jacket_active=ready.echo_known=true;
+            ready.medusa_known=ready.medusa_carried=ready.medusa_belt_active=true;ready.repair_quote=armor_quote;
+            const ba::Choice repair_click{41,7,11,na::Verb::repair_passive,armor_quote};
+            CHECK(ba::allowed(repair_click,view,ready));
+            auto stale_view=view;stale_view.image.money++;CHECK(!ba::allowed(repair_click,stale_view,ready));
+            auto no_belt=ready;no_belt.medusa_belt_active=false;CHECK(!ba::allowed(repair_click,view,no_belt));
+            auto wrong_item=repair_click;wrong_item.logical=wearing.hand;CHECK(!ba::allowed(wrong_item,view,ready));
+        }
         auto wrong_hand=equipped;wrong_hand.hand=3;CHECK(!pi::managed_state(wrong_hand));
         wrong_hand.hand=99;CHECK(!pi::managed_state(wrong_hand));
         // Old logical book cannot distinguish a known-money legacy equipped

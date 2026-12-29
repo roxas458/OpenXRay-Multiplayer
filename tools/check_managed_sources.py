@@ -115,6 +115,7 @@ CHECKS = (
     ("check_cop_kovalsky_questions.py", "positional"),
     ("check_cop_campaign_custody.py", "positional"),
     ("check_cop_pripyat_starts.py", "positional"),
+    ("check_cop_story_introductions.py", "positional"),
     ("check_cop_final_evacuation.py", "positional"),
     ("check_cop_pripyat_greetings.py", "positional"),
     ("check_cop_passive_story_inquiries.py", ""),

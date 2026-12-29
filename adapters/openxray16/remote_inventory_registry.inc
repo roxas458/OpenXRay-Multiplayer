@@ -215,20 +215,31 @@ std::optional<stock_repair_native::Contact> remote_repair_contact(Row& r){
     const auto discount=stock_repair_native::current_discount(*g_actor,*mechanic);if(!discount)return {};
     return stock_repair_native::Contact{static_cast<const CGameObject*>(npc),static_cast<const CSE_Abstract*>(stock),*identity,npc->ID(),npc->spawn_time(),mechanic->provider,*discount};
 }
-std::optional<stock_repair_native::Offer> remote_repair_offer(Row& r,const personal::State& prior){
+std::optional<stock_repair_native::Offer> remote_repair_offer(Row& r,const personal::State& prior,u64 step){
+    if(!r.participant||!r.managed||!r.managed->ruck||!remote_inventory_mutation_ready(r,prior,step)||
+       r.participant->wound_medicine_.active())return {};
+    // Repair may retain the real native worn/held item, but not a pending
+    // wound/gear transition or an unverified belt dose. All stock custody,
+    // actual body and original condition clocks remain independently proved.
+    if(prior.native_worn){
+        const auto* armor=r.participant->committed_jacket();auto& stock=*r.managed->ruck;
+        if(!armor||stock.exact_worn_jacket([&](const auto& e){return exact_supply(r,e);},
+           [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);})!=armor||
+           (prior.belt&&stock.exact_active_medusa_belt()!=std::optional<u16>{prior.belt}))return {};
+    }else if(prior.outfit||prior.belt)return {};
     const auto contact=remote_repair_contact(r);if(!contact)return {};
     const auto quote=r.managed->ruck->repair_quote(prior,contact->discount,contact->provider,[&](const auto& e){return exact_supply(r,e);},
         [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
     return quote?std::optional<stock_repair_native::Offer>{stock_repair_native::Offer{*contact,*quote}}:std::nullopt;
 }
-void remote_repair_readiness(Row& r,const personal::State& prior,native_guest_action::Outcome& value){
+void remote_repair_readiness(Row& r,const personal::State& prior,u64 step,native_guest_action::Outcome& value){
     auto& active=*r.managed->remote_active;
-    if(!managed_pickup_origin(r)||prior.outfit||prior.detector||prior.belt||prior.native_worn){
+    if(!managed_pickup_origin(r)||prior.detector){
         active.repair_offer.reset();active.repair_probe_at=0;return;
     }
     const auto now=managed_action_now();
     if(!active.repair_probe_at||now<active.repair_probe_at||now-active.repair_probe_at>=350){
-        const auto offered=remote_repair_offer(r,prior);
+        const auto offered=remote_repair_offer(r,prior,step);
         if(!offered||!active.repair_offer||!(*offered==*active.repair_offer)){
             active.repair_offer.reset();
             if(offered&&active.box_edition!=UINT64_MAX){++active.box_edition;active.repair_offer=offered;}
@@ -428,7 +439,7 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
         [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);});
     if(!p.wound_medicine_.active()){
         remote_box_readiness(r,actual,step,value);
-        if(!worn)remote_repair_readiness(r,actual,value);
+        remote_repair_readiness(r,actual,step,value);
     }
     if(!active.inventory_medkit&&!active.inventory_drop&&!active.inventory_pickup&&!active.host_menu_transfer&&!active.host_credit&&managed_pickup_origin(r)){
         // The original Lua identity/marker witness is intentionally bounded.
@@ -462,7 +473,7 @@ native_guest_action::Outcome remote_inventory_repair(Row& r,const personal::Stat
     auto& active=*r.managed->remote_active;const auto offer=active.repair_offer;
     if(!offer||!readiness.repair_quote||!denied.repair_quote||!(offer->quote==*readiness.repair_quote)||!(offer->quote==*denied.repair_quote)||
        !remote_inventory_mutation_ready(r,before,step)||!remote_native_inventory::available(na::Verb::repair_passive,denied))return denied;
-    const auto live=remote_repair_offer(r,before);const auto peers=remote_inventory_peers(r,step);
+    const auto live=remote_repair_offer(r,before,step);const auto peers=remote_inventory_peers(r,step);
     if(!live||!(*live==*offer)||!peers)return denied;
     auto* stock=dynamic_cast<const CSE_ALifeCreatureActor*>(server_.ID_to_entity(0));
     auto* merchant=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer->contact.id));
@@ -472,16 +483,30 @@ native_guest_action::Outcome remote_inventory_repair(Row& r,const personal::Stat
        merchant->get_money()!=npc->m_dwMoney)return denied;
     const auto host_money=stock->m_dwMoney,npc_money=npc->m_dwMoney;
     const auto role=r.managed->role_life.mark();auto& bag=*r.managed->ruck;const auto birth=bag.pickup_bag();
-    if(!gear::journal().begin(role))return denied;
+    auto& participant=*r.participant;auto* visual=participant.actor_->Visual();auto* form=participant.actor_->GetCForm();
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto source=bag.private_bag_edition(before,exact,owned);if(!source)return denied;
+    // Independently compare the same exact native child birth/precise OH
+    // data before and after repair. No replacement can masquerade as a
+    // repaired object, even if its displayed row and ID are identical.
+    auto expected_source=*source;
+    const auto target=std::find_if(expected_source.image.rows.begin(),expected_source.image.rows.end(),
+        [&](const auto& row){return row.id==offer->quote.logical;});
+    if(target==expected_source.image.rows.end()||!native_repair::matches(offer->quote,*target,source->image.money)||
+       !(target->kind==personal::Kind::jacket?personal::exact_jacket_condition(*target,1.f):personal::exact_pm_condition(*target,1.f)))return denied;
+    expected_source.image.money=offer->quote.money-offer->quote.price;
+    if(!expected_source.valid()||!gear::journal().begin(role))return denied;
     try{
-        const auto result=bag.repair_passive(before,offer->quote,offer->contact.discount,
-            [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+        const auto result=bag.repair_passive(before,offer->quote,offer->contact.discount,exact,owned);
         const auto others=remote_inventory_peers(r,step);
-        if(result.status==gear::Status::recovery||!result.state||!gear::journal().owns(role)||!bag.pickup_bag().same(birth)||
-           !complete_supply_scene(r)||!others||!same_independent_equipment_peers(*peers,*others)||
-           server_.ID_to_entity(0)!=stock||!g_actor||g_actor->get_money()!=host_money||stock->m_dwMoney!=host_money||
+        if((result.status!=gear::Status::applied&&result.status!=gear::Status::denied)||!result.state||!gear::journal().owns(role)||!bag.pickup_bag().same(birth)||
+           !complete_supply_scene(r)||!r.managed->role_life.mark().same(role)||!others||!same_independent_equipment_peers(*peers,*others)||
+           participant.actor_->Visual()!=visual||participant.actor_->GetCForm()!=form||server_.ID_to_entity(0)!=stock||!g_actor||g_actor->get_money()!=host_money||stock->m_dwMoney!=host_money||
            Level().Objects.net_Find(offer->contact.id)!=merchant||server_.ID_to_entity(offer->contact.id)!=npc||
            merchant->get_money()!=npc_money||npc->m_dwMoney!=npc_money)return remote_inventory_fault(r);
+        const auto unit_proof=bag.private_bag_edition(*result.state,exact,owned);
+        if(!unit_proof||!(result.status==gear::Status::applied?expected_source.same(*unit_proof):source->same(*unit_proof)))return remote_inventory_fault(r);
         if(result.status==gear::Status::applied&&!active.custody.note_repair(role,before,offer->quote,*result.state))return remote_inventory_fault(r);
         const auto after=remote_inventory_capture(r,step);
         if(!after||!(*after==*result.state)||(result.status==gear::Status::denied&&!(*after==before))||!gear::journal().finish(role))return remote_inventory_fault(r);

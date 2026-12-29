@@ -730,20 +730,28 @@ public:
     // Use the original unmodded base item cost, never its loaded magazine
     // value, peer claim, display permille or a reconstructed stock child.
     std::optional<native_repair::Quote> repair_quote(const personal::State& prior,double discount,native_repair::Provider provider,const Exact& actual,const Own& owned)const{
-        if(!prior.money||prior.outfit||prior.detector||prior.belt||prior.native_worn||!actual||!owned||pending_||!shape(se_)||
+        if(!prior.money||prior.detector||bool(prior.outfit)!=bool(prior.native_worn)||
+           (prior.belt&&(!prior.native_worn||!prior.medusa_clock))||!actual||!owned||pending_||!shape(se_)||
            &actor_==g_actor||!pSettings)return {};
         const auto* character=actor_.SpecificCharacter().get_sd();
         if(!character||!character->IsLoaded()||actor_.InfinitiveMoney())return {};
         const auto sampled=capture(actual);if(!sampled||!(*sampled==prior))return {};
         for(const auto& u:units_)if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+        const auto layout=stock_layout();if(!layout)return {};
         for(const auto& row:prior.items){
-            if(prior.hand==row.id||!native_repair::supported(row))continue;
+            if(!native_repair::supported(row))continue;
             const auto at=std::find_if(units_.begin(),units_.end(),[&](const auto& u){return u.logical==row.id&&u.kind==row.kind;});
             if(at==units_.end()||!at->local||!at->entity)return {};
+            const auto index=std::size_t(at-units_.begin());
+            const bool held=prior.hand==row.id,worn=prior.outfit==row.id,active=held||worn;
+            if((layout->held==index)!=held||(layout->outfit==index)!=worn||layout->belt==index)return {};
             auto& item=at->local->item();auto& obj=at->local->object();
             const auto* section=obj.cNameSect().c_str();
-            if(item.m_pInventory!=&inv_||item.CurrPlace()!=eItemPlaceRuck||obj.H_Parent()!=&actor_||at->entity->ID_Parent!=se_.ID||
-               std::count(inv_.m_ruck.begin(),inv_.m_ruck.end(),&item)!=1||!item.IsUsingCondition()||item.IsQuestItem()||item.has_any_upgrades()||
+            // stock_layout and capture already prove exact native slot
+            // objects. Recheck the selected cell's native placement, not
+            // a fake unequip or transfer to a temporary repair inventory.
+            if(item.m_pInventory!=&inv_||item.CurrPlace()!=(active?eItemPlaceSlot:eItemPlaceRuck)||obj.H_Parent()!=&actor_||at->entity->ID_Parent!=se_.ID||
+               std::count(inv_.m_ruck.begin(),inv_.m_ruck.end(),&item)!=(active?0:1)||!item.IsUsingCondition()||item.IsQuestItem()||item.has_any_upgrades()||
                !section||!pSettings->section_exist(section)||!pSettings->line_exist(section,"cost")||
                personal::condition_word(item.GetCondition())!=row.condition_bits||personal::condition_word(at->entity->m_fCondition)!=row.condition_bits)return {};
             const auto cost=pSettings->r_u32(section,"cost");
@@ -768,8 +776,9 @@ public:
             if(auto* pm=dynamic_cast<LocalPM*>(unit->local.get()))return pm->set_repair_condition(*unit->entity,from,to);
             auto* jacket=dynamic_cast<LocalJacket*>(unit->local.get());
             const auto wear=personal::condition_float(to),original=personal::condition_float(from);
-            if(!jacket||!wear||!original||jacket->worn_entity_||!jacket->wear_capture_ready()||!(jacket->row_==from)||
-               !jacket->exact(*unit->entity,from.id))return false;
+            if(!jacket||!wear||!original||bool(jacket->worn_entity_)!=(prior.outfit==from.id)||
+               (jacket->worn_entity_&&jacket->worn_entity_!=unit->entity.get())||
+               !jacket->wear_capture_ready()||!(jacket->row_==from)||!jacket->exact(*unit->entity,from.id))return false;
             auto projected=from;if(!personal::exact_jacket_condition(projected,*wear)||!(projected==to))return false;
             jacket->SetCondition(*wear);unit->entity->m_fCondition=jacket->GetCondition();jacket->row_=to;
             try{const auto row=jacket->exact(*unit->entity,to.id);if(row&&*row==to)return true;}catch(...){}

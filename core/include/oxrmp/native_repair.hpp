@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace oxrmp::native_repair {
-// Exact CoP stock repair offer for one actual passive private unit. The
+// Exact CoP stock repair offer for one actual private equipment unit. The
 // guest receives a host quote, never supplies its price, wear or NPC ID.
 // Do not accept a generic zero-price quote in the original Cardan format.
 // OV29 separately identifies the native mechanic and earned free service.
@@ -55,10 +55,18 @@ inline bool matches(const Quote& q,const personal::Item& row,std::uint32_t money
     return valid(q)&&supported(row)&&row.id==q.logical&&row.condition_bits==std::optional<std::uint32_t>{q.wear}&&money==q.money;
 }
 inline std::optional<personal::State> project(const personal::State& prior,const Quote& q){
-    if(!personal::valid(prior)||!prior.money||prior.outfit||prior.detector||prior.belt||prior.native_worn||prior.hand==q.logical)return {};
+    if(!personal::valid(prior)||!prior.money||prior.detector||
+       bool(prior.outfit)!=bool(prior.native_worn)||(prior.belt&&(!prior.native_worn||!prior.medusa_clock)))return {};
     auto next=prior;auto row=std::find_if(next.items.begin(),next.items.end(),[&](const auto& r){return r.id==q.logical;});
     if(row==next.items.end()||!matches(q,*row,*prior.money))return {};
     if(!(row->kind==personal::Kind::jacket?personal::exact_jacket_condition(*row,1.f):personal::exact_pm_condition(*row,1.f)))return {};
+    // A verified, actively worn outfit stays in its native slot, and only
+    // its actual condition word changes. The retained visual/rig/bone-table
+    // identity, belt dose clock and every other personal value remain exact.
+    if(next.native_worn&&next.outfit==q.logical){
+        if(row->kind!=personal::Kind::jacket||!row->condition_bits)return {};
+        next.native_worn->condition_bits=*row->condition_bits;
+    }
     next.money=q.money-q.price;
     return personal::valid(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
 }

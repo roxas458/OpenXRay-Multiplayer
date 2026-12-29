@@ -51,4 +51,5 @@ assert 'f.scope.script!=script_dialogue::Person::kovalsky||stock_registry_xml::s
 assert native.index('const auto start=start_dialog();')<native.index('const auto registry_opening=')
 assert '(zulus_resume||start)?std::optional<sd::StaticOpening>' in native
 assert '&&!registry_opening&&!hello&&!zulus_resume&&!start)return {}' in native
-assert 'contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)' in native
+starter=native.split('const auto start_dialog=',1)[1].split('const auto start=start_dialog()',1)[0]
+assert '!s->managed||!script_read_window(*s)' in starter and 'contact_match->script!=script_dialogue::Person::kovalsky||std::strcmp(Level().name().c_str(),"pripyat")' in starter
