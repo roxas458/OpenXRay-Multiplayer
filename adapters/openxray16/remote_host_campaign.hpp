@@ -80,7 +80,7 @@ inline std::optional<Package> resolve(const fs::path& saves,Guid campaign,const 
         if(!remote_checkpoint::cache_detail::private_directory(folder,true)||
            !remote_checkpoint::cache_detail::private_directory(transfer,true)||
            !io::separate(transfer,saves)||!exact_scope(folder,expected)||
-           dropin_local::marker(transfer)!=campaign||!dropin_local::seeded(transfer))return {};
+           !dropin_local::seeded_exact(transfer,campaign))return {};
         return Package{campaign,transfer};
     }catch(...){return {};}
 }

@@ -28,8 +28,8 @@ order(click,"const auto presented_panel=", "const auto presented_listener=", "re
       "!presented_listener.same(displayed_listener_)", "presented_close!=displayed_close_", "remote_host_button();")
 assert 'stop_remote_guest();clear_close_request();remote_panel_=~0u;' in menu
 tick=region(menu,"void tick_remote()", "void revoke_surface()")
-order(tick,"const auto waiting=host.waiting_for_native_owner()", "if(close_armed(", "remote_join_menu::close_hint(ru_)",
-      "displayed_auto_armed_", "remote_ip_menu::auto_warning(ru_)", "displayed_ip_request_", "remote_ip_menu::compare(ru_)", "help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))", "remote_ip_menu::assigned_slots(ru_)", "remote_ip_menu::host_hint(ru_)")
+order(tick,"room_waiting_=host.waiting_for_native_owner()", "if(close_armed(", "remote_join_menu::close_hint(ru_)",
+      "displayed_auto_armed_", "remote_ip_menu::auto_warning(ru_)", "displayed_ip_request_", "remote_ip_menu::compare(ru_)", "remote_join_menu::connected_guests(ru_)", "remote_join_menu::preparing_guests(ru_)", "remote_ip_menu::host_hint(ru_)")
 assert "map_assets_->SetText((std::string(remote_join_menu::maps_waiting" not in tick
 # Inspecting options or submitting invalid fields is not consent to stop the host.
 draft=region(menu,"if(from==mode_&&entry_==Entry::settings)", "if(from==shared_")

@@ -86,6 +86,16 @@ inline std::optional<Guid> initialize(const fs::path& dir)noexcept{
 inline bool seeded(const fs::path& dir)noexcept{
     try{auto id=marker(dir);auto b=io::read(dir/"lineage.claim",24,24);return id&&b&&b==format::id(*id);}catch(...){return false;}
 }
+// Bind marker and claim to the SAME expected campaign in one exact
+// protected read, rather than first observing a marker and then separately
+// accepting whichever campaign happens to be seeded on a second read.
+inline bool seeded_exact(const fs::path& dir,Guid expected)noexcept{
+    try{
+        if(expected==Guid{}||marker(dir)!=expected)return false;
+        const auto claim=io::read(dir/"lineage.claim",24,24);
+        return claim&&*claim==format::id(expected);
+    }catch(...){return false;}
+}
 inline bool claim(const fs::path& dir,Guid id)noexcept{
     try{return marker(dir)==id&&io::write(dir,"lineage.claim",format::id(id));}catch(...){return false;}
 }

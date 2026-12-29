@@ -27,3 +27,28 @@ assert "void invalidate_probe(){checkpoint_stop_attached();" in dropin and "void
 test=read("tests/checkpoint_transfer_enet.cpp")
 ordered(test,"Endpoint primary,normal,reader,legacy_probe","!primary.attach_checkpoint_transfer_listener","primary.ready()","legacy_probe.listen_dropin","!legacy_probe.attach_checkpoint_transfer_listener","normal.connect(primary_port","primary.sync_members().size()==1","primary.attach_checkpoint_transfer_listener(secondary_port,profile","!primary.stop_attached_checkpoint_transfer_listener(wrong_owner.mark())","!primary.publish_checkpoint_transfer(","primary.publish_attached_checkpoint_transfer(","reader.connect_checkpoint_transfer(secondary_port","primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())","primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1","primary.sync_members()==std::vector<std::uint64_t>{normal_id}","!reader.id()&&!reader.is_ready()","!primary.enable_observer_control_host()","primary.checkpoint_native_guest_requests()","!primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)","attached_receipt.live()","attachment_owner.retire()","!attached_receipt.live()","primary.active()&&primary.is_ready()","!primary.stop_attached_checkpoint_transfer_listener(attachment_owner.mark())","primary.dialogue_barrier(true)","!primary.attached_checkpoint_transfer_listener(replacement_owner.mark())")
 print("CHECKPOINT_ATTACHED_LISTENER_SOURCE_OK actual primary host ownership, strict legacy scope, separate ENet routing, owner and world fencing, ordinary session unaffected")
+
+# Actual native title host uses a separately read-back OS socket; loopback
+# guests must reach the authenticated service, never the ordinary primary
+# OX/legacy Probe dispatcher. The visible configured port remains unchanged.
+ordered(poll,"bool Endpoint::listen_native_menu_control(","!public_port",'listen_impl(0,profile,"127.0.0.1",false,wire_channels,false,true)',
+    "native_menu_control_port()!=public_port","close();")
+ordered(poll,"bool Endpoint::listen_impl(","native_control","(!port&&!native_control)",
+    "enet_host_create(&address","if(native_control)","enet_socket_get_address(p_->host->socket,&bound)",
+    "bound.host!=address.host","!bound.port","p_->native_control_port=bound.port")
+ordered(poll,"p_->poll_attached_checkpoint_transfer()","enet_host_service(p_->host,&e,0)",
+    "if(p_->native_control_port)","enet_peer_disconnect_now","enet_packet_destroy","continue;","if(p_->dropin)")
+ordered(attach,"enet_host_create(&address","enet_socket_get_address(listener->socket,&bound)",
+    "bound.host!=address.host","bound.port!=address.port","checkpoint_listener=listener.release()")
+bridge=read("adapters/openxray16/bridge.cpp")
+ordered(bridge,"menu_session::native_menu_host_requested()",'address="127.0.0.1"',"endpoint=std::make_unique<Endpoint>()",
+    "endpoint->listen_native_menu_control(port,profile)","endpoint->native_menu_control_port()")
+host=read("adapters/openxray16/remote_checkpoint_host.hpp")
+assert 'ip.substr(0,4)=="127."' not in host
+for proof in ("menu_listener_address()","menu_listener_port()","authenticated_readers()","active_guests()"):
+    assert proof in host,proof
+ordered(test,"Endpoint control,ordinary_intruder,misdirected,loop_reader","control.listen_native_menu_control(public_port,profile)",
+    "internal_port!=public_port","control.attach_checkpoint_transfer_listener(public_port","misdirected.connect_checkpoint_transfer(internal_port",
+    "loop_reader.connect_checkpoint_transfer(public_port","loop_reader.begin_checkpoint_ip_pairing","control.approve_checkpoint_ip_pairing",
+    "loop_reader.authorize_checkpoint_transfer","loop_reader.received_checkpoint_transfer()->member().player()==loop_invite->member")
+print("NATIVE_LOOPBACK_CHECKPOINT_SOURCE_OK owner-only ephemeral primary, separate visible exact service, same-PC OE2/OM with strict no ordinary guest admission")

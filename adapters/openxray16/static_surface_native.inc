@@ -1096,27 +1096,38 @@ bool remote_map_available()noexcept{
 bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,
     checkpoint_transfer::LoadReservation reservation,lifetime::Owner reservation_owner,bool explicit_intent,
     std::optional<remote_join_menu::ResumeOrigin> resume,std::optional<remote_join_menu::ResumeOrigin> prior_retry) noexcept{
+    const char* stage="title-route";
+    const auto refuse=[&](){Msg("! OXRMP: remote native route refused at %s",stage);return false;};
     try{
-        if(!explicit_intent||!remote_map_available()||!socket||loading||pending||remote_pending||g_pGameLevel||
+        // A stock renderer_r2 setting may be a mode of xrRender_R4.dll.
+        // Query the actual active renderer capability, never its UI label.
+        if(!explicit_intent)return refuse();
+        if(!remote_map_available()){stage="active-renderer-capability";return refuse();}
+        if(!socket||loading||pending||remote_pending||g_pGameLevel||
            !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||
-           Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
-        if(resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member()))return false;
+           Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return refuse();
+        stage="resume-origin";
+        if(resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member()))return refuse();
         if(prior_retry&&(!resume||!prior_retry->observed_candidate(imported.offer(),imported.manifest().world,imported.member(),
-               remote_join_menu::ResumeOrigin::Clock::now())))return false;
+               remote_join_menu::ResumeOrigin::Clock::now())))return refuse();
         RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner),std::move(resume),std::move(prior_retry));
-        if(!source.reservation_current()||!source.imported.isolated_from(RemotePending::saves()))return false;
-        const auto fresh=source.current();
-        if(!fresh||!source.imported.receipt_bytes_current(*fresh)||!source.reservation_current()||
-           !source.socket->begin_checkpoint_native_load(source.reservation,true))return false;
+        stage="load-reservation";if(!source.reservation_current())return refuse();
+        stage="private-save-isolation";if(!source.imported.isolated_from(RemotePending::saves()))return refuse();
+        stage="fresh-completed-receipt";const auto fresh=source.current();
+        if(!fresh||!source.imported.receipt_bytes_current(*fresh)||!source.reservation_current())return refuse();
+        stage="signed-load-start";if(!source.socket->begin_checkpoint_native_load(source.reservation,true))return refuse();
         // Begin invalidated the short receipt now; old queued pulses can
         // never be used to renew it after the engine thread returns. Keep
         // the potentially slow exact disk and mounted source pass inside
         // the bounded, no-gameplay hold, BEFORE deferring native creation.
-        if(!source.reservation_current()||!source.mounted.current()||!source.reserved_disk()||
-           remote_entry::inspect_mounted(source.level())!=remote_entry::Assets::present||!source.reservation_current())return false;
-        remote_pending.emplace(std::move(source));outcome=Outcome::none;
-        Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(remote_route)));return true;
-    }catch(...){remote_pending.reset();return false;}
+        stage="held-reservation";if(!source.reservation_current())return refuse();
+        stage="mounted-content-readback";if(!source.mounted.current())return refuse();
+        stage="private-image-readback";if(!source.reserved_disk())return refuse();
+        stage="local-map-files";if(remote_entry::inspect_mounted(source.level())!=remote_entry::Assets::present||!source.reservation_current())return refuse();
+        stage="queue-native-event";remote_pending.emplace(std::move(source));outcome=Outcome::none;
+        Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(remote_route)));
+        Msg("OXRMP: remote native map event queued (private image, no stock Ready)");return true;
+    }catch(...){remote_pending.reset();return refuse();}
 }
 #endif
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
@@ -1155,9 +1166,11 @@ bool start(CLevel& level,const char* server,const char* client){
         // stock route may not fall through to ordinary SP/Ready.
         auto source=std::move(remote_pending);remote_pending.reset();pending.reset();
         loading=&level;outcome=Outcome::cancelled;disconnect_requested=false;
+        const char* stage="cold-level-claim";
         try{
             if(!server&&remote&&source&&source->owner()&&remote_map_available()&&cold(level)&&!level.pLevel&&
                source->frontend.start(&level,true,true)==guest_frontend::Start::restricted&&level.OXRMP_PreparedGuestFrontend()){
+                stage="reserved-image";
                 // No Endpoint poll or generic Completed during the blocking
                 // load. The bounded single-use reservation grants only local
                 // static acquisition, not restored transport authority.
@@ -1168,17 +1181,22 @@ bool start(CLevel& level,const char* server,const char* client){
                     // a corrupted or missing local file is not link loss.
                     if(!source->reservation_current()&&source->imported.private_source_current(RemotePending::saves())&&
                        source->mounted.current_serverless(&level))(void)source->retry_prior_load();
-                }else if(source->mounted.current_serverless(&level)){
-                    const auto id=mounted_index(source->level());
+                }else if((stage="serverless-content-before-load",source->mounted.current_serverless(&level))){
+                    stage="mounted-level-index";const auto id=mounted_index(source->level());
                     if(id>=0){
+                        stage="held-reservation-before-map";
                         if(!source->reservation_current())(void)source->retry_prior_load();
-                        else if(acquire_static(level,u32(id))&&source->map_current(level)&&
-                                level.OXRMP_SetPreparedLevelName(source->level().c_str())&&source->mounted.current_serverless(&level)){
+                        else if((stage="stock-static-geometry",acquire_static(level,u32(id)))&&
+                                (stage="native-geometry-readback",source->map_current(level))&&
+                                (stage="prepared-level-name",level.OXRMP_SetPreparedLevelName(source->level().c_str()))&&
+                                (stage="serverless-content-after-load",source->mounted.current_serverless(&level))){
                             // Reached the actual expected map and local
                             // resources. A lost wire reservation here is
                             // distinct from a failed stock map acquisition.
+                            stage="held-reservation-after-map";
                             if(!source->reservation_current())(void)source->retry_prior_load();
                             else{
+                                stage="remote-scene-open";
                                 remote_scene=std::make_unique<RemoteScene>(level,std::move(*source));
                                 if(remote_scene->open()){outcome=Outcome::loaded;return true;}
                                 remote_scene.reset();
@@ -1188,7 +1206,7 @@ bool start(CLevel& level,const char* server,const char* client){
                 }
             }
         }catch(...){remote_scene.reset();}
-        Msg("OXRMP: remote static map admission refused or changed; no Ready");
+        Msg("! OXRMP: remote static map admission refused at %s; no Ready",stage);
         request_disconnect(true);return true;
     }
 #endif

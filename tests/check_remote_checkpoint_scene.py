@@ -80,4 +80,37 @@ order(camera,'template<class Perception,class PlayerName,class PlayerCommunity>'
 order(camera,'void update_living','const remote_live_scene::DetailProjection* detail=nullptr','auto row_combat=combat','detail->combat.find(r.id)','detail->cycles.find(r.id)','row_combat=held!=detail->combat.end()','row_cycles=cycle!=detail->cycles.end()','row_age=cycle!=detail->cycles.end()?cycle->second.age_ms','native_combat::match(row_combat,native_combat::Domain::npc,r.id,r.model)','native_combat::renderer_overlay(row_combat,actual)','native_npc_perception::match(row_cycles,r.id,r.model)','row_cycles?row_cycles->sequence:0,row_age')
 order(camera,'current_remote_model','native_agent_roster::life(image.roster,id)!=AgentLife::alive','image.living->rows.end()','current_remote_detail','image.detail->combat.size()>remote_live_scene::max_living+1','names->sequence==image.roster->sequence','native_npc_identity::same_owner(names->scope,exact)','current_remote_model(image,row.id)!=row.model','out.names=names','image.detail->combat','native_combat::timed_snapshot(view->op)','native_npc_identity::same_owner(view->scope,exact)','native_combat::match(view,domain,id,model)','row->stock.kind==visual_overlay::Kind::death','view->source_age_ms[n])+view->local_residence_ms','out.combat.emplace(id,view)','image.detail->cycles','native_npc_perception::cycle_snapshot(view->op)','cycle.age_ms<view->source_age_ms','cycle.age_ms>=native_npc_perception::cycle_ttl_ms','native_npc_perception::match(view,id,model)','out.cycles.emplace(id,cycle)','same_remote_detail','a.names->rows!=b.names->rows','view->rows!=i->second->rows','v->rows!=i->second.view->rows','void withdraw_remote_scene','remote_detail_.reset()','bool update_remote','remote_detail_=current_remote_detail(*image)','host_detail=remote_detail_->combat.find(0)','held::catalog().configure(pSettings,"actor")','update_host(image->host,now,created,nullptr,host_combat,{})','update_living(image->living,image->received','&*remote_detail_','choose_npc_name(remote_detail_->names,image->living,image->host','remote_detail_->cycles.find(id)','registered_remote_rows','same_remote_detail(*remote_detail_,current_remote_detail(*still))','withdraw_remote_world()')
 assert 'camera_scene_.draw_npc_name(font)' in p
+# Actual renderer mode is NOT a module filename. The exact active
+# renderer v2 capability is already supported in the pinned R4 DLL
+# (which implements R2/R2.5/R3/R4 modes) and GL. Never switch modes or
+# admit an unverified renderer just to hide a refused local route.
+renderer=(a/'spectator_renderer.hpp').read_text()
+assert 'xrRender_R4.dll' in renderer and 'xrRenderPC_R4.dll' in renderer
+assert 'return find(GEnv.Render,true)!=nullptr' in renderer
+assert 'fn(expected,0)' in renderer
+assert 'renderer_r4' not in queue and 'renderer renderer_' not in queue
+# Native failures previously collapsed into a generic no-Ready message.
+# Preserve a finite local stage only, never log invite/token/remote path,
+# or poll the endpoint while the load hold deliberately fences the proof.
+for stage in ('active-renderer-capability','load-reservation','private-save-isolation','fresh-completed-receipt',
+              'signed-load-start','held-reservation','mounted-content-readback','private-image-readback','local-map-files','queue-native-event'):
+    assert f'"{stage}"' in queue
+assert 'remote native route refused at %s",stage' in queue
+assert 'remote native map event queued (private image, no stock Ready)' in queue
+for stage in ('cold-level-claim','reserved-image','serverless-content-before-load','mounted-level-index',
+              'stock-static-geometry','native-geometry-readback','prepared-level-name','serverless-content-after-load',
+              'held-reservation-after-map','remote-scene-open'):
+    assert f'"{stage}"' in start
+assert 'remote static map admission refused at %s; no Ready",stage' in start
+for stage in ('installed-map','mounted-content','local-render-input-readiness','held-reservation',
+              'active-renderer-capability','renderer-camera-gate','map-after-texture-upload',
+              'private-image-after-texture-upload','fresh-signed-resume'):
+    assert f'"{stage}"' in opening
+assert 'remote scene open refused at %s",stage' in opening
+assert 'if(!motion_accepted_)Msg("! OXRMP: remote native startup closed: phase=%u requested=%d accepted=%d authority_lost=%d"' in p
+for stage in ('original-game-clock-seed','actor-game-allocation','resource-birth-and-lease','native-physics-controller',
+              'refreshed-actor-game-receipt','serverless-ode-world','current-native-context','protected-body','native-netid-row',
+              'local-game-attachment','installed-clock-pose','actor-view-model','local-view-publication','owned-context-readback'):
+    assert f'prepared native frontend refused: {stage}"' in owner
+assert 'if(remote_&&!active_)Msg(failure)' in owner
 print('REMOTE_CHECKPOINT_SCENE_SOURCE_OK actual single-use cold native map lifecycle, bounded authenticated load hold, fresh post-load challenge, real existing prepared frontend/solved ACK and separately authenticated movement; no stock Ready')

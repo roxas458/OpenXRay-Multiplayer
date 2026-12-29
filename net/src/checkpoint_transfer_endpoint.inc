@@ -64,9 +64,14 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
         if(!local_ipv4(ip)&&!vpn)return false;
         ENetAddress address{};address.port=port;
         if(enet_address_set_host_ip(&address,ip)!=0)return false;
+        if(p_->native_control_port==port&&std::strcmp(ip,"127.0.0.1")==0)return false;
         std::unique_ptr<ENetHost,decltype(&enet_host_destroy)> listener(
             enet_host_create(&address,bootstrap::max_managed_guests,ct::channel_count,0,0),&enet_host_destroy);
-        if(!listener||(vpn&&!checkpoint_vpn::bind(listener.get(),*vpn)))return false;
+        if(!listener)return false;
+        ENetAddress bound{};
+        if(enet_socket_get_address(listener->socket,&bound)!=0||bound.host!=address.host||bound.port!=address.port||
+           listener->address.host!=bound.host||listener->address.port!=bound.port||
+           (vpn&&!checkpoint_vpn::bind(listener.get(),*vpn)))return false;
         listener->maximumPacketSize=ct::packet_limit;listener->maximumWaitingData=64*1024;
         if(!owner.alive()||!p_->ground_open()||attached.generation!=p_->ground_generation)return false;
         p_->checkpoint_attachment.emplace(std::move(attached));p_->checkpoint_approved=std::move(roster);
@@ -146,6 +151,16 @@ std::size_t Endpoint::attached_checkpoint_transfer_peer_count(const lifetime::Ma
                p_->checkpoint_host_grant(row))++total;
         }
         return total; // actual authenticated checkpoint readers, not actors/players
+    }catch(...){return 0;}
+}
+std::size_t Endpoint::attached_checkpoint_native_active_count(const lifetime::Mark& owner)const noexcept{
+    if(!attached_checkpoint_transfer_listener(owner)||!p_->checkpoint_source_current())return 0;
+    try{
+        std::size_t total=0;const auto now=Clock::now();
+        for(const auto& item:p_->checkpoint_peers)
+            if(item.first->host==p_->checkpoint_listener&&p_->checkpoint_host_row_current(item.first,item.second,now)&&
+               p_->checkpoint_host_grant(item.second)&&p_->checkpoint_native_host_continuation(item.first,item.second,now))++total;
+        return total; // current host-certified native roles, not reserved invitations
     }catch(...){return 0;}
 }
 bool Endpoint::stop_attached_checkpoint_transfer_listener(const lifetime::Mark& owner)noexcept{

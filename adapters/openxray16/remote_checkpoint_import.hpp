@@ -5,6 +5,9 @@
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include <functional>
+#include <chrono>
+#include <memory>
+#include <thread>
 #include <random>
 #include <optional>
 #include <string_view>
@@ -161,6 +164,38 @@ inline bool room(const fs::path& root,std::uint64_t image_bytes){
     const auto need=image_bytes+overhead;
     return checkpoint_size::valid_image(image_bytes)&&need<=root_capacity-used&&fs::space(root).available>=need+free_reserve;
 }
+// Multiple local guest installs under one OS user share this protected
+// cache, not the host's transfer directory or another guest's profile.
+// Publication must serialize across processes. A genuine concurrent writer
+// is not a failed save import; wait briefly on the disk worker only, using
+// the existing exact owner/receipt proof on every attempt. Never acquire
+// another lock after cancellation or on a malformed path/lock file.
+inline constexpr auto publish_wait=std::chrono::seconds(10);
+inline constexpr auto publish_poll=std::chrono::milliseconds(50);
+template<class Current>inline std::unique_ptr<io::PublishLock> wait_publish(
+        const fs::path& root,const fs::path& stock_saves,Current&& current,ImportError* why){
+    const auto deadline=checkpoint_transfer::Clock::now()+publish_wait;
+    for(;;){
+        if(!current()){if(why)*why=ImportError::changed;return {};}
+        if(checkpoint_transfer::Clock::now()>=deadline||!io::private_dir(root)||
+           !cache_detail::private_directory(root.parent_path(),true)||!cache_detail::private_directory(root,true)||
+           !io::separate(root.parent_path(),stock_saves)||!io::separate(root,stock_saves)){
+            if(why)*why=ImportError::disk;return {};
+        }
+        const auto lockfile=root/"publish.lock";
+        if(fs::exists(fs::symlink_status(lockfile))&&
+           (!dropin_local::detail::single_cache_file(lockfile)||fs::file_size(lockfile)!=0)){
+            if(why)*why=ImportError::disk;return {};
+        }
+        auto lock=std::make_unique<io::PublishLock>(root);
+        if(*lock){
+            if(!current()){if(why)*why=ImportError::changed;return {};}
+            return lock;
+        }
+        lock.reset(); // no handle is retained while waiting on another writer
+        std::this_thread::sleep_for(publish_poll);
+    }
+}
 // Exact cleanup of only the artifacts installed by THIS uniquely allocated
 // private leaf. Never recursively delete an unknown path or prior import.
 class Attempt final{
@@ -276,12 +311,15 @@ inline std::optional<VerifiedImport> stage(const fs::path& trusted_cache_root,co
         // image or peer-provided data path reaches the native owner later.
         if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
         const auto root=trusted_cache_root/"oxrmp-remote-checkpoints-v1";
-        if(!fs::exists(fs::symlink_status(root))&&!cache_detail::make_private_directory(root)){if(why)*why=ImportError::disk;return {};}
-        if(!io::private_dir(root)||!cache_detail::private_directory(root,true)||!io::separate(root,stock_saves)){if(why)*why=ImportError::disk;return {};}
-        const auto lockfile=root/"publish.lock";
-        if(fs::exists(fs::symlink_status(lockfile))&&!dropin_local::detail::single_cache_file(lockfile))return {};
-        io::PublishLock lock(root);if(!lock){if(why)*why=ImportError::disk;return {};}
+        // Creation may have raced an equally authenticated local guest.
+        // Its successful creation still demands the same protected ACL.
+        if(!fs::exists(fs::symlink_status(root)))(void)cache_detail::make_private_directory(root);
+        auto lock=detail::wait_publish(root,stock_saves,[&]{
+            return selected_current(completed,selected,exact_member,installed_content,still_current);
+        },why);
+        if(!lock)return {}; // worker wait never extends or recreates the receipt
         if(!detail::room(root,selected.base.byte_count)){if(why)*why=ImportError::quota;return {};}
+        if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
         const auto session=root/detail::new_session_name();
         if(!cache_detail::make_private_directory(session)||!cache_detail::private_directory(session,true)){if(why)*why=ImportError::disk;return {};}
         detail::Attempt cleanup(session);const auto marker=dropin_local::format::id(manifest->campaign);

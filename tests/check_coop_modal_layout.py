@@ -44,6 +44,11 @@ def geometry(screen,settings,aux,admission):
         cell[n]=(left,y,left_width if n in ('ip_label','ip','nick_label','nick') else w,h)
         if len(names)==2:cell[names[1]]=(right_x,y,right_width,h)
         y+=step
+    if not settings and not admission:
+        x,y,w,h=panel;panel=(x,y+50,w,h-100)
+        for n in ('actions','latency','keys'):
+            x,y,w,h=cell[n];cell[n]=(x,y-100,w,h)
+        for n,(x,y,w,h) in list(cell.items()):cell[n]=(x,y+50,w,h)
     return panel,cell,split
 
 def contained(rect,box):

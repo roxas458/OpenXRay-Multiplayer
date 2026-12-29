@@ -1033,6 +1033,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     void close(bool authority_lost=false)noexcept{
         if(closing_)return;
         closing_=true;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        if(!motion_accepted_)Msg("! OXRMP: remote native startup closed: phase=%u requested=%d accepted=%d authority_lost=%d",
+            stage_,int(requested_),int(accepted_),int(authority_lost));
+#else
+        if(!accepted_)Msg("! OXRMP: remote native startup closed before handoff: requested=%d authority_lost=%d",
+            int(requested_),int(authority_lost));
+#endif
         if(authority_lost&&!Engine.Event.Peek("KERNEL:quit")){
             if(continuation_armed_&&source_.resume){
                 try{arm_remote_rejoin(*source_.resume);}catch(...){}
@@ -1065,15 +1072,17 @@ public:
     RemoteScene(const RemoteScene&)=delete;
     ~RemoteScene(){clear();}
     bool open(){
-        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||!pInput||!Device.b_is_Ready||
-            Device.dwPrecacheFrame||load_screen_renderer.IsActive())return false;
+        const auto refused=[](const char* stage){Msg("! OXRMP: remote scene open refused at %s",stage);return false;};
+        if(!source_.installed_map(level_))return refused("installed-map");
+        if(!source_.mounted.current_serverless(&level_))return refused("mounted-content");
+        if(!pInput||!Device.b_is_Ready||Device.dwPrecacheFrame||load_screen_renderer.IsActive())return refused("local-render-input-readiness");
         if(!source_.reservation_current()){
             if(source_.imported.private_source_current(RemotePending::saves()))(void)source_.retry_prior_load();
-            return false;
+            return refused("held-reservation");
         }
-        if(!renderer_.acquire_remote_map())return false;
+        if(!renderer_.acquire_remote_map())return refused("active-renderer-capability");
         acquired_=true;
-        if(!renderer_.camera_ready(false))return false;
+        if(!renderer_.camera_ready(false))return refused("renderer-camera-gate");
         // Existing stock texture finalization, with no stock Game.Load,
         // HUD/actor registration, PreCache or stock network stage.
         GEnv.Render->DeferredLoad(FALSE);GEnv.Render->ResourcesDeferredUpload();
@@ -1081,14 +1090,14 @@ public:
         // 2.5 second network proof. Verify exact local map/disk custody
         // under the separate bounded reservation and send a fresh signed
         // challenge BEFORE reading any queued network packet.
-        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_))return false;
+        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_))return refused("map-after-texture-upload");
         if(!source_.reserved_disk()){
             if(!source_.reservation_current()&&source_.imported.private_source_current(RemotePending::saves()))
                 (void)source_.retry_prior_load();
-            return false;
+            return refused("private-image-after-texture-upload");
         }
         if(!source_.reservation_current()||!source_.socket->resume_checkpoint_native_load(source_.reservation,install_.mark(),true)){
-            (void)source_.retry_prior_load();return false; // exact local resources, signed resume no longer available
+            (void)source_.retry_prior_load();return refused("fresh-signed-resume"); // exact local resources, signed resume no longer available
         }
         resuming_=true;
         Device.seqFrame.Add(this,REG_PRIORITY_NORMAL+1);Device.seqRender.Add(this,REG_PRIORITY_NORMAL);registered_=true;

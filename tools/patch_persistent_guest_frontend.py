@@ -1,5 +1,6 @@
 """Explicit full-kit deny-only native Game/actor registration role. No raw gameplay packets."""
 from patch_prepared_guest_actor import replace
+from patch_coop_background import edits as background_edits
 
 def guard(data, signature, result="return;", predicate="OXRMP_PreparedGuestFrontend()"):
     old=signature+"\n{"
@@ -118,4 +119,7 @@ shared_str CLevel::name() const { return map_data.m_name; }""","actual loaded na
     path=game/"Level_SLS_Save.cpp";out[path]=guard(source(path),"void CLevel::net_Save(LPCSTR name) // Game Save")
     path=game/"Level_SLS_Load.cpp";out[path]=guard(source(path),"void CLevel::net_Load(LPCSTR name) // Game Load")
     path=physics/"CMakeLists.txt";out[path]=source(path)+b'\ntarget_compile_definitions(xrPhysics PRIVATE OXRMP_PERSISTENT_GUEST_FRONTEND=1)\n'
+    focus=background_edits(root,{**prior,**out})
+    if set(focus).intersection(out):raise SystemExit("Unexpected native cooperative focus source overlap")
+    out.update(focus)
     return out,level,net

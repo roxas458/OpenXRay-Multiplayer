@@ -29,6 +29,7 @@
 #include <chrono>
 #include <array>
 #include <vector>
+#include <optional>
 namespace oxrmp::coop_menu {
 using menu_session::Role;
 inline void restore_root();
@@ -66,6 +67,9 @@ class Dialog final: public CUIDialogWnd {
     bool displayed_auto_approval_{},displayed_auto_armed_{};
     lifetime::Mark auto_listener_;
     std::chrono::steady_clock::time_point auto_until_{};
+    std::chrono::steady_clock::time_point next_room_stats_{};
+    lifetime::Mark counted_room_;
+    unsigned room_guests_{},room_readers_{},room_waiting_{};
     bool auto_armed(const lifetime::Mark& mark)const noexcept{
         return auto_listener_.same(mark)&&std::chrono::steady_clock::now()<auto_until_;
     }
@@ -97,6 +101,7 @@ class Dialog final: public CUIDialogWnd {
     dropin_menu::Flow<dropin_menu::Probe> check_{probe_};
     dropin_menu::Result shown_=dropin_menu::Result::off;
     std::chrono::steady_clock::time_point next_stats_{};
+    std::optional<std::array<unsigned,15>> layout_stamp_;
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
         auto* s=xr_new<MenuLabel>(title);
         s->SetAutoDelete(true); AttachChild(s);
@@ -126,7 +131,8 @@ class Dialog final: public CUIDialogWnd {
     static void place(CUI3tButton* w,layout::Rect r){if(w&&r.w){w->SetWndPos({r.x,r.y});w->SetWidth(r.w);w->SetHeight(r.h);}}
     static void place(CUIEditBox* w,layout::Rect r){if(w&&r.w)w->InitCustomEdit({r.x,r.y},{r.w,r.h});}
     void layout_controls(){
-        bool remote=false,admission=false;
+        bool remote=false,admission=false,show_policy=false,show_invite=false,show_saved=false;
+        unsigned choice_count=0;
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
         remote=remote_panel_==1||remote_panel_==2;
         // Admission controls may be provided by the optional explicit host
@@ -134,12 +140,25 @@ class Dialog final: public CUIDialogWnd {
 #if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
         admission=remote_panel_==2&&admission_label_&&admission_label_->IsShown();
 #endif
+        show_invite=remote&&invite_button_->IsShown();show_saved=remote&&saved_member_button_->IsShown();
+        choice_count=static_cast<unsigned>(displayed_saved_members_.size());
         const bool show_join=!remote&&(entry_==Entry::join||entry_==Entry::continue_campaign);
         join_->Show(show_join);join_->Enable(show_join);
-        const bool show_host=entry_==Entry::continue_campaign||(remote_panel_!=2&&entry_==Entry::create);
+        const bool show_host=remote_panel_!=2&&(entry_==Entry::continue_campaign||entry_==Entry::create);
         host_->Show(show_host);host_->Enable(show_host);
 #endif
         const bool auxiliary=remote||(lab_button_&&lab_button_->IsShown());
+#if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
+        show_policy=remote_panel_==2&&admission_mode_&&admission_mode_->IsShown();
+        map_assets_->Show(!show_policy);map_assets_->Enable(false);
+#endif
+        // The stock InitCustomEdit resizes the edit frame and window;
+        // never perform that work on every frame of a stationary menu.
+        const std::array<unsigned,15> stamp{{Device.dwWidth,Device.dwHeight,static_cast<unsigned>(entry_),
+            remote,admission,auxiliary,show_policy,show_invite,show_saved,choice_count,
+            host_->IsShown(),join_->IsShown(),solo_->IsShown(),shared_->IsShown(),mode_->IsShown()}};
+        if(layout_stamp_&&*layout_stamp_==stamp)return;
+        layout_stamp_=stamp;
         const auto g=layout::geometry(float(Device.dwWidth),float(Device.dwHeight),entry_==Entry::settings,auxiliary,admission);
         place(frame_,g.panel);place(title_,g.title);place(subtitle_,g.subtitle);place(shared_,g.shared);place(mode_,g.mode);
         if(shared_->IsShown()&&!mode_->IsShown())place(shared_,{g.shared.x,g.shared.y,g.shared.w+g.gap+g.mode.w,g.shared.h});
@@ -149,8 +168,6 @@ class Dialog final: public CUIDialogWnd {
 #if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
         // Transfer-progress labels belong to the cold guest. The live host
         // has this distinct whole row for the optional connection policy.
-        const bool show_policy=remote_panel_==2&&admission_mode_&&admission_mode_->IsShown();
-        map_assets_->Show(!show_policy);map_assets_->Enable(false);
         if(show_policy)place(admission_mode_,g.map);
 #endif
         if(lab_button_&&lab_button_->IsShown()&&!remote)place(lab_button_,g.aux);
@@ -227,8 +244,7 @@ class Dialog final: public CUIDialogWnd {
     bool remote_endpoint(menu_session::Settings& cfg) const {
         // Draft check runs every frame. No GetAdaptersAddresses or route
         // enumeration here; explicit Start and the socket prove the path.
-        return menu_session::parse_checkpoint_draft(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
-            std::string_view(cfg.address).substr(0,4)!="127.";
+        return menu_session::parse_checkpoint_draft(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok;
     }
     void init_admission_controls(){
         admission_label_=label(0,0,1,1,"",0xffe9cf95);admission_label_->SetTextComplexMode(true);admission_label_->Show(false);
@@ -309,7 +325,8 @@ class Dialog final: public CUIDialogWnd {
             // preflight screen while the user is still editing their IP or
             // port (including the default loopback). Only the explicit
             // legacy playtest may switch into the old local probe.
-            if(cold_guest&&(!probe_controls_||remote_endpoint(cfg)))panel=1;
+            const bool legacy_local_probe=probe_controls_&&(!remote_endpoint(cfg)||std::string_view(cfg.address)=="127.0.0.1");
+            if(cold_guest&&!legacy_local_probe)panel=1;
             else if(g_pGameLevel&&(entry_==Entry::create||entry_==Entry::continue_campaign)&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
@@ -329,6 +346,14 @@ class Dialog final: public CUIDialogWnd {
             }
             else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_ip_menu::host_hint(ru_));}
         }
+        // The live host endpoint is no longer an editable draft. Re-enable
+        // the editors after an explicit close or a return to the title.
+        const bool host_active=panel==2&&(remote_join_menu::host_transfer().state()==remote_join_menu::HostState::checking||
+            remote_join_menu::host_transfer().state()==remote_join_menu::HostState::offering||
+            remote_join_menu::host_transfer().state()==remote_join_menu::HostState::waiting_resume);
+        if(host_active&&(GetKeyboardCapturer()==ip_||GetKeyboardCapturer()==port_))release_edit();
+        if(ip_->IsEnabled()==host_active)ip_->Enable(!host_active);
+        if(port_->IsEnabled()==host_active)port_->Enable(!host_active);
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
         invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
         const bool previously_choosing=!displayed_saved_members_.empty();
@@ -354,6 +379,10 @@ class Dialog final: public CUIDialogWnd {
             const bool can_open=(remote_load_wait_||!verified||static_surface::remote_map_available())&&(!invalid_pasted_invite_||cancelling||verified);
             remote_button_->Enable(can_open);join_->Enable(can_open);
             if(verified&&!can_open)help_->SetText(remote_join_menu::map_renderer_needed(ru_));
+            else if(cancelling)help_->SetText(remote_join_menu::guest_busy_hint(ru_));
+            else if(verified)help_->SetText(remote_join_menu::guest_verified_hint(ru_));
+            else if(remote_flow_.result()!=remote_join_menu::Result::idle||invalid_pasted_invite_)
+                help_->SetText(remote_join_menu::guest_retry_hint(ru_));
             else help_->SetText(remote_join_menu::guest_hint(ru_));
             invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):
                 (remote_invite_.complete()||invalid_pasted_invite_)?remote_ip_menu::clear_invite(ru_):remote_join_menu::paste_label(ru_));
@@ -373,9 +402,16 @@ class Dialog final: public CUIDialogWnd {
         }else if(panel==2){
             const auto state=remote_join_menu::host_transfer().state();
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume;
-            const bool ready=bool(party_rollback::host_local_package());
-            world_assets_->SetText(ready?remote_join_menu::host_hint(ru_):remote_join_menu::host_save_required(ru_));
+            const bool ready=!active&&bool(party_rollback::host_local_package());
             const auto& transfer=remote_join_menu::host_transfer();
+            const auto address=transfer.menu_listener_address();const auto port=transfer.menu_listener_port();
+            if(state==remote_join_menu::HostState::offering&&!address.empty()&&port){
+                const std::string live_address(address),live_port=std::to_string(port);
+                if(!ip_->GetText()||live_address!=ip_->GetText())ip_->SetText(live_address.c_str());
+                if(!port_->GetText()||live_port!=port_->GetText())port_->SetText(live_port.c_str());
+                world_assets_->SetText((std::string(remote_join_menu::listener_endpoint(ru_))+live_address+":"+live_port).c_str());
+            }else if(host_active)world_assets_->SetText(remote_join_menu::host_opening_hint(ru_));
+            else world_assets_->SetText(ready?remote_join_menu::host_hint(ru_):remote_join_menu::host_save_required(ru_));
             displayed_host_state_=state;displayed_listener_=transfer.menu_listener_mark();
             displayed_close_=close_armed(displayed_listener_);
             if(!displayed_close_)clear_close_request();
@@ -391,7 +427,8 @@ class Dialog final: public CUIDialogWnd {
             saved_member_button_->SetText(remote_join_menu::new_invitation(ru_));
             saved_member_button_->Show(add);saved_member_button_->Enable(add);
             invite_button_->SetText(remote_join_menu::copy_label(ru_,transfer.invitation_index(),transfer.offered_invites()).c_str());
-            invite_button_->Enable(state==remote_join_menu::HostState::offering&&transfer.offered_invites()!=0);
+            invite_button_->Show(state==remote_join_menu::HostState::offering&&transfer.offered_invites()!=0);
+            invite_button_->Enable(invite_button_->IsShown());
         }
         update_admission_controls(panel);
     }
@@ -425,8 +462,8 @@ class Dialog final: public CUIDialogWnd {
         if(remote_panel_!=1||(saved&&(remote_load_wait_||remote_flow_.busy()||remote_flow_.verified_only())))return;
         if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));remote_status(remote_ip_menu::optional_invite(ru_));return;}
         menu_session::Settings cfg;
-        if(!remote_endpoint(cfg)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
-        if(!checkpoint_guest_ipv4(cfg.address)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
+        if(!remote_endpoint(cfg)){Msg("! OXRMP: menu join refused: invalid address/port draft");remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
+        if(!checkpoint_guest_ipv4(cfg.address)){Msg("! OXRMP: menu join refused: current private route not verified");remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
         if(remote_flow_.verified_only()){
             if(!static_surface::remote_map_available()){
                 remote_status(remote_join_menu::map_renderer_needed(ru_));return;
@@ -450,11 +487,20 @@ class Dialog final: public CUIDialogWnd {
         // An explicitly invalid pasted credential must not silently become
         // a different authorization mode. The player can clear it first.
         if(!saved&&invalid_pasted_invite_){remote_status(remote_join_menu::invite_bad(ru_));return;}
+        // Check the installed active renderer's exact native capability
+        // before any new checkpoint download, not while cancelling or
+        // observing an existing authenticated transfer. Never change R2/R4/GL.
+        if(!static_surface::remote_map_available()){
+            Msg("! OXRMP: menu join refused: active renderer lacks matching native map capability");
+            remote_status(remote_join_menu::map_renderer_needed(ru_));return;
+        }
         const bool ip_approval=!saved&&!remote_invite_.complete();
         stop_probe();release_edit();remote_address_=cfg.address;remote_port_=cfg.port;
         remote_ip_approval_=ip_approval;invalid_pasted_invite_=false;
         remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_,saved,ip_approval},remote_invite_,dropin_menu::time_ms());
-        remote_shown_=remote_flow_.result();world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
+        remote_shown_=remote_flow_.result();
+        Msg("OXRMP: menu join started (result=%u)",static_cast<unsigned>(remote_shown_));
+        world_assets_->SetText(remote_ip_menu::optional_invite(ru_));
         remote_status(remote_join_menu::text(remote_shown_,ru_));
     }
     void remote_host_button(){
@@ -471,10 +517,10 @@ class Dialog final: public CUIDialogWnd {
         }
         if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::waiting_resume){host.stop();remote_controls();return;}
         menu_session::Settings cfg;
-        const bool endpoint=menu_session::parse_checkpoint(Role::host,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
-            std::string_view(cfg.address).substr(0,4)!="127.";
+        const bool endpoint=menu_session::parse_checkpoint(Role::host,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok;
         if(endpoint&&!save_name(false))return;
         if(!endpoint||!host.start(cfg.address,cfg.port)){
+            Msg("! OXRMP: menu host open refused (endpoint_valid=%u)",unsigned(endpoint));
             remote_status(remote_join_menu::text(remote_join_menu::HostState::refused,ru_));host_shown_=remote_join_menu::HostState::refused;return;
         }
         host_shown_=host.state();remote_status(remote_join_menu::text(host_shown_,ru_));
@@ -514,6 +560,7 @@ class Dialog final: public CUIDialogWnd {
             remote_flow_.tick(dropin_menu::time_ms());const auto state=remote_flow_.result();
             if(state!=remote_shown_){
                 remote_shown_=state;
+                Msg("OXRMP: menu join state=%u",static_cast<unsigned>(state));
                 if(remote_ip_approval_&&pairing_before&&(state==remote_join_menu::Result::auth_failed||state==remote_join_menu::Result::offline))remote_status(remote_ip_menu::join_failed(ru_));
                 else if(remote_ip_approval_&&pairing_before&&state==remote_join_menu::Result::timeout)remote_status(remote_ip_menu::join_timeout(ru_));
                 else remote_status(remote_join_menu::text(state,ru_));
@@ -542,17 +589,23 @@ class Dialog final: public CUIDialogWnd {
         }else if(remote_panel_==2){
             auto& host=remote_join_menu::host_transfer();host.tick();const auto state=host.state();
             if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
-            const auto waiting=host.waiting_for_native_owner();
+            const auto room=host.menu_listener_mark();const auto now=std::chrono::steady_clock::now();
+            if(!room.alive()){counted_room_={};room_guests_=room_readers_=room_waiting_=0;next_room_stats_={};}
+            else if(!room.same(counted_room_)||now>=next_room_stats_){
+                counted_room_=room;next_room_stats_=now+std::chrono::milliseconds(250);
+                room_guests_=host.active_guests();room_readers_=host.authenticated_readers();room_waiting_=host.waiting_for_native_owner();
+            }
+            const auto guests=room_guests_,readers=room_readers_,waiting=room_waiting_;
             // The profile/invitation buttons occupy map_assets_'s row.
             if(close_armed(host.menu_listener_mark()))help_->SetText(remote_join_menu::close_hint(ru_));
             else if(displayed_auto_armed_)help_->SetText(remote_ip_menu::auto_warning(ru_));
             else if(displayed_ip_request_)help_->SetText(remote_ip_menu::compare(ru_));
-            else if(state==remote_join_menu::HostState::offering&&waiting)
-                help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3"+
-                    remote_join_menu::profiles_prepared(ru_)+std::to_string(host.prepared_member_sources())+"/3").c_str());
-            else if(state==remote_join_menu::HostState::offering)
-                help_->SetText((std::string(displayed_auto_approval_?remote_ip_menu::automatic_slots(ru_):remote_ip_menu::assigned_slots(ru_))+std::to_string(host.offered_invites())+"/"+std::to_string(host.guest_slots())).c_str());
-            else help_->SetText(remote_ip_menu::host_hint(ru_));
+            else if(state==remote_join_menu::HostState::offering){
+                auto summary=std::string(remote_join_menu::connected_guests(ru_))+std::to_string(guests)+"/"+std::to_string(host.guest_slots());
+                if(readers>guests||waiting)summary+=std::string(remote_join_menu::preparing_guests(ru_))+std::to_string(readers>guests?readers-guests:waiting);
+                else summary+=std::string("\n")+(displayed_auto_approval_?remote_ip_menu::auto_on(ru_):remote_ip_menu::host_hint(ru_));
+                help_->SetText(summary.c_str());
+            }else help_->SetText(remote_ip_menu::host_hint(ru_));
         }
     }
 #endif
@@ -790,7 +843,9 @@ public:
         }
         CUIDialogWnd::Show(value);
         if(value) {
-            const auto cfg=preference()?*preference():menu_session::effective();
+            layout_stamp_.reset();
+            const auto live=menu_session::effective();
+            const auto cfg=g_pGameLevel&&live.role==Role::host&&entry_!=Entry::settings?live:(preference()?*preference():live);
             campaign_=entry_==Entry::settings?cfg.shared_campaign:true;
             mode_->SetText(menu_text::mode(ru_,campaign_));
             title_->SetText(menu_text::coop_entry(ru_,static_cast<unsigned>(entry_)));
@@ -946,6 +1001,7 @@ public:
             case SDL_SCANCODE_ESCAPE: HideDialog(); return true;
             case SDL_SCANCODE_TAB: {
                 const auto* current=GetKeyboardCapturer();const bool reverse=(SDL_GetModState()&KMOD_SHIFT)!=0;
+                if(!ip_->IsEnabled()||!port_->IsEnabled()){release_edit();nick_->CaptureFocus(true);return true;}
                 auto* next=reverse?(current==nick_?port_:(current==port_?ip_:nick_)):
                     (current==ip_?port_:(current==port_?nick_:ip_));
                 release_edit();next->CaptureFocus(true);return true;

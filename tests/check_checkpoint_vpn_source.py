@@ -47,7 +47,7 @@ ordered(wire,'bool checkpoint_vpn_current(', 'checkpoint_vpn::current(*checkpoin
         'checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host)','checkpoint_drop(peer)',
         'checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,remote->address.host)')
 ordered(wire,'bool checkpoint_peer_address(', 'checkpoint_vpn::current(*checkpoint_vpn_scope)',
-        'checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host)','local_ipv4(address)')
+        'checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host)','checkpoint_local_ipv4(address)')
 ordered(wire,'if(e.type==ENET_EVENT_TYPE_CONNECT)','e.data!=ct::capability',
         '!checkpoint_peer_address(e.peer)','checkpoint_peers.size()>=bootstrap::max_managed_guests')
 ordered(wire,'row.auth->confirm','checkpoint_host_grant(row)','reserve_checkpoint_member')
@@ -64,9 +64,12 @@ ordered(parser,'AddressKind::ordinary?local_ipv4(ip)','AddressKind::checkpoint_d
         'Input parse_checkpoint_draft(Role','AddressKind::checkpoint_draft','Input parse_checkpoint(Role','AddressKind::checkpoint_verified')
 draft=menu.split("bool remote_endpoint(",1)[1].split("void remote_controls()",1)[0]
 assert 'parse_checkpoint_draft(Role::client' in draft and 'checkpoint_guest_ipv4' not in draft
-assert 'std::string_view(cfg.address).substr(0,4)!="127."' in draft
+assert 'substr(0,4)!="127."' not in draft # exact checkpoint parser accepts 127.0.0.1
+ordered(ep,'bool checkpoint_local_ipv4(','local_ipv4(address)','std::strncmp(address,"127.",4)!=0',
+    'std::strcmp(address,"127.0.0.1")==0','bool checkpoint_ipv4_candidate(','checkpoint_local_ipv4(address)',
+    'bool checkpoint_host_ipv4(','checkpoint_local_ipv4(address)','bool checkpoint_guest_ipv4(','checkpoint_local_ipv4(address)')
 ordered(menu,'void start_remote_guest','if(!remote_endpoint(cfg))','if(!checkpoint_guest_ipv4(cfg.address))','if(remote_flow_.verified_only())')
-ordered(menu,'void remote_host_button()','parse_checkpoint(Role::host','std::string_view(cfg.address).substr(0,4)!="127."',
+ordered(menu,'void remote_host_button()','parse_checkpoint(Role::host',
         'host.start(cfg.address,cfg.port)')
 ordered(menu,'void submit(Role role)','native_host=role==Role::host&&campaign_&&!g_pGameLevel&&(!legacy||!*legacy)',
         'native_host?menu_session::parse_checkpoint(Role::host','menu_session::select_cold_host(next)')

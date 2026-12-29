@@ -177,44 +177,60 @@ private:
     // must revalidate its own exact live offer/map/link on EACH call.
     template<class Read>
     bool install_or_refresh(std::optional<Receipt> checked,Read&& read,bool withdrawn,Clock::time_point now){
+        const char* failure="! OXRMP: prepared native frontend refused: receipt";
+        const auto refuse=[&](){if(remote_&&!active_)Msg(failure);return reject();};
         try{
-            if(!checked||withdrawn)return reject();
+            if(!checked||withdrawn)return refuse();
             if(active_)return refresh(*checked,withdrawn,now)&&context(&level_) ? true:reject();
-            auto seed=guest_game::binding::capture(checked->actor,checked->game);if(!seed||seed->clock.paused||!seed->actor)return reject();
+            failure="! OXRMP: prepared native frontend refused: original-game-clock-seed";
+            auto seed=guest_game::binding::capture(checked->actor,checked->game);if(!seed||seed->clock.paused||!seed->actor)return refuse();
+            failure="! OXRMP: prepared native frontend refused: actor-game-allocation";
             auto candidate=guest_actor::Prepared::allocate();auto context_resource=guest_game::Prepared::allocate(*seed);
-            if(!candidate||!context_resource)return reject();
+            if(!candidate||!context_resource)return refuse();
+            failure="! OXRMP: prepared native frontend refused: resource-birth-and-lease";
             const auto birth=candidate->witness(),game_birth=context_resource->witness(*seed);
             auto checked_again=read();
             if(!birth||!game_birth||!checked_again||!candidate->matches(*birth)||!context_resource->matches(*seed)||
                !fence_.begin(checked->actor,checked->game,*birth,*game_birth)||
-               !fence_.refresh(checked_again->actor,checked_again->game,*birth,*game_birth))return reject();
+               !fence_.refresh(checked_again->actor,checked_again->game,*birth,*game_birth))return refuse();
             actor_=std::move(candidate);game_=std::move(context_resource);seed_=*seed;actor_birth_=*birth;game_birth_=*game_birth;socket_birth_=checked_again->actor.socket;
-            if(!actor_->prepare_physics(*game_,*seed_)||!actor_->physics_prepared())return reject();
+            failure="! OXRMP: prepared native frontend refused: native-physics-controller";
+            if(!actor_->prepare_physics(*game_,*seed_)||!actor_->physics_prepared())return refuse();
+            failure="! OXRMP: prepared native frontend refused: refreshed-actor-game-receipt";
             auto fresh=read();
-            if(!fresh||!actor_->matches(actor_birth_)||!game_->matches(*seed_)||!fence_.refresh(fresh->actor,fresh->game,actor_birth_,game_birth_))return reject();
+            if(!fresh||!actor_->matches(actor_birth_)||!game_->matches(*seed_)||!fence_.refresh(fresh->actor,fresh->game,actor_birth_,game_birth_))return refuse();
+            failure="! OXRMP: prepared native frontend refused: serverless-ode-world";
             auto world=std::make_unique<guest_world::Lease>(level_,fresh->actor,actor_birth_,game_birth_);
-            if(!world->open())return reject();
+            if(!world->open())return refuse();
             world_=std::move(world);
+            failure="! OXRMP: prepared native frontend refused: current-native-context";
             auto current=read();
-            if(!current||!fence_.refresh(current->actor,current->game,actor_birth_,game_birth_)||
-               !world_->hold_body(*actor_,*seed_,current->actor)||!actor_->register_body(current->actor.host)||
-               !game_->attach_frontend(level_,*actor_,*seed_,current->game.clock))return reject();
+            if(!current||!fence_.refresh(current->actor,current->game,actor_birth_,game_birth_))return refuse();
+            failure="! OXRMP: prepared native frontend refused: protected-body";
+            if(!world_->hold_body(*actor_,*seed_,current->actor))return refuse();
+            failure="! OXRMP: prepared native frontend refused: native-netid-row";
+            if(!actor_->register_body(current->actor.host))return refuse();
+            failure="! OXRMP: prepared native frontend refused: local-game-attachment";
+            if(!game_->attach_frontend(level_,*actor_,*seed_,current->game.clock))return refuse();
             // The owned Game and actor are now actual native objects on this
             // CLevel, still NOT connected/Ready. Reconfirm exact live host
             // owner, update only typed confirmed pose and clock, no local step.
+            failure="! OXRMP: prepared native frontend refused: installed-clock-pose";
             auto installed=read();
             if(!installed||!fence_.refresh(installed->actor,installed->game,actor_birth_,game_birth_)||
-               !game_->refresh_frontend(*seed_,installed->game.clock)||!actor_->refresh_registered_pose(installed->actor.host)||
-               !actor_->open_view(true))return reject();
+               !game_->refresh_frontend(*seed_,installed->game.clock)||!actor_->refresh_registered_pose(installed->actor.host))return refuse();
+            failure="! OXRMP: prepared native frontend refused: actor-view-model";
+            if(!actor_->open_view(true))return refuse();
             camera_=actor_->camera_frame(installed->actor.host);last_host_=installed->actor.host;last_game_sequence_=installed->game.sequence;
             // Publish exact local resource ownership only after model/camera,
             // protected native row and attached Game can be checked together.
-            if(!camera_||persistent_frontend_owner)return reject();
+            failure="! OXRMP: prepared native frontend refused: local-view-publication";
+            if(!camera_||persistent_frontend_owner)return refuse();
             active_=true;persistent_frontend_owner=this;
-            if(!context(&level_))return reject();
+            if(!context(&level_)){if(remote_)Msg("! OXRMP: prepared native frontend refused: owned-context-readback");return reject();}
             Msg("OXRMP: persistent exact local guest Game/CActor/native body and camera held; quarantine, no Ready");
             return true;
-        }catch(...){return reject();}
+        }catch(...){return refuse();}
     }
 public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)

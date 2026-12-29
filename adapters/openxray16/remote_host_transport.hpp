@@ -22,6 +22,8 @@ bool approve_remote_checkpoint_ip_pairing(std::uint64_t epoch,const lifetime::Ma
     const remote_member_auth::CredentialPtr&,bool consent)noexcept;
 bool decline_remote_checkpoint_ip_pairing(std::uint64_t epoch,const lifetime::Mark& listener,std::uint64_t id,bool consent)noexcept;
 bool pump_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
+unsigned remote_checkpoint_authenticated_readers(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
+unsigned remote_checkpoint_native_active_count(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 unsigned remote_checkpoint_native_waiting(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 // Read-only, synchronous owner-frame visit of the exact current attached
 // requests. The callback may not retain an Endpoint pointer/reference.

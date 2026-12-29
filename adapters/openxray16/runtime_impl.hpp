@@ -15,6 +15,9 @@
 #include "Torch.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Level.h"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "GamePersistent.h"
+#endif
 #include "xrEngine/CameraBase.h"
 #include "visual_proxy.hpp"
 #include "world_binding.hpp"
@@ -87,7 +90,49 @@ bool local_bound=false, faulted=false;
 u16 local_id=u16(-1);
 using FrameClock=std::chrono::steady_clock;
 FrameClock::time_point last_valid{}, last_frame_report{}, last_visual_error{};
-bool background_override=false;
+bool background_override=false, background_activity=false;
+void set_background_activity(bool enabled) noexcept {
+    if(background_activity==enabled)return;
+    if(enabled) {
+        if(!psDeviceFlags.test(rsAlwaysActive)) {
+            psDeviceFlags.set(rsAlwaysActive,true);
+            background_override=true;
+        }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        Device.OXRMP_SetCoopBackground(true);
+        // No synthetic focus event or seqAppActivate broadcast. The
+        // exact stock implementation consumes only its prior focus-owned
+        // pause; its bRestorePause preserves a manual stock pause.
+        if(auto* persistent=dynamic_cast<CGamePersistent*>(g_pGamePersistent))
+            persistent->CGamePersistent::OnAppActivate();
+#endif
+    }else{
+        if(background_override) {
+            psDeviceFlags.set(rsAlwaysActive,false);
+            background_override=false;
+        }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        Device.OXRMP_SetCoopBackground(false);
+#endif
+    }
+    background_activity=enabled;
+}
+void update_background_presentation()noexcept{
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    // A real participant may need the host's current stock visual palette
+    // even while its own window is minimized. Only a proven empty host
+    // uses the lighter hidden/15 Hz presentation path (not owner ticks).
+    if(!background_activity||Device.b_is_InFocus)return; // foreground preserves stock presentation
+    try{
+        const bool required=!native::is_host()||!native::shared_campaign()||
+#if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE)
+            !native_guest_host_runtime::runtime().idle()||
+#endif
+            native_guest_host_runtime::remote_manual_load_required()||!native::sync_members().empty();
+        Device.OXRMP_RequireCoopPresentation(required);
+    }catch(...){Device.OXRMP_RequireCoopPresentation(true);}
+#endif
+}
 struct LiveHostMenu {std::uint64_t scene{},epoch{};std::uint32_t world{};};
 LiveHostMenu live_host_menu; // value-only actual scene and native owner generation
 
@@ -312,10 +357,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     checkpoints::disconnected(scene?scene:(g_pGameLevel?static_cast<const void*>(&Level()):nullptr),retiring);
     native::stop();
     party_rollback::release_menu_host_epoch(); // only after exact bridge/native owner retirement
-    if(background_override) {
-        psDeviceFlags.set(rsAlwaysActive,false);
-        background_override=false;
-    }
+    set_background_activity(false);
     local_bound=false; faulted=false;
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
@@ -326,14 +368,14 @@ void frame(CActor* actor,const char* level) {
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();
     managed_stalker_contact_native::clear();
-    if(!playtest_enabled()){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(!playtest_enabled()){set_background_activity(false);native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
     stock_task_grant::guest_receipts_tick();
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     typed_stock_quest::native::dynamic_reward_tick();
 #endif
     const auto now=FrameClock::now();
-    if(faulted){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
+    if(faulted){set_background_activity(false);native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
     // Stock callbacks may have committed between owner frames. Invalidate the
     // publication witness BEFORE the transport poll, not its last HUD book.
@@ -345,6 +387,9 @@ void frame(CActor* actor,const char* level) {
     // detached observation. Never walk Level().Server's entity map here.
     if(native::is_host()&&native::shared_campaign())native::submit_stock_probe(stock_probe::current());
     if(!actor || !actor->getReady() || actor->getDestroy()) {
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        Device.OXRMP_RequireCoopPresentation(true); // stock loading/respawn, not an empty live scene
+#endif
         native::clear_native_shelter_contacts();managed_zone_native::clear();
         if(now-last_frame_report>=std::chrono::seconds(2)) {
             diagnostic("OXRMP: frame waiting for ready local actor");
@@ -372,13 +417,9 @@ void frame(CActor* actor,const char* level) {
         return;
     }
     if(local_bound && local_id!=actor->ID() && !native::ordinary_host_pending()) shutdown();
-    if(!local_bound) {
+    if(!local_bound)
         diagnostic("OXRMP: level runtime bound to local actor");
-        if(!psDeviceFlags.test(rsAlwaysActive)) {
-            psDeviceFlags.set(rsAlwaysActive,true);
-            background_override=true;
-        }
-    }
+    set_background_activity(true);
     local_bound=true; local_id=actor->ID(); last_valid=now; ++frames;
     if(now-last_frame_report>=std::chrono::seconds(2)) {
         char status[256];
@@ -534,6 +575,7 @@ void frame(CActor* actor,const char* level) {
         managed_ai_attention_native::refresh_owner_frame();
         managed_stalker_contact_native::refresh_owner_frame();
         managed_projectile_native::refresh_owner_frame();
+        update_background_presentation(); // after actual native owner and transport updates, before engine DoRender
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);
@@ -602,6 +644,7 @@ void frame(CActor* actor,const char* level) {
         clear_components();
         native::stop();
         party_rollback::release_menu_host_epoch();
+        set_background_activity(false);
         faulted=true;
     }
 }

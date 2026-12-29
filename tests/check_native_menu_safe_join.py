@@ -11,7 +11,8 @@ def ordered(text, *tokens):
         i=text.index(token, i)+len(token)
 control = between(menu, "void remote_controls(){", "void paste_remote_invitation()")
 assert "const bool cold_guest" in control
-assert "cold_guest&&(!probe_controls_||remote_endpoint(cfg))" in control
+assert 'legacy_local_probe=probe_controls_&&(!remote_endpoint(cfg)||std::string_view(cfg.address)=="127.0.0.1")' in control
+assert "cold_guest&&!legacy_local_probe" in control
 assert "remote_status(remote_ip_menu::optional_invite(ru_))" in control
 submit = between(menu, "void submit(Role role)", "void refresh_stats()")
 ordered(submit, "if(role==Role::client&&remote_panel_==1)", "start_remote_guest();return;",
@@ -34,11 +35,12 @@ for cold in (False, True):
     for entry in ("create","join","continue","settings"):
         for probe in (False, True):
             for valid_remote in (False, True):
+              for loopback in (False, True):
                 cold_guest = cold and entry in ("join","continue")
-                panel = 1 if cold_guest and (not probe or valid_remote) else 0
+                panel = 1 if cold_guest and (not probe or (valid_remote and not loopback)) else 0
                 if cold_guest and not probe:
                     assert panel == 1
-                if cold_guest and probe and not valid_remote:
+                if cold_guest and probe and (not valid_remote or loopback):
                     assert panel == 0
                 if entry in ("create","settings") or not cold:
                     assert panel==0  # host panel has its separate live-scene gate

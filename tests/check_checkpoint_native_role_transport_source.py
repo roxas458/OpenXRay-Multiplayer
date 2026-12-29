@@ -91,8 +91,13 @@ print("CHECKPOINT_NATIVE_DELAYED_ROLE_INTENT_SOURCE_OK exact originally issued r
 # exact role request, independently advance the actor/Game descriptor, and
 # still deny premature solver/role/Ready before its signed late-first ACK.
 relay=read("tests/checkpoint_pending_role_delay.py")
-ordered(fixture,'const bool delayed_role=argc==4', 'fixed_secondary', 'relay_port',
-        'campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}',
+ordered(fixture,'const bool delayed_role=argc==4&&std::string_view(argv[1])=="--delayed-role-interest"',
+        'const bool menu_loopback=argc==2&&std::string_view(argv[1])=="--menu-loopback"',
+        'const auto fixed_secondary=delayed_role?std::stoul(argv[2]):0',
+        'const auto relay_port=delayed_role?std::stoul(argv[3]):0',
+        'campaign=menu_loopback?personal::Guid{90220,44411}:delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}',
+        'if(menu_loopback){','control.listen_native_menu_control(public_port,profile)',
+        'return 0;', 'Endpoint host,guest,other_guest;',
         'if(delayed_role)CHECK(reader.connect_checkpoint_transfer(static_cast<std::uint16_t>(relay_port)',
         'const auto interest_at=', 'issued_interest=native_guest_role::scope',
         'reader.request_checkpoint_native_role(source_local)', 'if(delayed_role)(void)publish_descriptor()',

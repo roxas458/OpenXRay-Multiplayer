@@ -49,7 +49,7 @@ assert 'from==admission_mode_' in send and 'change_auto_approval(presented_auto,
 assert 'If the host asks, compare the code.' in labels and 'trusted LAN/VPN' in labels
 assert 'remote_probe_.waiting_ip_approval()' in menu and 'remote_ip_menu::display_code(remote_probe_.pairing_code())' in menu
 assert 'remote_ip_approval_=invalid_pasted_invite_=false;' in menu and 'remote_ip_menu::join_timeout(ru_)' in menu
-assert 'remote_ip_menu::join_failed(ru_)' in menu and 'host.offered_invites()' in menu
+assert 'remote_ip_menu::join_failed(ru_)' in menu and 'host.active_guests()' in menu and 'host.offered_invites()' not in menu
 # Verify the old explicit clipboard invitation and saved identity pathways
 # remain independent. Successful approval is not admission or gameplay.
 assert 'host.invitation_copied(index,ok)' in menu and 'remote_probe_.choose_saved_member(' in menu

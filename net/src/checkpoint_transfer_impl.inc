@@ -771,7 +771,7 @@ bool checkpoint_peer_address(const ENetPeer* peer)const{
     if(!peer)return false;
     if(checkpoint_vpn_scope)return checkpoint_vpn::current(*checkpoint_vpn_scope)&&checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host);
     char address[16]{};
-    return enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&local_ipv4(address);
+    return enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&checkpoint_local_ipv4(address);
 }
 std::optional<checkpoint_vpn::PairingRoute> checkpoint_pair_route(const ENetPeer* peer)const noexcept{
     if(!peer||peer->host!=checkpoint_socket()||peer->state!=ENET_PEER_STATE_CONNECTED)return {};

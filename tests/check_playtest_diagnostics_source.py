@@ -54,3 +54,16 @@ assert "if ($rel -ceq 'fsgame.ltx')" in source
 # the epoch and wire protocol for comparing host and guest installations.
 assert 'Local matched-kit native epoch:' in source and 'Local matched-kit wire version:' in source
 assert 'legacy kit: protocol metadata not attested' in source
+# The real failing guest log had no native markers but did report the stock
+# renderer. Export only a fixed known mode, never the rest of the line/path.
+renderer=re.search(r"^\$rendererMarker='([^']+)'$",source,re.M)
+assert renderer, "cold-menu renderer evidence missing from diagnostic collector"
+renderer_pattern=re.compile(renderer.group(1))
+for mode in ('renderer_r1','renderer_r2a','renderer_r2','renderer_r2.5','renderer_r3','renderer_r4','renderer_rgl'):
+    m=renderer_pattern.fullmatch('Selected renderer: '+mode)
+    assert m and m.group(1)==mode
+for unsafe in ('Selected renderer: renderer_r2 C:\\private',
+               'prefix Selected renderer: renderer_r2','Selected renderer: secret'):
+    assert not renderer_pattern.fullmatch(unsafe)
+assert 'Stock renderer mode:' in source and source.index('Stock renderer mode:') < source.index('No OXRMP markers found.')
+print('PLAYTEST_COLD_MENU_RENDERER_SOURCE_OK allowlisted fixed stock mode, even with no OXRMP markers')

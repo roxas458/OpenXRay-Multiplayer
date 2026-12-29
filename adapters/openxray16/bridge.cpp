@@ -254,7 +254,9 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             // stop/retry cannot silently increment past that exact edition.
             if(epoch==UINT64_MAX||(hosting&&menu_session::native_menu_host_requested()&&host_epoch_required&&host_epoch_reserved!=epoch+1))return;
             endpoint=std::make_unique<Endpoint>(); ++epoch;
+            const bool menu_control=hosting&&menu_session::native_menu_host_requested();
             const bool ok=host_probe?endpoint->listen_dropin(port,profile,new_probe_session(),address.c_str()):
+                menu_control?endpoint->listen_native_menu_control(port,profile):
                 hosting?endpoint->listen(port,profile,address.c_str()):endpoint->connect(port,profile,address.c_str());
             if(!ok || (hosting && !endpoint->ready())) {
                 log("OXRMP: transport initialization failed"); retry_later(log,now); return;
@@ -262,7 +264,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             menu_session::current_link=hosting?menu_session::Link::listening:menu_session::Link::connecting;
             if(hosting) retry.connected();
             char started[192];
-            bounded_format(started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
+            if(menu_control)
+                bounded_format(started,"OXRMP: native menu host control bound 127.0.0.1:%u; checkpoint service configured port=%u (not yet open)",
+                    unsigned(endpoint->native_menu_control_port()),unsigned(port));
+            else bounded_format(started,"OXRMP: level-scoped local transport started mode=%s address=%s port=%u",hosting?"host":"client",address.c_str(),unsigned(port));
             log(started);
         }
         const double t=time_now();
@@ -569,6 +574,22 @@ bool pump_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark
     return remote_checkpoint_listener_current(expected,listener)&&endpoint->pump_attached_checkpoint_transfer_listener(listener);
 #else
     (void)expected;(void)listener;return false;
+#endif
+}
+unsigned remote_checkpoint_authenticated_readers(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    if(!remote_checkpoint_listener_current(expected,listener))return 0;
+    return static_cast<unsigned>(std::min<std::size_t>(endpoint->attached_checkpoint_transfer_peer_count(listener),bootstrap::max_managed_guests));
+#else
+    (void)expected;(void)listener;return 0;
+#endif
+}
+unsigned remote_checkpoint_native_active_count(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    if(!remote_checkpoint_listener_current(expected,listener))return 0;
+    return static_cast<unsigned>(std::min<std::size_t>(endpoint->attached_checkpoint_native_active_count(listener),bootstrap::max_managed_guests));
+#else
+    (void)expected;(void)listener;return 0;
 #endif
 }
 unsigned remote_checkpoint_native_waiting(std::uint64_t expected,const lifetime::Mark& listener)noexcept{

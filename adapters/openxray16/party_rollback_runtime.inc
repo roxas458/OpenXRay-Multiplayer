@@ -1174,12 +1174,16 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
     }catch(...){return {};}
 }
 namespace impl {
-std::optional<dropin_local::Manifest> package_current(bool live_read=false) noexcept{
+std::optional<dropin_local::Manifest> package_current(bool live_read=false,const std::filesystem::path* expected_directory=nullptr) noexcept{
     try{
         if(!r.package||!host_package_requested())return {};
+        // This is the actual current protected directory resolution, not
+        // a caller's cached path. Check its equality before accepting the
+        // exact immutable manifest and native writer proof below.
         const auto directory=host_package_directory();
-        if(directory.empty()||loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=r.package->campaign||
-           dropin_local::marker(directory)!=r.package->campaign||!dropin_local::seeded(directory))return {};
+        if(directory.empty()||(expected_directory&&directory!=*expected_directory)||
+           loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=r.package->campaign||
+           !dropin_local::seeded_exact(directory,r.package->campaign))return {};
         if(menu_host_package_requested()&&!dropin_local::opt_in()&&(!native::session_ready()||!native::sync_members().empty()))return {};
         const auto ctx=host_context(live_read);
         if(menu_host_package_requested()&&!dropin_local::opt_in()&&!host_epoch_current(directory,ctx.world))return {};
@@ -1215,15 +1219,33 @@ std::optional<HostPackageProof> host_package_proof() noexcept{
     }catch(...){return {};}
 }
 bool host_source_admission_idle() noexcept{return impl::safe_save();}
-std::optional<HostPackageProof> host_live_package_proof() noexcept{
+std::optional<HostPackageProof> host_live_package_proof(const std::filesystem::path* expected_directory) noexcept{
     using namespace impl;
     try{
         if(!menu_host_package_requested()||dropin_local::opt_in())return {};
-        const auto p=package_current(true);const auto owner=read_writer_scope(true);
+        const auto p=package_current(true,expected_directory);const auto owner=read_writer_scope(true);
         if(!p||!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0||!r.proof||!r.proof->data||
            !(p->base==r.proof->base)||p->campaign!=r.proof->campaign||!(r.proof->data->party==owner))return {};
         return HostPackageProof{*p,*r.proof};
     }catch(...){return {};}
+}
+// Only the already verified idle listener may avoid rereading its
+// protected directories between periodic exact checks. This is not a
+// storage/credential or admission proof. A changed native writer, scene,
+// lineage or scope immediately withdraws the cached idle observation.
+bool host_live_package_memory_current(const dropin_local::Manifest& exact,const std::filesystem::path& directory) noexcept{
+    using namespace impl;
+    try{
+        if(directory.empty()||!menu_host_package_requested()||dropin_local::opt_in()||loaded_registry_bad||
+           loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=exact.campaign||
+           !r.package||!dropin_local::same(*r.package,exact)||!native::session_ready()||
+           !native::sync_members().empty())return false;
+        const auto owner=read_writer_scope(true);
+        return owner.valid()&&owner.members==std::vector<std::uint64_t>{1}&&owner.actor==0&&
+            exact.base.epoch==owner.epoch&&exact.base.level==owner.level&&exact.world==owner.world&&
+            host_epoch_current(directory,owner.world)&&r.proof&&r.proof->data&&
+            exact.base==r.proof->base&&exact.campaign==r.proof->campaign&&r.proof->data->party==owner;
+    }catch(...){return false;}
 }
 // Only an actual host listener failure on the same live marked stock
 // reader may reopen that immutable writer. Any ordinary native checkpoint

@@ -42,6 +42,7 @@ int main(int argc,char** argv){
 #else
     const bool delayed_role=argc==4&&std::string_view(argv[1])=="--delayed-role-interest";
     const bool pre_or_reconnect=argc==2&&std::string_view(argv[1])=="--pre-or-reconnect";
+    const bool menu_loopback=argc==2&&std::string_view(argv[1])=="--menu-loopback";
     const auto fixed_secondary=delayed_role?std::stoul(argv[2]):0;
     const auto relay_port=delayed_role?std::stoul(argv[3]):0;
     CHECK(!delayed_role||(fixed_secondary>1024&&fixed_secondary<=65535&&relay_port>1024&&relay_port<=65535&&relay_port!=fixed_secondary));
@@ -49,7 +50,7 @@ int main(int argc,char** argv){
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"transfer-fixture"),wire_version};
     // The additional relay fixture may run alongside the original tests,
     // but must never share their protected enrollment namespace.
-    const personal::Guid campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}:
+    const personal::Guid campaign=menu_loopback?personal::Guid{90220,44411}:delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}:
         pre_or_reconnect?personal::Guid{90219,44411}:personal::Guid{90217,44411};
     // Explicit Windows fixture only. Auth enrollment has a fresh random
     // stable member and deletes only its exact created private test record.
@@ -75,6 +76,54 @@ int main(int argc,char** argv){
     std::shared_ptr<const Bytes> immutable=mutable_image;mutable_image.reset();
     const bootstrap::BaselineId base{71,campaign_level_id(profile.adapter),ct::fingerprint(image.data(),image.size()),image.size(),1};
     const auto content=checkpoint_digest::sha256("fixture mounted",15);lifetime::Owner source;
+    // Native menu host's exact control socket is an owner-only ephemeral
+    // loopback listener. The user-facing same-PC service stays independently
+    // bound on 127.0.0.1:public_port with the actual OE2 / OM checkpoint path.
+    if(menu_loopback){
+        CHECK(local_ipv4("127.0.0.2")&&!checkpoint_ipv4_candidate("127.0.0.2")&&
+              !checkpoint_host_ipv4("127.0.0.2")&&!checkpoint_guest_ipv4("127.0.0.2")&&
+              checkpoint_host_ipv4("127.0.0.1")&&checkpoint_guest_ipv4("127.0.0.1"));
+        auto loop_invite=ra::enroll_host(profile,campaign,true);CHECK(loop_invite);
+        Cleanup cleanup_loop{profile,campaign,loop_invite->member};
+        const auto loop_host=ra::load(ra::Role::host,profile,campaign,loop_invite->member,true);CHECK(loop_host);
+        Endpoint control,ordinary_intruder,misdirected,loop_reader;
+        std::uint16_t public_port=47560;
+        CHECK(!control.listen(0,profile)&&!control.listen_native_menu_control(0,profile)&&
+              control.listen_native_menu_control(public_port,profile)&&control.ready());
+        const auto internal_port=control.native_menu_control_port();
+        CHECK(internal_port&&internal_port!=public_port&&control.native_menu_control_port()==internal_port);
+        lifetime::Owner attachment,writer;
+        CHECK(!control.attach_checkpoint_transfer_listener(internal_port,profile,campaign,base,991,"127.0.0.1",{loop_host},attachment.mark(),true));
+        while(public_port<47600&&!control.attach_checkpoint_transfer_listener(public_port,profile,campaign,base,991,"127.0.0.1",{loop_host},attachment.mark(),true))++public_port;
+        CHECK(public_port<47600&&public_port!=internal_port&&control.publish_attached_checkpoint_transfer(
+            attachment.mark(),profile,campaign,base,content,immutable,writer.mark()));
+        CHECK(ordinary_intruder.connect(internal_port,profile,"127.0.0.1")&&
+              misdirected.connect_checkpoint_transfer(internal_port,"127.0.0.1",world,true)&&
+              loop_reader.connect_checkpoint_transfer(public_port,"127.0.0.1",world,true));
+        const auto wait_loop=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
+            while(std::chrono::steady_clock::now()<end){control.poll();ordinary_intruder.poll();misdirected.poll();loop_reader.poll();
+                if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));}return false;};
+        CHECK(wait_loop([&]{return loop_reader.checkpoint_transfer_selection().has_value();}));
+        const auto loop_offer=loop_reader.checkpoint_transfer_selection();CHECK(loop_offer&&
+              !ordinary_intruder.is_ready()&&!misdirected.checkpoint_transfer_selection()&&control.sync_members().empty());
+        CHECK(loop_reader.begin_checkpoint_ip_pairing(*loop_offer,content,true));
+        CHECK(wait_loop([&]{return control.pending_checkpoint_ip_pairings(attachment.mark()).size()==1;}));
+        const auto pending=control.pending_checkpoint_ip_pairings(attachment.mark()).front();
+        CHECK(pending.address=="127.0.0.1"&&pending.code==loop_reader.checkpoint_ip_pairing_code()&&
+              control.approve_checkpoint_ip_pairing(attachment.mark(),pending.id,loop_host,true));
+        CHECK(wait_loop([&]{return bool(loop_reader.checkpoint_ip_pairing_credential());}));
+        const auto local_key=loop_reader.checkpoint_ip_pairing_credential();
+        CHECK(local_key&&local_key->binding().player()==loop_invite->member&&
+              loop_reader.authorize_checkpoint_transfer(*loop_offer,content,local_key,true));
+        CHECK(wait_loop([&]{return loop_reader.received_checkpoint_transfer().has_value();}));
+        CHECK(loop_reader.received_checkpoint_transfer()->member().player()==loop_invite->member&&
+              control.attached_checkpoint_transfer_peer_count(attachment.mark())==1&&
+              control.attached_checkpoint_native_active_count(attachment.mark())==0&&
+              control.sync_members().empty()&&control.is_ready()&&!ordinary_intruder.is_ready()&&
+              !misdirected.checkpoint_transfer_selection()&&!loop_reader.is_ready());
+        return 0;
+    }
+
     Endpoint host,guest,other_guest;std::uint16_t port=47400;
     while(port<47440&&!host.listen_checkpoint_transfer(port,profile,872,"127.0.0.1",{host_credential,other_host_credential},true))++port;
     CHECK(port<47440&&host.publish_checkpoint_transfer(profile,campaign,base,content,immutable,source.mark()));

@@ -14,6 +14,7 @@ if (Test-Path -LiteralPath $Output) { throw 'Output already exists.' }
 # Only native project messages, never arbitrary game lines. Include the newer
 # exact owner/PM/trajectory and local extraction diagnostics as well as OV logs.
 $marker='(?<![A-Za-z0-9_])OXRMP(?:\:| remote\b| fixture\:| managed PM\:| managed avatar\:| surge export\:)'
+$rendererMarker='^Selected renderer: (renderer_r1|renderer_r2a|renderer_r2|renderer_r2\.5|renderer_r3|renderer_r4|renderer_rgl)$'
 $logs=[ordered]@{}
 if ($PSCmdlet.ParameterSetName -eq 'Single') { $logs[$Role.ToLowerInvariant()]=$Log }
 else {
@@ -24,7 +25,7 @@ else {
 }
 $lines=[System.Collections.Generic.List[string]]::new()
 $lines.Add('OXRMP 0.15.0 playtest diagnostic summary')
-$lines.Add('Review for private information before sharing. Only matching OXRMP markers are included.')
+$lines.Add('Review before sharing. Only OXRMP markers and exact allowlisted stock renderer modes are included.')
 # The manifest belongs to the matched local kit. When the tester explicitly
 # supplies the install folder, compare only its staged binaries/patch to that
 # manifest. A stale copy can otherwise produce misleading multiplayer logs.
@@ -104,6 +105,13 @@ else {
 foreach ($role in $logs.Keys) {
     $path=$logs[$role]
     $lines.Add("--- $role ---")
+    # Stock title-screen renderer evidence remains useful even when there
+    # are no native OXRMP markers. Export only the fixed allowlisted token.
+    $rendererRows=@(Select-String -LiteralPath $path -Pattern $rendererMarker -CaseSensitive)
+    if($rendererRows.Count){
+        $mode=[regex]::Match($rendererRows[-1].Line,$rendererMarker).Groups[1].Value
+        $lines.Add("Stock renderer mode: $mode")
+    }
     $match=Select-String -LiteralPath $path -Pattern $marker -CaseSensitive
     if (!$match) { $lines.Add('No OXRMP markers found.'); continue }
     foreach ($entry in $match) {

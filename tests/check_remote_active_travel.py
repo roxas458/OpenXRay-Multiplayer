@@ -11,7 +11,7 @@ order(rb,'host_context(bool live_read=false)','(live_read||actual_packet)?(!chec
 assert '!g_actor->IsTalking()' in rb.split('bool safe_save()',1)[1].split('bool matching_host_actor()',1)[0]
 order(rb,'bool native_travel_preflight_blocked()', 'menu_host_package_requested()', 'impl::r.package', 'native_checkpoint_inputs_blocked(false,remote)')
 assert 'bool host_source_admission_idle() noexcept{return impl::safe_save();}' in rb
-order(rb,'host_live_package_proof() noexcept{','package_current(true)','read_writer_scope(true)','owner.members!=std::vector<std::uint64_t>{1}','r.proof->data->party==owner')
+order(rb,'host_live_package_proof(const std::filesystem::path* expected_directory) noexcept{','package_current(true,expected_directory)','read_writer_scope(true)','owner.members!=std::vector<std::uint64_t>{1}','r.proof->data->party==owner')
 order(rb,'capture_remote_travel(', 'remote_manual||r.remote_packet_owner','native_travel_preflight_blocked()', 'native_custody_clear()', 'host_live_package_proof()', 'host.ID_to_entity(0)!=story','first_bank().discard_older(history.load)','load_closed_checkpoint','capture_remote_checkpoint', 'Capture::begin', 'read_writer_scope(true)==owner', 'native::fence_dropin_base()', 'detached_remote_checkpoint', 'private_owner_retired()', 'capture->current', 'make_unique<remote_live_group_save::Travel>')
 order(rb,'bool begin_travel(bool remote_carry)','native::is_host()', 'disarm_travel', 'if(remote_carry)', 'private_owner_retired()', 'native_write_blocked()', 'native::fence_dropin_base()', '}else fence_local();','private_loaded.clear()')
 route=(a/'checkpoint_runtime.inc').read_text()
@@ -25,7 +25,7 @@ order(cap,'bool seal_arrival(const Profile& target', 'attempted_||first_||!first
 store=(r/'core/src/personal_profile_store.cpp').read_text()
 order(store,'Store::seal_closed_checkpoint(const Profile& profile,const Profile& target_profile', 'checkpoint_key(target_profile,campaign,destination)', 'profile.manifest!=target_profile.manifest','canonical_members(target_profile,campaign,merged)','Guard lock','checkpoint_file(target_profile,campaign,destination)','same_set(*actual,base)','closed_members(root,campaign,approved,merged)','publish_group(final,target_profile','read_group(final,target_profile')
 host=(a/'remote_checkpoint_host.hpp').read_text()
-order(host,'source_current()const noexcept', 'host_live_package_proof()', 'new_admission_current()', 'host_source_admission_idle()', 'resume_tick()', 'bootstrap::compatible_world(actual->target,prior.target)', 'bootstrap::newer(actual->base,prior.base)')
+order(host,'source_current()const noexcept', 'host_live_package_proof(&root_)', 'new_admission_current()', 'host_source_admission_idle()', 'resume_tick()', 'bootstrap::compatible_world(actual->target,prior.target)', 'bootstrap::newer(actual->base,prior.base)')
 resume=(a/'remote_guest_resume.hpp').read_text()
 order(resume,'bool candidate(', 'offer.campaign==previous.campaign','compatible_world(offer.target,previous.target)', 'actual==world','offer.base==previous.base||bootstrap::newer')
 # An absent supplemental first member is still one immutable row. Carry the

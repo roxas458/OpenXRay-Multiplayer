@@ -18,7 +18,7 @@ assert 'remote_probe_.remember_member(true)' in menu
 assert 'remote_join_menu::host_transfer().scene_lost()' in runtime
 assert 'remote_join_menu::host_transfer().stop()' in menu
 assert 'remote_join_menu::host_transfer().tick()' in runtime
-assert 'party_rollback::host_live_package_proof()' in host
+assert 'party_rollback::host_live_package_proof(&root_)' in host
 source=host.split('bool source_current()const noexcept',1)[1].split('bool new_admission_current()',1)[0]
 assert 'native_custody_clear()' not in source
 assert 'return source_current()&&party_rollback::host_source_admission_idle()&&party_rollback::native_custody_clear()' in host
@@ -38,7 +38,7 @@ assert 'native::pump_remote_checkpoint_listener(' in host
 assert 'startup_.observe(actual,request)' in host
 assert 'native::visit_remote_checkpoint_native_requests(' in host
 assert 'startup_.clear()' in host
-assert 'host.prepared_member_sources()' in menu
+assert 'host.active_guests()' in menu and 'host.authenticated_readers()' in menu
 assert 'approve_checkpoint_native_guest(' not in host
 assert 'invitation_count=bootstrap::max_managed_guests' in host
 assert 'approved_.push_back(std::move(approved))' in host
@@ -76,7 +76,7 @@ assert 'disk_available()' not in begin and 'host_job().start(' not in begin and 
 ordered(begin,'source_=actual','scene_=g_pGameLevel','connection_=native::connection_epoch()',
         'state_=HostState::checking','checking_deadline_=','resume_->deadline','!source_current()','next_admission_check_={}'); assert 'new_admission_current()' not in begin
 ordered(host,'bool disk_available()','remote_worker::drained(disk_)','void tick()noexcept',
-        'if(!source_current())','if(state_==HostState::checking)','Clock::now()>=checking_deadline_',
+        'if(!poll_source_current(tick_time))','if(state_==HostState::checking)','Clock::now()>=checking_deadline_',
         'if(!content_id_)','!disk_available()||!mounted_content::host_job().available()',
         'if(!new_admission_current())return;','host_job().start(level,scene_)','std::async',
         'host_job().poll(content_id_)','if(!verified_image_)','disk_.get()',
@@ -85,11 +85,11 @@ ordered(host,'bool disk_available()','remote_worker::drained(disk_)','void tick(
         'if(!checkpoint_host_ipv4(ip_.c_str()))', 'mounted_->current(scene_)','if(!source_current()){suspend();return;}','if(!new_admission_current())return;',
         'remote_member_auth::enroll_host','native::attach_remote_checkpoint_listener')
 assert 'checking_deadline_={}' in host and 'host_job().cancel(content_id_)' in host
-# The remote in-game panel still uses an explicit validated non-loopback
-# private IPv4; no automatic public/Internet listener or localhost-only
-# shortcut for the signed remote checkpoint route.
-assert 'std::string_view(cfg.address).substr(0,4)!="127."' in menu
-assert 'checkpoint_host_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127."' in host
+# The remote in-game panel uses explicit validated private IPv4 including
+# exact localhost; no unverified public listener or unsigned loopback
+# shortcut for the signed native checkpoint route.
+assert 'std::string_view(cfg.address).substr(0,4)!="127."' not in menu
+assert 'checkpoint_host_ipv4(std::string(ip).c_str())' in host and 'ip.substr(0,4)=="127."' not in host
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')
 
 # Destination busy waits keep exactly one read-only immutable result; they

@@ -112,7 +112,11 @@ inline std::optional<fs::path> cache_root(const fs::path& stock_saves)noexcept{
         const auto root=parent/L"OXRMP-Remote-Private-v1";cache_detail::CurrentUser user;
         if(!user.sid())return {};
         if(!fs::exists(fs::symlink_status(root))){
-            if(!io::separate_candidate(root,stock_saves)||!cache_detail::create_private_leaf(root,user.sid()))return {};
+            if(!io::separate_candidate(root,stock_saves))return {};
+            // Another legitimate guest process may win CreateDirectoryW.
+            // The identical final ACL/ownership/separation proof below is
+            // mandatory on either outcome; never repair or replace it.
+            (void)cache_detail::create_private_leaf(root,user.sid());
         }
         if(!cache_detail::private_acl(root,user.sid(),true)||!io::separate(root,stock_saves))return {};
         return root;

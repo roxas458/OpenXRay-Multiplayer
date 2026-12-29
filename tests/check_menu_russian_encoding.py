@@ -41,7 +41,7 @@ vectors={
 for label,(literal,expected) in vectors.items():
     assert f'OXRMP_REMOTE_TEXT({label},"{literal}",' in remote
     assert literal.encode('cp1251')==bytes.fromhex(expected)
-assert 'OXRMP_HOST_LINE(offering,"Приглашения готовы. Ожидаем подтверждение гостей."' in remote
+assert 'OXRMP_HOST_LINE(offering,"Игра открыта для подключения."' in remote
 assert remote.count('menu_text::russian(u##')==3
 assert 'menu_text::russian(u##' in read(A/'dropin_menu_text.hpp')
 assert 'menu_text::russian(u##' in read(A/'world_asset_native.hpp')

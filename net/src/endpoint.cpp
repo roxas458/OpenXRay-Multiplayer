@@ -139,13 +139,17 @@ bool local_ipv4(const char* address) {
     return parts[0]==127 || parts[0]==10 || (parts[0]==192 && parts[1]==168)
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
+static bool checkpoint_local_ipv4(const char* address){
+    // Native same-PC play has a single exact local endpoint, not 127/8 aliases.
+    return local_ipv4(address)&&(std::strncmp(address,"127.",4)!=0||std::strcmp(address,"127.0.0.1")==0);
+}
 bool checkpoint_ipv4_candidate(const char* address){
-    if(local_ipv4(address))return true;
+    if(checkpoint_local_ipv4(address))return true;
     const auto value=checkpoint_vpn::canonical(address);
     return value&&checkpoint_vpn::provider(*value)!=checkpoint_vpn::Provider::none;
 }
-bool checkpoint_host_ipv4(const char* address){return local_ipv4(address)||bool(checkpoint_vpn::local(address));}
-bool checkpoint_guest_ipv4(const char* address){return local_ipv4(address)||bool(checkpoint_vpn::peer(address));}
+bool checkpoint_host_ipv4(const char* address){return checkpoint_local_ipv4(address)||bool(checkpoint_vpn::local(address));}
+bool checkpoint_guest_ipv4(const char* address){return checkpoint_local_ipv4(address)||bool(checkpoint_vpn::peer(address));}
 struct Endpoint::Impl {
     // Unique per-peer dirty queues. Replacing a moving entity does not append
     // another entry or move it past later entities; replay and live updates use
@@ -184,6 +188,7 @@ struct Endpoint::Impl {
         AgentRepairSchedule repairs;
         AgentDirtyQueue agents,movement; Dirty quests; Clock::time_point next_campaign{},next_motion{}; std::uint64_t id=0; bool ready=false; Clock::time_point since=Clock::now(); std::uint32_t sequence=0; Clock::time_point last{}, last_pose_relay{}; bool pose_pending=false; std::uint32_t action_sequence=0; Clock::time_point action_window{}; unsigned action_count=0; Pose pose{}; std::uint32_t interaction_sequence=0; Clock::time_point last_interaction{}; std::uint32_t transfer_sequence=0; Clock::time_point last_transfer{}; };
     ENetHost* host=nullptr;
+    std::uint16_t native_control_port{}; // actual owner-only primary bind; zero for legacy paths
     ENetPeer* remote=nullptr;
     bool acquired=false, server=false, relay=false, sent_ready=false, travel_frozen=false;
     Profile profile{Game::custom,"","",1};
@@ -485,6 +490,20 @@ void Endpoint::close() {
 bool Endpoint::listen(std::uint16_t port,const Profile& profile,const char* ip) {
     return listen_impl(port,profile,ip,false);
 }
+bool Endpoint::listen_native_menu_control(std::uint16_t public_port,const Profile& profile){
+    if(!public_port||active()||!bootstrap::campaign_profile(profile)||profile.game!=Game::call_of_pripyat)return false;
+    // Do not guess or reserve a neighbouring port. The OS assigns the
+    // internal port; reject the configured public port even if it is free.
+    for(unsigned attempt=0;attempt<8;++attempt){
+        if(!listen_impl(0,profile,"127.0.0.1",false,wire_channels,false,true))return false;
+        if(native_menu_control_port()!=public_port)return true;
+        close();
+    }
+    return false;
+}
+std::uint16_t Endpoint::native_menu_control_port()const noexcept{
+    return active()&&p_->server?p_->native_control_port:0;
+}
 bool Endpoint::listen_freeplay_relay(std::uint16_t port,const Profile& profile){
     const std::string_view adapter=profile.adapter;
     if(profile.game!=Game::call_of_pripyat||profile.protocol!=wire_version||adapter.substr(0,11)!="openxray16:"||
@@ -498,9 +517,11 @@ std::size_t Endpoint::relay_peer_count() const noexcept{
         return member.second.id>1&&member.second.ready&&member.first->state==ENET_PEER_STATE_CONNECTED;
     }));
 }
-bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay,unsigned channels,bool checkpoint) {
+bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay,unsigned channels,bool checkpoint,bool native_control) {
     const auto vpn=checkpoint&&!local_ipv4(ip)?checkpoint_vpn::local(ip):std::optional<checkpoint_vpn::Binding>{};
-    if(active() || !port || (!local_ipv4(ip)&&!vpn) || (relay&&std::strcmp(ip,"127.0.0.1")) || encode({Kind::hello,0,profile}).empty()) return false;
+    if(active() || (!port&&!native_control) || (!local_ipv4(ip)&&!vpn) || (relay&&std::strcmp(ip,"127.0.0.1")) ||
+       (native_control&&(port||relay||checkpoint||std::strcmp(ip,"127.0.0.1")||!bootstrap::campaign_profile(profile))) ||
+       encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     p_->campaign=CampaignState(campaign_level_id(profile.adapter));
@@ -509,6 +530,12 @@ bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char*
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(&address,relay?8:7,channels,0,0);
     if(!p_->host||(vpn&&!checkpoint_vpn::bind(p_->host,*vpn))) { close(); return false; }
+    if(native_control){
+        ENetAddress bound{};
+        if(enet_socket_get_address(p_->host->socket,&bound)!=0||bound.host!=address.host||!bound.port||
+           p_->host->address.host!=bound.host||p_->host->address.port!=bound.port){close();return false;}
+        p_->native_control_port=bound.port;
+    }
     p_->checkpoint_vpn_scope=vpn;
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
@@ -969,6 +996,14 @@ std::vector<Message> Endpoint::poll() {
         const auto rc=enet_host_service(p_->host,&e,0);
         if(rc<0) { close(); return out; }
         if(rc==0) break;
+        // The separate, authenticated attached listener was serviced above.
+        // Never allow an OX or legacy probe to become a local ordinary guest
+        // merely because it discovered the owner's internal UDP port.
+        if(p_->native_control_port){
+            if(e.type==ENET_EVENT_TYPE_CONNECT&&e.peer)enet_peer_disconnect_now(e.peer,0);
+            if(e.type==ENET_EVENT_TYPE_RECEIVE&&e.packet)enet_packet_destroy(e.packet);
+            continue;
+        }
         if(p_->dropin){if(!p_->service_probe(e)){close();return {};}continue;}
         if(e.type==ENET_EVENT_TYPE_CONNECT) {
             if(p_->server && p_->travel_frozen){enet_peer_disconnect_now(e.peer,0);continue;}

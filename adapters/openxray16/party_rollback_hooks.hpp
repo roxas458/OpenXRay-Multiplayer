@@ -91,7 +91,14 @@ bool arrival_owner_frame() noexcept;
 struct HostPackageProof { dropin_local::Manifest package; save_world_witness::Proof proof; };
 std::optional<HostPackageProof> host_package_proof() noexcept;
 // Immutable active stock source continuity during ordinary NPC dialogue; never write/admit.
-std::optional<HostPackageProof> host_live_package_proof() noexcept;
+// A caller already bound to a concrete protected directory may require
+// that exact path in this proof; it is compared against the actual fresh
+// disk resolution, never used as an alternative source.
+std::optional<HostPackageProof> host_live_package_proof(const std::filesystem::path* expected_directory=nullptr) noexcept;
+// Read-only idle listener retirement witness. Revalidate actual native
+// owner/lineage/base immediately, but do not grant any disk or admission
+// authority; the exact protected proof above remains mandatory.
+bool host_live_package_memory_current(const dropin_local::Manifest&,const std::filesystem::path&) noexcept;
 bool host_source_admission_idle() noexcept;
 // A lost transport listener, NOT a stock write/load/travel. Capture actual
 // native reader history before retiring the exact old owner, then verify the

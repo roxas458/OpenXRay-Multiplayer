@@ -76,6 +76,10 @@ public:
     Endpoint& operator=(const Endpoint&)=delete;
     bool listen(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
     bool connect(std::uint16_t port, const Profile&, const char* address="127.0.0.1");
+    // Native menu host's sole local story writer: exact ephemeral loopback,
+    // with no incoming ordinary members. Guests use its attached service.
+    bool listen_native_menu_control(std::uint16_t public_port,const Profile&);
+    std::uint16_t native_menu_control_port()const noexcept;
     // Explicit, loopback-only noncampaign relay. It has no local gameplay
     // member, host avatar or world authority; clients use ordinary Free Play.
     bool listen_freeplay_relay(std::uint16_t port,const Profile&);
@@ -107,6 +111,7 @@ public:
 
     bool pump_attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)noexcept; // secondary only; safe same-thread paused menu
     std::size_t attached_checkpoint_transfer_peer_count(const lifetime::Mark& host_owner)const noexcept; // authenticated readers, not players
+    std::size_t attached_checkpoint_native_active_count(const lifetime::Mark& host_owner)const noexcept; // exact active native roles
     bool publish_attached_checkpoint_transfer(const lifetime::Mark& host_owner,const Profile& target,
         party_profile::Guid campaign,const bootstrap::BaselineId&,const checkpoint_transfer::Digest& mounted_content,
         std::shared_ptr<const Bytes> immutable_image,lifetime::Mark native_source);
@@ -663,7 +668,7 @@ private:
     bool publish_checkpoint_transfer_impl(const Profile&,party_profile::Guid,const bootstrap::BaselineId&,
         const checkpoint_transfer::Digest&,std::shared_ptr<const Bytes>,lifetime::Mark,const lifetime::Mark*);
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
-    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay,unsigned channels=wire_channels,bool checkpoint=false);
+    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay,unsigned channels=wire_channels,bool checkpoint=false,bool native_control=false);
     bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t,unsigned channels=wire_channels,bool checkpoint=false);
     bool control_alive(const companion::Evidence&)const;
     void release_transport() noexcept;

@@ -10,6 +10,14 @@ try{
         @('Unrelated private line',"C:\private\path OXRMP: synthetic-$i",("OXRMP: credential "+('a'*96)))|Set-Content -LiteralPath $path
         $path
     })
+    # A guest may never leave the title and therefore have zero OXRMP markers.
+    $coldLog=Join-Path $dir 'cold.txt'; $coldOut=Join-Path $dir 'cold-summary.txt'
+    @('Selected renderer: renderer_r2','Selected renderer: renderer_r4 C:\private',
+        'Unrelated private line')|Set-Content -LiteralPath $coldLog
+    & $collector -Role guest-1 -Log $coldLog -Output $coldOut
+    $cold=Get-Content -LiteralPath $coldOut -Raw
+    Check ($cold.Contains('Stock renderer mode: renderer_r2') -and $cold.Contains('No OXRMP markers found.')) 'cold renderer evidence'
+    Check (!$cold.Contains('renderer_r4') -and !$cold.Contains('private line') -and !$cold.Contains('C:\private')) 'renderer suffix and private data rejected'
     $out=Join-Path $dir 'all.txt'
     & $collector -HostLog $files[0] -ClientLog $files[1] -Client2Log $files[2] -Client3Log $files[3] -Output $out
     $all=Get-Content -LiteralPath $out -Raw

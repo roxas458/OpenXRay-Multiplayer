@@ -18,7 +18,8 @@ int main(){
     CHECK(!initialize(bad));CHECK(!initialize("relative"));CHECK(!discover(trusted));
     const auto id=initialize(trusted);CHECK(id&&initialize(trusted)==id&&marker(trusted)==id);
     const auto other=initialize(temp/"other");CHECK(other&&other!=id);
-    CHECK(!seeded(trusted));CHECK(claim(trusted,*id));CHECK(!claim(trusted,*id)&&seeded(trusted));
+    CHECK(!seeded(trusted)&&!seeded_exact(trusted,*id));CHECK(claim(trusted,*id));CHECK(!claim(trusted,*id)&&seeded(trusted));
+    CHECK(seeded_exact(trusted,*id)&&!seeded_exact(trusted,*other)&&!seeded_exact(trusted,Guid{}));
     auto world=party_profile::World{{1,2},{3,4}};
     Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"t"),wire_version};
     const checkpoint_file::Header h{UINT32_MAX,7,128};std::string bytes="actual-local-compressed-fixture";

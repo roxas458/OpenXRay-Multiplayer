@@ -62,13 +62,36 @@ class HostTransfer final {
     };
     std::optional<ResumePlan> resume_;
     bool resuming_{},auto_ip_approval_{};
-    Clock::time_point next_ip_approval_{};
+    Clock::time_point next_ip_approval_{},last_idle_disk_check_{},next_proof_report_{};
+    // Count only owner-thread proof work, never credentials/paths/addresses.
+    struct ProofCost{
+        unsigned reads{},idle_hits{},mounts{};
+        std::chrono::microseconds disk_time{},mount_time{};
+    };
+    mutable ProofCost proof_cost_{};
+    struct TimedProof {
+        unsigned& calls;std::chrono::microseconds& elapsed;
+        Clock::time_point start=Clock::now();
+        ~TimedProof(){++calls;elapsed+=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start);}
+    };
+    void report_proof_cost(Clock::time_point now)noexcept{
+        if(now<next_proof_report_)return;
+        if(next_proof_report_!=Clock::time_point{}){
+            Msg("OXRMP: listener proof interval disk_checks=%u disk_ms=%u idle_fast=%u mount_checks=%u mount_ms=%u",
+                proof_cost_.reads,static_cast<unsigned>(proof_cost_.disk_time.count()/1000),proof_cost_.idle_hits,
+                proof_cost_.mounts,static_cast<unsigned>(proof_cost_.mount_time.count()/1000));
+        }
+        next_proof_report_=now+std::chrono::seconds(5);proof_cost_={};
+    }
     bool source_current()const noexcept{
+        TimedProof cost{proof_cost_.reads,proof_cost_.disk_time};
         try{
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
-               !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked()||
-               party_rollback::host_package_directory()!=root_)return false;
-            const auto both=party_rollback::host_live_package_proof();
+               !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked())return false;
+            // Each active proof still resolves protected ACLs, scope and
+            // marker/claim from disk. Compare our expected root during
+            // that same actual resolution, instead of doing it twice.
+            const auto both=party_rollback::host_live_package_proof(&root_);
             return both&&both->proof.data&&dropin_local::same(both->package,*source_)&&
                 both->proof.base==source_->base&&both->proof.campaign==source_->campaign;
         }catch(...){return false;}
@@ -79,6 +102,30 @@ class HostTransfer final {
         // and must not tear down the whole party. Only NEW admission and
         // snapshot publication wait for the exact stock custody barrier.
         return source_current()&&party_rollback::host_source_admission_idle()&&party_rollback::native_custody_clear();
+    }
+    // A configured invitation is not a physical peer. This existing endpoint
+    // absence witness inspects both ENet hosts, probes, pending handshakes
+    // and active control/vote/sleep state without touching disk.
+    bool empty_transport()const noexcept{
+        return state_==HostState::offering&&listener_life_&&source_life_&&
+            listener_life_->mark().alive()&&source_life_->mark().alive()&&
+            native::remote_checkpoint_listener_current(connection_,listener_life_->mark())&&native::remote_load_no_guests();
+    }
+    bool poll_source_current(Clock::time_point now)noexcept{
+        // During the checking worker there is no issued socket. While
+        // offering, only a proven empty physical transport may use the
+        // idle path. An actual/uncertain connected peer NEVER uses it.
+        const bool idle=state_==HostState::checking||empty_transport();
+        if(!idle){last_idle_disk_check_={};return source_current();}
+        if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
+           !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked()||
+           !party_rollback::host_live_package_memory_current(*source_,root_))return false;
+        if(last_idle_disk_check_!=Clock::time_point{}&&now>=last_idle_disk_check_&&
+           now-last_idle_disk_check_<std::chrono::seconds(1)){
+            ++proof_cost_.idle_hits;return true;
+        }
+        if(!source_current())return false;
+        last_idle_disk_check_=Clock::now();return true;
     }
     void close(HostState result)noexcept{
         if(result!=HostState::waiting_resume)party_rollback::forget_cancelled_remote_route();
@@ -105,6 +152,7 @@ class HostTransfer final {
         if(content_id_)mounted_content::host_job().cancel(content_id_);
         content_id_=connection_=0;mounted_.reset();verified_image_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};next_admission_check_={};
+        last_idle_disk_check_={};next_proof_report_={};proof_cost_={};
         // An existing read-only worker is left to drain. A later exact
         // continuation may only use a newly captured canonical package.
     }
@@ -172,6 +220,7 @@ class HostTransfer final {
         checking_deadline_=Clock::now()+std::chrono::minutes(5);
         if(returning)checking_deadline_=(std::min)(checking_deadline_,resume_->deadline);
         if(root_.empty()||!connection_||!source_current()){suspend();return false;}
+        last_idle_disk_check_=Clock::now();
         // The exact destination writer may already be live while the host
         // is talking to a stock NPC or finishing a custody operation. That
         // prevents admission, not retention of this immutable source intent.
@@ -210,6 +259,19 @@ public:
     lifetime::Mark menu_listener_mark()const noexcept{
         return state_==HostState::offering&&listener_life_?listener_life_->mark():lifetime::Mark{};
     }
+    std::string_view menu_listener_address()const noexcept{
+        const auto mark=menu_listener_mark();
+        return mark.alive()&&native::remote_checkpoint_listener_current(connection_,mark)?std::string_view(ip_):std::string_view{};
+    }
+    std::uint16_t menu_listener_port()const noexcept{return menu_listener_address().empty()?0:port_;}
+    unsigned authenticated_readers()const noexcept{
+        const auto mark=menu_listener_mark();
+        return mark.alive()?native::remote_checkpoint_authenticated_readers(connection_,mark):0;
+    }
+    unsigned active_guests()const noexcept{
+        const auto mark=menu_listener_mark();
+        return mark.alive()?native::remote_checkpoint_native_active_count(connection_,mark):0;
+    }
     void stop()noexcept{resume_.reset();next_resume_={};close(HostState::off);}
     // The real native Level can retire on a stock save/load/travel. An
     // explicitly cancelled menu session instead calls stop() and forgets
@@ -225,7 +287,7 @@ public:
         try{
             if(state_==HostState::checking||state_==HostState::offering||state_==HostState::waiting_resume||
                !g_pGameLevel||!port||ip.empty()||ip.size()>15||ip.find('\0')!=std::string_view::npos||
-               !checkpoint_host_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127.")return false;
+               !checkpoint_host_ipv4(std::string(ip).c_str()))return false;
             const auto actual=party_rollback::host_local_package();
             if(!actual)return false;
             resume_.reset();next_resume_={};
@@ -236,7 +298,8 @@ public:
         try{
             if(state_==HostState::waiting_resume){resume_tick();return;}
             if(state_!=HostState::checking&&state_!=HostState::offering)return;
-            if(!source_current()){suspend();return;}
+            const auto tick_time=Clock::now();report_proof_cost(tick_time);
+            if(!poll_source_current(tick_time)){suspend();return;}
             if(state_==HostState::checking){
                 if(Clock::now()>=checking_deadline_){resume_.reset();close(HostState::refused);return;}
                 if(!mounted_){
@@ -330,6 +393,7 @@ public:
                             source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
                 }catch(...){published=false;}
                 if(!published){
+                    Msg("OXRMP: native checkpoint service bind/publication refused at %s:%u",ip_.c_str(),unsigned(port_));
                     // Actual exact route/bind may fail after verification.
                     // Retry ONLY the previously authorized returning
                     // members/newer sealed writer, within their original
@@ -340,10 +404,13 @@ public:
                 verified_image_.reset(); // the attached listener now owns the exact immutable bytes
                 party_rollback::forget_cancelled_remote_route();
                 state_=HostState::offering;checked_=Clock::now();checking_deadline_={};next_admission_check_={};remember_resume_plan();resuming_=false;
+                Msg("OXRMP: authenticated checkpoint listener bound %s:%u (reserved guest slots=%u; waiting for authentication)",
+                    ip_.c_str(),unsigned(port_),offered_count_);
             }
             if(state_==HostState::offering){
                 const auto now=Clock::now();
                 if(now>=checked_+std::chrono::seconds(1)){
+                    TimedProof cost{proof_cost_.mounts,proof_cost_.mount_time};
                     if(!mounted_||!mounted_->current(scene_)){suspend();return;}
                     checked_=now;
                 }
@@ -363,7 +430,9 @@ public:
                 // Independently prepare a bounded member-specific custody
                 // source once per authenticated request. A ready source
                 // does not activate a CActor, lease, or multiplayer Ready.
-                if(mounted_&&party_rollback::menu_host_package_requested()&&new_admission_current()&&
+                const auto waiting=native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
+                if(!waiting)startup_.clear(); // no live request: no disk custody/preflight work
+                else if(mounted_&&party_rollback::menu_host_package_requested()&&new_admission_current()&&
                    startup_.begin(listener_life_->mark(),mounted_->witness().digest,true)){
                     const bool visited=native::visit_remote_checkpoint_native_requests(connection_,listener_life_->mark(),
                         [this](const Endpoint& actual,const checkpoint_transfer::NativeRequest& request){
@@ -381,8 +450,9 @@ public:
     // Called only on an explicit local copy action. The caller must wipe
     // this temporary string and never put it in status text or logs.
     unsigned waiting_for_native_owner()const noexcept{
-        if(state_!=HostState::offering||!listener_life_||!source_current())return 0;
-        return native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
+        if(state_!=HostState::offering||!listener_life_)return 0;
+        const auto waiting=native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
+        return waiting&&source_current()?waiting:0; // empty display is not permission
     }
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     // Called only by the actual Level owner frame (never a menu tick).
@@ -391,7 +461,7 @@ public:
     template<class Visitor>bool visit_native_owner(Visitor&& visit)noexcept{
         try{
             if(state_!=HostState::offering||!listener_life_||!source_life_||!mounted_||
-               !party_rollback::menu_host_package_requested()||!source_current())return false;
+               !party_rollback::menu_host_package_requested()||empty_transport()||!source_current())return false;
             const auto listener=listener_life_->mark(),writer=source_life_->mark();
             const auto content=mounted_->witness().digest;
             return native::visit_remote_native_owner(connection_,listener,writer,[&](Endpoint& actual){
@@ -402,7 +472,9 @@ public:
 #endif
     unsigned prepared_member_sources()const noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
-        return state_==HostState::offering&&listener_life_&&source_current()?startup_.count():0;
+        if(state_!=HostState::offering||!listener_life_)return 0;
+        const auto count=startup_.count();
+        return count&&source_current()?count:0;
 #else
         return 0;
 #endif
@@ -477,8 +549,10 @@ public:
         auto_ip_approval_=true;next_ip_approval_={};return true;
     }
     std::vector<remote_member_auth::PairingRequest> pending_ip_joins()const{
-        if(state_!=HostState::offering||!listener_life_||!source_current())return {};
-        return native::pending_remote_checkpoint_ip_pairings(connection_,listener_life_->mark());
+        if(state_!=HostState::offering||!listener_life_)return {};
+        auto pending=native::pending_remote_checkpoint_ip_pairings(connection_,listener_life_->mark());
+        if(!pending.empty()&&!source_current())return {};
+        return pending; // empty display requires no protected storage proof
     }
     bool approve_ip_join(std::uint64_t id,bool consent)noexcept{
         try{

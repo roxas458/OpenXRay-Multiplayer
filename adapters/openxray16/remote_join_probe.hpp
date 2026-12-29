@@ -82,7 +82,7 @@ class Probe final {
     std::optional<mc::Match> mounted_;
     ra::CredentialPtr credential_;
     preflight_recovery::Scope recovery_;
-    bool invited_{},saved_member_{},ip_approval_{},ip_started_{};
+    bool invited_{},saved_member_{},ip_approval_{},ip_started_{},selection_logged_{};
     std::optional<ResumeOrigin> resume_required_;
     SavedGuestProfiles saved_picker_;
     IpGuestProfiles ip_profiles_;
@@ -113,12 +113,14 @@ public:
     bool begin(std::string_view host,std::uint16_t port,std::string_view code,std::uint64_t owner){
         stop();
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!invite_.append(code)||!invite_.complete())return false;
-        host_.assign(host);port_=port;owner_=owner;return true;
+        host_.assign(host);port_=port;owner_=owner;
+        Msg("OXRMP: cold native checkpoint join started endpoint=%s:%u mode=invitation",host_.c_str(),unsigned(port_));return true;
     }
     bool begin_ip(std::string_view host,std::uint16_t port,std::uint64_t owner){
         stop();
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host))return false;
-        ip_approval_=true;host_.assign(host);port_=port;owner_=owner;return true;
+        ip_approval_=true;host_.assign(host);port_=port;owner_=owner;
+        Msg("OXRMP: cold native checkpoint join started endpoint=%s:%u mode=IP",host_.c_str(),unsigned(port_));return true;
     }
     bool waiting_ip_approval()const noexcept{return ip_approval_&&ip_started_&&!invited_;}
     bool returning_ip_profile()const noexcept{return owner_&&ip_profiles_.returning();}
@@ -128,7 +130,8 @@ public:
         auto resume=std::move(resume_required_);stop();resume_required_=std::move(resume);
         if(resume_required_&&(!resume_required_->durable()||resume_required_->host!=host||resume_required_->port!=port))return false;
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host))return false;
-        saved_member_=true;host_.assign(host);port_=port;owner_=owner;return true;
+        saved_member_=true;host_.assign(host);port_=port;owner_=owner;
+        Msg("OXRMP: cold native checkpoint join started endpoint=%s:%u mode=saved",host_.c_str(),unsigned(port_));return true;
     }
     void stop()noexcept{
         import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel(world_id_);if(content_id_)mc::guest_job().cancel(content_id_);
@@ -136,7 +139,7 @@ public:
         if(route_owner_)route_owner_->retire();
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
-        host_.clear();port_=0;invited_=saved_member_=ip_approval_=ip_started_=false;rechecked_={};credential_retry_at_={};
+        host_.clear();port_=0;invited_=saved_member_=ip_approval_=ip_started_=selection_logged_=false;rechecked_={};credential_retry_at_={};
         resume_required_.reset();saved_picker_.clear();ip_profiles_.clear();recovery_.clear();
     }
     bool poll(std::uint64_t owner){
@@ -155,25 +158,30 @@ public:
                     // original Flow timeout bounds this wait; no socket or
                     // credential is opened until this attempt has its own proof.
                     if(!import_job().available()||!mc::world_job().available())return true;
-                    world_id_=mc::world_job().start();if(!world_id_)return false;
+                    world_id_=mc::world_job().start();if(!world_id_){Msg("OXRMP: local world proof could not start");return false;}
                 }
                 auto ready=mc::world_job().poll(world_id_);if(!ready)return true;
-                world_id_=0;if(!ready->proof||!ready->proof->current())return false;
+                world_id_=0;if(!ready->proof||!ready->proof->current()){Msg("OXRMP: local world proof refused");return false;}
                 world_.emplace(std::move(*ready->proof));
             }
             socket_=std::make_unique<Endpoint>();
-            if(!socket_->connect_checkpoint_transfer(port_,host_.c_str(),world_->world(),true))return false;
+            if(!socket_->connect_checkpoint_transfer(port_,host_.c_str(),world_->world(),true)){
+                Msg("OXRMP: checkpoint dial refused endpoint=%s:%u",host_.c_str(),unsigned(port_));return false;
+            }
+            Msg("OXRMP: checkpoint dial started endpoint=%s:%u",host_.c_str(),unsigned(port_));
         }
         for(const auto& message:socket_->poll())if(message.kind==Kind::reject)return false;
         // An old still-open host source, reused token or foreign offer is
         // not an eligible reconnect. Drop this fresh probe before exposing
         // the saved credential; the bounded title retry can await a newer source.
         if(const auto selected=socket_->checkpoint_transfer_selection()){
+            if(!selection_logged_){selection_logged_=true;Msg("OXRMP: checkpoint selection received; validating mounted content");}
             if(resume_required_&&(!world_||!resume_required_->candidate(selected->offer,world_->world())))return false;
             if(recovery_.awaiting_offer()&&(!credential_||!recovery_.accept(*selected,credential_->binding()))){
                 recovery_.clear();return false;
             }
         }
+        if(!socket_->active())Msg("OXRMP: cold checkpoint transport closed endpoint=%s:%u",host_.c_str(),unsigned(port_));
         return socket_->active();
     }
     bool retry_preflight(std::uint64_t owner){
@@ -186,7 +194,7 @@ public:
         // budget. Never add nested retries to that runner's accounting.
         if(owner!=owner_||resume_required_||g_pGameLevel||!socket_||socket_->active()||!credential_||!world_||!mounted_||
            import_id_||verified_||route_owner_||!mounted_current(true)||!recovery_.interrupt(Clock::now()))return false;
-        socket_.reset();invited_=false;ip_started_=false;credential_retry_at_={};return true;
+        socket_.reset();invited_=false;ip_started_=false;selection_logged_=false;credential_retry_at_={};return true;
     }
     std::optional<Offer> offer()const{return socket_?socket_->checkpoint_transfer_selection():std::nullopt;}
     bool same(const Offer& a,const Offer& b)const{return ct::same(a,b);}
@@ -200,10 +208,12 @@ public:
                 content_id_=mc::guest_job().start(level);if(!content_id_)return false;
             }
             auto decoded=mc::guest_job().poll(content_id_);if(!decoded)return {};
-            content_id_=0;if(!decoded->proof)return false;
+            content_id_=0;if(!decoded->proof){Msg("OXRMP: local target-level content proof refused");return false;}
             mounted_.emplace(std::move(*decoded->proof));if(!mounted_current(true))return false;
         }
-        return mounted_current()&&mounted_->witness().world==world_->world()&&mounted_->witness().digest==selected.content;
+        const bool matches=mounted_current()&&mounted_->witness().world==world_->world()&&mounted_->witness().digest==selected.content;
+        if(!matches)Msg("OXRMP: checkpoint mounted content does not match");
+        return matches;
     }
     std::vector<personal::Guid> saved_choices()const{
         if(!saved_member_||resume_required_||invited_||!socket_||!owner_)return {};
@@ -330,7 +340,10 @@ public:
                 credential_=ra::import_invitation(selected.offer.target,selected.offer.campaign,invite_.view(),true);
             }
             invite_.clear();
-            if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
+            if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true)){
+                Msg("OXRMP: checkpoint member proof could not start");return false;
+            }
+            Msg("OXRMP: checkpoint member proof started");
             if(!recovery_.retrying()&&!recovery_.arm(selected,credential_->binding()))return false;
             invited_=true;saved_picker_.clear();
         }else if(!mounted_current())return false;

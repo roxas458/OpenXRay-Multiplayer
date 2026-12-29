@@ -23,7 +23,7 @@ struct Geometry {
 constexpr Geometry geometry(float width,float height,bool settings,bool auxiliary,bool admission){
     const float aspect=width>0&&height>0?height*base_w/(width*base_h):1.f;
     const float k=clamp(aspect,.78f,1.f);
-    const float panel_width=936.f*k, x=(base_w-panel_width)*.5f;
+    const float panel_width=816.f*k, x=(base_w-panel_width)*.5f;
     Geometry g{};g.panel={x,18,panel_width,732};g.gap=12.f*k;
     const float left=x+32.f*k,w=panel_width-64.f*k;
     const auto row=[&](float y,float h){return Rect{left,y,w,h};};
@@ -46,6 +46,15 @@ constexpr Geometry geometry(float width,float height,bool settings,bool auxiliar
     // Footer has its own rows; primary actions never overlap status/help,
     // even with the two live admission approval rows in the host panel.
     g.actions=row(626,42);g.latency=row(673,27);g.keys=row(705,30);
+    if(!settings&&!admission){
+        g.panel.h-=100.f;g.actions.y-=100.f;g.latency.y-=100.f;g.keys.y-=100.f;
+        // Compact ordinary host/guest/continue panels; a new request
+        // expands the original-style dialog to fit the comparison row.
+        Rect* rows[]={&g.panel,&g.title,&g.subtitle,&g.shared,&g.mode,&g.ip_label,&g.port_label,&g.ip,&g.port,
+            &g.nick_label,&g.nick,&g.apply,&g.nick_hint,&g.world,&g.aux,&g.map,&g.help,&g.status,
+            &g.admission,&g.admission_buttons,&g.actions,&g.latency,&g.keys};
+        for(auto* r:rows)if(r->w)r->y+=50.f;
+    }
     return g;
 }
 constexpr bool valid(const Geometry& g){

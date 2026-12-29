@@ -41,9 +41,41 @@ int main(){
     CHECK(r::io::make_private_leaf(root));
     struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
     const auto cache=root/"private",saves=root/"saves";
-    CHECK(r::io::make_private_leaf(cache)&&r::io::make_private_leaf(saves)&&r::io::separate(cache,saves));
+    CHECK(r::cache_detail::make_private_directory(cache)&&r::io::make_private_leaf(saves)&&r::io::separate(cache,saves));
     const r::Bytes solo{9,8,7};CHECK(r::io::write(saves,"solo.scop",solo));
-    const auto area=cache/"oxrmp-remote-checkpoints-v1";CHECK(r::io::make_private_leaf(area)&&r::detail::room(area,image.size()));
+    const auto area=cache/"oxrmp-remote-checkpoints-v1";CHECK(r::cache_detail::make_private_directory(area)&&r::detail::room(area,image.size()));
+    // Distinct same-account game processes cannot replace the shared cache
+    // publisher. Separate file handles model the actual OS lock: release
+    // the first only on the next live check (after one refused attempt).
+    {
+        auto first_owner=std::make_unique<r::io::PublishLock>(area);CHECK(*first_owner);
+        r::io::PublishLock overlapping(area);CHECK(!overlapping);
+        unsigned checks=0;r::ImportError why=r::ImportError::none;
+        auto second_owner=r::detail::wait_publish(area,saves,[&]{
+            if(++checks==2)first_owner.reset();return true;
+        },&why);
+        CHECK(second_owner&&second_owner->owns(area)&&!first_owner&&checks>=3&&why==r::ImportError::none);
+    }
+    {
+        r::io::PublishLock current_owner(area);CHECK(current_owner);
+        unsigned checks=0;r::ImportError why=r::ImportError::none;
+        auto cancelled=r::detail::wait_publish(area,saves,[&]{return ++checks==1;},&why);
+        CHECK(!cancelled&&why==r::ImportError::changed&&checks==2&&current_owner.owns(area));
+    }
+    {
+        unsigned checks=0;r::ImportError why=r::ImportError::none;
+        auto expired=r::detail::wait_publish(area,saves,[&]{return ++checks==1;},&why);
+        CHECK(!expired&&why==r::ImportError::changed&&checks==2);
+        r::io::PublishLock recovered(area);CHECK(recovered); // no lock leaked on expired proof
+    }
+    {
+        const auto lockfile=area/"publish.lock";
+        {std::ofstream f(lockfile,std::ios::binary|std::ios::trunc);f.put('x');}
+        unsigned checks=0;r::ImportError why=r::ImportError::none;
+        CHECK(!r::detail::wait_publish(area,saves,[&]{++checks;return true;},&why));
+        CHECK(why==r::ImportError::disk&&checks==1&&fs::file_size(lockfile)==1);
+        CHECK(fs::remove(lockfile)); // synthetic corrupt fixture, never production cleanup
+    }
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"fixture"),wire_version};
     const bootstrap::BaselineId base{1,campaign_level_id(profile.adapter),checkpoint_file::fingerprint(image.data(),image.size()),image.size(),1};
     const auto manifest=dropin_local::describe(profile,world,campaign,base);CHECK(manifest);
