@@ -106,14 +106,33 @@ inline std::optional<Package> create(const fs::path& saves,const party_profile::
         const auto expected=scope_record(campaign,world,label);
         if(expected.empty()||fs::exists(fs::symlink_status(folder)))return fail("invalid scope or campaign directory collision");
         if(!remote_checkpoint::cache_detail::make_private_directory(folder))return fail("campaign directory creation or ACL failed");
+        // Only clean the fresh namespace allocated by this invocation.
+        // Never recursively remove a directory or touch a resolved campaign.
+        struct Pending {
+            fs::path folder,transfer;
+            bool owns_transfer=false,committed=false;
+            ~Pending() noexcept {
+                if(committed)return;
+                std::error_code ec;
+                if(owns_transfer){
+                    fs::remove(transfer/"campaign.id",ec);
+                    fs::remove(transfer,ec);
+                }
+                fs::remove(folder/"campaign.scope",ec);
+                fs::remove(folder,ec);
+            }
+        } pending{folder,transfer};
         if(!remote_checkpoint::cache_detail::make_private_directory(transfer))return fail("transfer directory creation or ACL failed");
+        pending.owns_transfer=true;
         if(!io::separate(transfer,saves))return fail("transfer and stock save separation failed");
         if(!io::write(folder,"campaign.scope",expected))return fail("campaign scope write failed");
         if(!exact_scope(folder,expected))return fail("campaign scope verification failed");
         if(!io::write(transfer,"campaign.id",dropin_local::format::id(campaign)))return fail("campaign ID write failed");
         if(dropin_local::marker(transfer)!=campaign||dropin_local::seeded(transfer))return fail("campaign ID or seed verification failed");
+        auto result=Package{campaign,transfer};
+        pending.committed=true;
         if(reason)*reason=nullptr;
-        return Package{campaign,transfer};
+        return result;
 #else
         (void)saves;(void)world;(void)label;return {};
 #endif
