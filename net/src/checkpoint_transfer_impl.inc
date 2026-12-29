@@ -753,11 +753,11 @@ bool checkpoint_signed_send(ENetPeer* peer,CheckpointPeer& row,const remote_memb
 bool checkpoint_signed_chunk(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
         const Bytes& image,std::size_t size,bool& sent){
     namespace ct=checkpoint_transfer;sent=false;
-    if(!row.selected||row.serial==UINT64_MAX||!ct::valid_chunk_size(row.offset,size)||
+    if(row.phase!=ct::Phase::receiving||!row.selected||row.serial==UINT64_MAX||!ct::valid_chunk_size(row.offset,size)||
        row.offset>=image.size()||size>image.size()-row.offset)return false;
     // A throttled peer retries on future polls, without repeatedly copying a
     // chunk that cannot yet fit in the reserved, MTU-aware reliable span.
-    if(!bulk_room(peer,ct::wire::signed_header+size+32))return true;
+    if(!bulk_room(peer,ct::wire::signed_header+size+32,ReliableUse::isolated_checkpoint_image))return true;
     auto body=ct::wire::chunk_payload(row.selected->offer.token,row.serial+1,row.offset,
         image.data()+static_cast<std::size_t>(row.offset),size);
     return checkpoint_send_ready(peer,row,grant,std::move(body),sent);

@@ -10,6 +10,13 @@ def ordered(s,*tokens):
 math=read("adapters/openxray16/managed_party_radar.hpp")
 assert "range_m=40." in math and "double(to[0])-from[0]" in math
 assert "std::max(range_m,dist)" in math and "dx*std::cos(angle)-dz*std::sin(angle)" in math
+# Inspect the actual expressions: the ring uses only XZ while the number
+# shown to the player includes the Y separation of e.g. two Skadovsk decks.
+ordered(math,"double(to[1])-from[1]","dist=std::hypot(dx,dz)","std::max(range_m,dist)",
+        "dist,dist>range_m,dy,std::hypot(dist,dy)")
+assert 'point.height_m>=elevation_hint_m?"^":point.height_m<=-elevation_hint_m?"v":""' in math
+ordered(math,"std::string legend(","const auto essentials=role+","measure(essentials)>pixels",
+        "pixels-measure(role+","fit(nickname,budget)","measure(full)<=pixels?full:essentials")
 native=read("adapters/openxray16/managed_party_radar_display.hpp")
 ordered(native,"Rows capture(","ng::valid(own)","!own.body.health","role.op!=nr::Op::grant",
         "verified.token==own.offer","role.scope.grant!=own.grant","role.scope.actor_sequence>own.sequence",
@@ -23,6 +30,9 @@ ordered(native,"Rows capture(","ng::valid(own)","!own.body.health","role.op!=nr:
 assert 'companion_rank(own.grant,others->rows,row.visual)' in native
 assert 'row.marker' in native and 'std::to_string(rank)' in native
 assert 'legend_limit' in native and 'row.nickname' in native.split('legend_limit',1)[1]
+ordered(native,"const auto marker=row.marker+elevation_hint(row.point)","std::snprintf(distance",
+        "row.point.distance_m","const auto role=row.marker+elevation_hint(row.point)",
+        "journal_view::fit(t,limit,width)","legend(role,name,range,2*r+40,width,fit)")
 assert "font->SetAligment(align);font->SetColor(old)" in native
 assert "AddMapLocation(" not in native and "SetTaskState(" not in native and "RayPick(" not in native
 host=read("net/src/npc_scene_endpoint.inc").split("Endpoint::npc_host_view")[1]

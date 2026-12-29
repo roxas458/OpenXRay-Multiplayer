@@ -254,7 +254,20 @@ int main(){
     const auto first_epoch=owner->reserve(1);CHECK(first_epoch&&*first_epoch>base.epoch&&owner->current(old_scope,*first_epoch));
     const auto epoch_root=archive_parent/"host-epochs-v1";
     CHECK(fs::exists(epoch_root/host_epoch::name(*first_epoch)));
-    owner.reset();owner=host_epoch::Owner::acquire(old_scope);CHECK(owner&&owner->has_history());
+    owner.reset();
+    // A cold host can still resume after valid interrupted publication stages
+    // outnumber cached editions. They must never turn into history or be deleted.
+    fs::path retained_stage;
+    for(unsigned i=1;i<=max_exports;++i){
+        auto edition=archive_manifest->base;edition.generation=i;
+        for(const auto* suffix:{".scop.writing",".baseline.writing",".retired.writing",".scop.writing.1",".baseline.writing.1"}){
+            retained_stage=archive_transfer/(name(edition)+suffix);
+            CHECK(io::make_private_leaf(retained_stage));
+        }
+    }
+    const auto crowded=cache_usage(archive_transfer,*archive_manifest);
+    CHECK(crowded&&crowded->labels==0&&crowded->images==0);
+    owner=host_epoch::Owner::acquire(old_scope);CHECK(owner&&owner->has_history()&&fs::is_directory(retained_stage));
     const auto second_epoch=owner->reserve(0);CHECK(second_epoch&&*second_epoch>*first_epoch&&owner->current(old_scope,*second_epoch));
     CHECK(fs::exists(epoch_root/host_epoch::name(*first_epoch))&&fs::exists(epoch_root/host_epoch::name(*second_epoch)));
     owner.reset();

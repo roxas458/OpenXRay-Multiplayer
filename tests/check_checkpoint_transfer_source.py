@@ -43,8 +43,26 @@ ordered(wire,"bool checkpoint_guest_frame(","!checkpoint_selected||!checkpoint_g
 # Backpressure on a slow connection must not allocate/copy even one chunk
 # until its full reliable span is admissible. Commit offset/serial after ENet.
 chunk=wire[wire.index("bool checkpoint_signed_chunk("):wire.index("bool checkpoint_signed_receive(")]
-ordered(chunk,"row.serial==UINT64_MAX","!bulk_room(peer,ct::wire::signed_header+size+32)","return true;",
+ordered(chunk,"row.phase!=ct::Phase::receiving","row.serial==UINT64_MAX","!bulk_room(peer,ct::wire::signed_header+size+32,ReliableUse::isolated_checkpoint_image)","return true;",
         "ct::wire::chunk_payload(","checkpoint_send_ready(")
+# Only the authenticated image sender may use the wider reservation. The
+# pinned ENet default MTU is 1392. These are queue bounds, not LAN timings.
+assert wire.count("ReliableUse::isolated_checkpoint_image")==1
+ordered(host,"ReliableUse use=ReliableUse::mixed_gameplay","if(!peer","!encoded)return false",
+        "tail-c->reliableSequenceNumber","include(peer->sentReliableCommands)",
+        "include(peer->outgoingSendReliableCommands)","use==ReliableUse::isolated_checkpoint_image?48u:32u",
+        "limit=span_bytes/peer->mtu","payload=peer->mtu-64u","commands=1+(encoded-1)/payload",
+        "span<=limit&&commands<=limit-span")
+ordered(wire,"void flush_checkpoint_transfer(","checkpoint_host_row_current(peer,row,now)",
+        "checkpoint_host_grant(row)","row.phase==ct::Phase::authenticated","row.phase=ct::Phase::receiving",
+        "row.phase==ct::Phase::receiving","budget<6","checkpoint_signed_chunk(")
+def capacity(mtu,window,packet=4096+54+32):
+    return (window//mtu)//(1+(packet-1)//(mtu-64))
+assert capacity(1392,32*1024)==5 and capacity(1392,48*1024)==8
+for mtu in range(576,4097):
+    n=capacity(mtu,48*1024)
+    assert n>=capacity(mtu,32*1024)>0
+    assert n*(4096+54+32)<=48*1024 # leaves 16 KiB for control/fragments
 ready=wire[wire.index("bool checkpoint_send_ready("):wire.index("bool checkpoint_signed_send(")]
 ordered(ready,"grant.sign(ra::Direction::host_to_guest","ct::wire::append_tag(","send_bytes(peer,body)","++row.serial","sent=true")
 assert "ct::wire::encode" not in ready and "Bytes part(" not in wire

@@ -134,9 +134,10 @@ std::size_t Endpoint::attached_checkpoint_transfer_peer_count(const lifetime::Ma
         std::size_t total=0;const auto now=Clock::now();
         for(const auto& item:p_->checkpoint_peers){
             const auto& row=item.second;
-            if(item.first->host==p_->checkpoint_listener&&item.first->state==ENET_PEER_STATE_CONNECTED&&
-               now>=row.started&&now-row.started<checkpoint_transfer::hard_timeout&&
-               row.load.current(now,false)&&row.native.current(now)&&p_->checkpoint_host_grant(row))++total;
+            // The public roster and transport must agree after long native
+            // sessions, including expiry of a previously authenticated peer.
+            if(item.first->host==p_->checkpoint_listener&&p_->checkpoint_host_row_current(item.first,row,now)&&
+               p_->checkpoint_host_grant(row))++total;
         }
         return total; // actual authenticated checkpoint readers, not actors/players
     }catch(...){return 0;}

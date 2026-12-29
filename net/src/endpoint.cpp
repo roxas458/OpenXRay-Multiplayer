@@ -67,7 +67,8 @@ bool send(ENetPeer* peer,const Message& m) { return send_bytes(peer,encode(m),wi
 // oldest unresolved command, including rows ACKed out of order. Counting
 // only sent bytes or unsent nodes can fill the receiver's 64 KiB waiting-data
 // limit and prevent the very missing command from arriving.
-bool bulk_room(const ENetPeer* peer,std::size_t encoded) {
+enum class ReliableUse { mixed_gameplay, isolated_checkpoint_image };
+bool bulk_room(const ENetPeer* peer,std::size_t encoded,ReliableUse use=ReliableUse::mixed_gameplay) {
     if(!peer||!peer->channelCount||!peer->channels||peer->mtu<=64||!encoded)return false;
     const auto tail=peer->channels[0].outgoingReliableSequenceNumber;
     std::size_t span=0;
@@ -80,11 +81,15 @@ bool bulk_room(const ENetPeer* peer,std::size_t encoded) {
     };
     include(peer->sentReliableCommands);
     include(peer->outgoingSendReliableCommands);
-    // Each admitted command costs at most one MTU. Leave half the receiver's
-    // budget for real control, fragmented rows and disposable presentation.
-    const std::size_t limit=(32u*1024u)/peer->mtu;
+    // During the authenticated image phase only, this dedicated peer cannot
+    // receive gameplay/presentation. A larger window helps high-RTT guests
+    // transfer a full save within the unchanged preflight deadline. Keep
+    // 16 KiB of the 64 KiB receive budget free even in this isolated phase;
+    // all other sends retain their original 32 KiB reservation.
+    const std::size_t span_bytes=(use==ReliableUse::isolated_checkpoint_image?48u:32u)*1024u;
+    const std::size_t limit=span_bytes/peer->mtu;
     const std::size_t payload=peer->mtu-64u; // conservative ENet command/header allowance
-    const std::size_t commands=(encoded+payload-1)/payload;
+    const std::size_t commands=1+(encoded-1)/payload;
     return span<=limit&&commands<=limit-span;
 }
 bool send_bulk(ENetPeer* peer,const Message& m) {

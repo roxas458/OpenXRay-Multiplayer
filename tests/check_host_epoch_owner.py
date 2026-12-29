@@ -24,4 +24,8 @@ assert 'host_epoch_owner.hpp' in (r/'tools/patch_openxray.py').read_text()
 order(p,'remote_host_campaign::create','std::unique_ptr<host_epoch::Owner> provisional','dropin_lineage::bind(loaded_lineage,allocated->campaign,true','if(!dropin_local::claim','host_epoch::Owner::acquire','issue_initial','witness_initial_host_connection_epoch','return true;','if(!id)return {}','host_epoch_owner=std::move(provisional)','host_package_directory()!=allocated->transfer','dropin_lineage::encode(*id)')
 lineage=(a/'dropin_lineage.hpp').read_text()
 order(lineage,'template<class Claim>','!enroll||!claim())return {}','loaded={Kind::marked,configured}')
+# A cold host must accept every transfer directory still within the export
+# writer's entry budget, but decode at most the allowed number of labels.
+scan=h[h.index('unsigned visited',h.index('prior_floor()')):h.index('const auto archive=',h.index('prior_floor()'))]
+order(scan,'++visited>dropin_local::max_cache_entries','extension()!=".baseline"','owned_stem','++labels>dropin_local::max_exports','single_cache_file','format::decode','m->base.epoch')
 print('HOST_EPOCH_OWNER_SOURCE_OK actual protected campaign, exclusive owner and durable monotone local native epoch, no replay floor weakening')

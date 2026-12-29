@@ -101,11 +101,13 @@ class Owner final{
             if(!m||!source(scope_,*m)||!dropin_local::detail::verify_cache_image(dir/(m->slot+".scop"),*m))return {};
             floor=m->base.epoch;verified_history_=true;
         }
-        unsigned visited=0;
+        unsigned visited=0,labels=0;
         for(const auto& item:fs::directory_iterator(dir)){
-            if(++visited>dropin_local::max_exports*4+16)return {};
+            // Immutable staging remnants are neither baselines nor epoch evidence.
+            // Count them against the writer's directory budget, not the label budget.
+            if(++visited>dropin_local::max_cache_entries)return {};
             if(item.path().extension()!=".baseline"||!dropin_local::owned_stem(item.path().stem().string()))continue;
-            if(!dropin_local::detail::single_cache_file(item.path()))return {};
+            if(++labels>dropin_local::max_exports||!dropin_local::detail::single_cache_file(item.path()))return {};
             const auto raw=io::read(item.path(),dropin_local::format::max_bytes);const auto m=raw?dropin_local::format::decode(*raw):std::nullopt;
             if(!m||!source(scope_,*m)||m->slot!=item.path().stem().string())return {};
             floor=(std::max)(floor,m->base.epoch); // even a coherent unpublished prefix only advances ordering

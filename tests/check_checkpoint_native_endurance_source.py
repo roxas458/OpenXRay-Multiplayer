@@ -48,6 +48,14 @@ require(host_gate,'peer->host!=checkpoint_listener','peer->state!=ENET_PEER_STAT
 for src in (guest,host_gate):
     assert 'at.store' not in src and 'changed=' not in src and 'heartbeat=' not in src
 assert wire.count('ct::hard_timeout')==2
+# Do not hide a current authenticated actor on the public inspection path at
+# 20 min or count a stale row between polls. Reuse the transport's complete
+# predicate, including its narrowly gated active-native exception.
+endpoint=(root/'net/src/checkpoint_transfer_endpoint.inc').read_text()
+roster=endpoint.split('Endpoint::attached_checkpoint_transfer_peer_count(',1)[1].split('bool Endpoint::',1)[0]
+require(roster,'attached_checkpoint_transfer_listener(owner)','item.first->host==p_->checkpoint_listener',
+        'checkpoint_host_row_current(item.first,row,now)','checkpoint_host_grant(row)')
+assert 'hard_timeout' not in roster
 # The receive loop must expire the host row using the same read-only
 # predicate as flush BEFORE any queued message can update row.activity.
 # This matters after a stalled host poll: a queued selection/auth response

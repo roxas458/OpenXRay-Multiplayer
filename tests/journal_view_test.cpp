@@ -99,6 +99,26 @@ int main() {
     const auto edge=radar::project({-100000000,0,-100000000},0,{100000000,0,100000000});
     CHECK(edge.beyond&&std::abs(edge.x*edge.x+edge.y*edge.y-1.f)<.001f);
 
+    const auto deck=radar::project({0,-200,0},0,{0,400,0});
+    const auto under=radar::project({0,400,0},0,{0,-200,0});
+    CHECK(deck.x==0.f&&deck.y==0.f&&deck.metres==0.&&deck.distance_m==6.&&!deck.beyond);
+    CHECK(std::string(radar::elevation_hint(deck))=="^"&&std::string(radar::elevation_hint(under))=="v");
+    const auto slope=radar::project({0,0,0},0,{300,400,0});
+    CHECK(slope.metres==3.&&slope.distance_m==5.);
+    for(const int dy:{-250,-249,249,250}) {
+        const auto p=radar::project({0,0,0},0,{0,dy,0});
+        CHECK(std::string(radar::elevation_hint(p))==(dy<=-250?"v":dy>=250?"^":""));
+    }
+    const auto steep=radar::project({0,0,0},0,{0,5000,0});
+    CHECK(steep.distance_m==50.&&!steep.beyond);
+    const auto extreme=radar::project({0,INT32_MIN,0},0,{0,INT32_MAX,0});
+    CHECK(extreme.distance_m>42949672.&&extreme.distance_m<42949673.);
+    auto glyphs=[](std::string_view t){return float(t.size());};
+    auto shorten=[&](std::string_view t,float px){return journal_view::fit(t,px,glyphs);};
+    CHECK(radar::legend("P3^","long-callsign","12 m",14.f,glyphs,shorten)=="P3^ lo... 12 m");
+    CHECK(radar::legend("P3^","long-callsign","12 m",10.f,glyphs,shorten)=="P3^ 12 m");
+    CHECK(radar::legend("P2","","2 m",9.f,glyphs,shorten)=="P2 2 m");
+
     CHECK(oj::map_guidance(0,0,0,0,1000).sector==0);
     CHECK(oj::map_guidance(0,0,0,1000,0).sector==2);
     CHECK(oj::map_guidance(0,0,9000,1000,0).sector==0);

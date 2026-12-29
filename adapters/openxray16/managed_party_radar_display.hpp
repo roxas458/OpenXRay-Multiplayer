@@ -120,7 +120,7 @@ inline void draw(CGameFont* font,const Rows& rows){
     label(cx,cy-r-height*.7f,journal_view::tr(ru,"Party | 40 m",u8"Группа | 40 м"),0xffe6d9ba);
     for(const auto& row:rows){
         const auto x=cx+r*row.point.x,y=cy+r*row.point.y;
-        const auto marker=row.point.beyond?row.marker+">":row.marker;
+        const auto marker=row.marker+elevation_hint(row.point)+(row.point.beyond?">":"");
         label(x,y,marker,row.host?0xfff0d47a:0xff9ad7d0);
     }
     // Host + up to two other guests fit in the reserved lower margin of a
@@ -130,12 +130,14 @@ inline void draw(CGameFont* font,const Rows& rows){
         const auto& row=rows[i];const auto line_y=cy+r+legend_step*float(i+1);
         if(line_y+height*.5f>=float(Device.dwHeight))break;
         char distance[32]{};
-        std::snprintf(distance,sizeof(distance)," %.0f",row.point.metres);
-        const auto fallback=row.host?std::string(journal_view::tr(ru,"Host",u8"Хост")):row.marker;
-        const auto name=row.nickname.empty()?fallback:row.marker+" "+dialogue_view::wire(row.nickname,28);
-        const auto text=name+distance+journal_view::tr(ru," m",u8" м");
+        std::snprintf(distance,sizeof(distance),"%.0f",row.point.distance_m);
+        const auto range=std::string(distance)+journal_view::tr(ru," m",u8" м");
+        const auto role=row.marker+elevation_hint(row.point);
+        const auto name=row.nickname.empty()&&row.host?std::string(journal_view::tr(ru,"Host",u8"Хост")):
+            dialogue_view::wire(row.nickname,28);
         auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
-        label(cx,line_y,journal_view::fit(text,2*r+40,width),row.host?0xfff0d47a:0xff9ad7d0);
+        auto fit=[&](std::string_view t,float limit){return journal_view::fit(t,limit,width);};
+        label(cx,line_y,legend(role,name,range,2*r+40,width,fit),row.host?0xfff0d47a:0xff9ad7d0);
     }
     font->SetAligment(align);font->SetColor(old);
 }
