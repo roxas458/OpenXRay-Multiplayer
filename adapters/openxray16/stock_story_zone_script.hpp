@@ -34,6 +34,14 @@ inline constexpr Pin descr_pripyat{25975,{{0x2e,0xa4,0x87,0x51,0x7f,0x32,0x87,0x
 inline constexpr Pin zone_zaton{621,{{0xe6,0x3b,0x33,0x11,0x42,0x12,0x88,0xf5,0x85,0x6f,0xbf,0xc0,0x2b,0x80,0x45,0x8f,0x44,0xbb,0x18,0xc9}},UINT64_C(0x8499a44988343722)};
 inline constexpr Pin descr_zaton{17681,{{0x56,0x0e,0x1c,0x0d,0x9c,0xe1,0xac,0x18,0x4f,0x98,0x3f,0xb3,0xed,0xff,0x06,0xaf,0x2b,0x4f,0x89,0xf0}},UINT64_C(0xb7b1fe6716ec0ca4)};
 inline constexpr Pin spawn_effects{92841,{{0xac,0x7e,0x43,0xd9,0xd2,0x90,0xe4,0xcd,0x3c,0x7a,0xf1,0x31,0xeb,0x66,0xb0,0xf8,0xf9,0xa9,0xaa,0x63}},UINT64_C(0x67fd981c414a29b0)};
+struct SquadMembers{const char* section;const char* patrol;const char* faction;std::uint64_t list;};
+inline constexpr std::array<SquadMembers,5> squad_members{{
+    {"lx8_tushkano_lab_squad","lx8_tushkano_lab_spawn","monster_predatory_night",UINT64_C(0xad89f18442a87bd7)},
+    {"lx8_tushkano_upper_squad","lx8_tushkano_upper_spawn","monster_predatory_night",UINT64_C(0xd8289cbbc10db17e)},
+    {"lx8_tushkano_lift_squad","lx8_tushkano_lift_spawn","monster_predatory_night",UINT64_C(0x6be1f0235a15bc0b)},
+    {"pri_b304_tushkano_5","pri_b304_monsters_smart_terrain_spawn_5","monster_predatory_night",UINT64_C(0xcd82486a4e856afe)},
+    {"zat_b33_snork_second_wave","zat_b33_snork_jump_05_walk","monster_zombied_day",UINT64_C(0xc50dd10e6368e2a1)}
+}};
 struct SquadSource{const char* level;const char* config;Pin pin;};
 inline constexpr std::array<SquadSource,3> squad_sources{{
     {"labx8","misc\\squad_descr_labx8.ltx",descr_labx8},

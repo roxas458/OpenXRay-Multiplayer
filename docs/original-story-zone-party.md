@@ -50,7 +50,8 @@ unconsumed original positive latch followed by the exact authored
 other effects remain vanilla-only. The host checks both elements and their
 ordering against the running condlist, the actual system.ini, source-pinned
 stock callbacks, board singleton, both smart registrations, live A-Life
-entity/graph, patrol, and absent forward/reverse story identity. A broken,
+entity/graph, actual configured faction and member list, the original patrol’s
+first vertex on this level, and absent forward/reverse story identity. A broken,
 busy, uninitialised or already-consumed encounter never becomes a guest
 fallback. No guest-supplied command, coordinate, entity ID or spawn
 parameter is accepted. The one actual stock Lua dispatch still creates the

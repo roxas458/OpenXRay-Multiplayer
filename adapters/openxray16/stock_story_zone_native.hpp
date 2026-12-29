@@ -6,6 +6,9 @@
 #include "xrServerEntities/script_ini_file.h"
 #include "xrServerEntities/xrServer_Objects_ALife.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path_storage.h"
+#include "xrAICore/Navigation/PatrolPath/patrol_path.h"
+#include "alife_graph_registry.h"
+#include "alife_level_registry.h"
 #include <luabind/detail/class_rep.hpp>
 #include <luabind/detail/object_rep.hpp>
 #include <lua.hpp>
@@ -159,6 +162,37 @@ inline bool board_method(lua_State* vm,int instance,int fields,int module,const 
     lua_Debug d{};if(!lua_getinfo(vm,">S",&d))return false;lua_pop(vm,1);
     return d.source&&source==std::string_view(d.source)&&d.what&&!std::strcmp(d.what,"Lua")&&d.linedefined==lo&&d.lastlinedefined==hi;
 }
+// Merged system.ini may replace an original section even if the corresponding
+// included file is pristine. Match each actual spawned member and patrol.
+inline bool members_ready(const char* section,const char* patrol){
+    if(!section||!patrol||!pSettings||pSettings->line_exist(section,"npc_random")||
+       !pSettings->line_exist(section,"faction"))return false;
+    const auto* faction=pSettings->r_string(section,"faction");
+    const auto* members=pSettings->r_string(section,"npc");
+    if(!faction||!members||!*members)return false;
+    const SquadMembers* expected=nullptr;
+    for(const auto& row:squad_members)if(!std::strcmp(section,row.section))expected=&row;
+    if(!expected||std::strcmp(expected->patrol,patrol)||std::strcmp(expected->faction,faction))return false;
+    std::string_view all(members);if(all.size()>768)return false;
+    std::uint64_t stamp=UINT64_C(14695981039346656037);unsigned count=0;
+    for(;;){
+        const auto comma=all.find(',');auto name=all.substr(0,comma);
+        while(!name.empty()&&(name.front()==' '||name.front()=='\t'))name.remove_prefix(1);
+        while(!name.empty()&&(name.back()==' '||name.back()=='\t'))name.remove_suffix(1);
+        if(name.empty()||name.size()>128||++count>8)return false;
+        for(char c:name){if(!info_name(c))return false;stamp=(stamp^static_cast<unsigned char>(c))*UINT64_C(1099511628211);}
+        const std::string entry(name);if(!pSettings->section_exist(entry.c_str()))return false;
+        if(comma==std::string_view::npos)break;
+        stamp=(stamp^UINT64_C(44))*UINT64_C(1099511628211);all.remove_prefix(comma+1);
+    }
+    if(stamp!=expected->list||!ai().get_game_graph()||!ai().get_level_graph())return false;
+    const auto* path=ai().patrol_paths().path(patrol,true);
+    const auto* zero=path?path->vertex(0):nullptr;
+    if(!zero)return false;
+    const auto& point=zero->data();const auto gv=point.game_vertex_id();
+    return _valid(point.position())&&ai().level_graph().valid_vertex_id(point.level_vertex_id())&&
+        ai().game_graph().valid_vertex_id(gv)&&ai().game_graph().vertex(gv)->level_id()==ai().alife().graph().level().level_id();
+}
 inline bool spawn_ready(lua_State* vm,const Rule& rule){
     using namespace luabind::detail;
     const auto& recipe=rule.spawn;if(!recipe.latch)return true;
@@ -178,7 +212,7 @@ inline bool spawn_ready(lua_State* vm,const Rule& rule){
        !pSettings->section_exist(sq)||!pSettings->line_exist(sq,"npc")||!pSettings->line_exist(sq,"story_id")||
        !pSettings->line_exist(sq,"target_smart")||!pSettings->line_exist(sq,"spawn_point"))return false;
     const auto* id=pSettings->r_string(sq,"story_id");const auto* target=pSettings->r_string(sq,"target_smart");const auto* patrol=pSettings->r_string(sq,"spawn_point");
-    if(!id||std::strcmp(id,sq)||!target||std::strcmp(target,recipe.smart)||!patrol||!*patrol||!ai().patrol_paths().path(patrol,true))return false;
+    if(!id||std::strcmp(id,sq)||!target||std::strcmp(target,recipe.smart)||!patrol||!*patrol||!members_ready(sq,patrol))return false;
     lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
     if(!raw(vm,globals,"sim_board"))return false;const int module=lua_gettop(vm);
     if(!raw(vm,module,"squad_ltx")||lua_type(vm,-1)!=LUA_TUSERDATA||lua_objlen(vm,-1)!=sizeof(object_rep))return false;

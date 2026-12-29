@@ -129,7 +129,12 @@ if args.private_input:
      assert anchor in s,anchor
      assert nxt in sections if nxt else ('-'+latch) in checks.split()
      descr=archive.read('configs/misc/squad_descr_'+lvl+'.ltx')
-     assert ('['+sq+']:online_offline_group') in descr.decode('cp1251')
+     frame=descr.decode('cp1251').split('['+sq+']:online_offline_group',1)[1].split('[',1)[0].splitlines()
+     spec=dict(tuple(v.strip() for v in x.split(';')[0].split('=',1)) for x in frame if '=' in x.split(';')[0])
+     digest=0xcbf29ce484222325
+     for byte in ','.join(v.strip() for v in spec['npc'].split(',')).encode('ascii'):
+      digest=(digest^byte)*1099511628211&((1<<64)-1)
+     assert '{"'+sq+'","'+spec['spawn_point']+'","'+spec['faction']+'",UINT64_C('+hex(digest)+')}' in s,sq
      for data in (raw,descr):
       hh='{{'+','.join(f'0x{x:02x}' for x in hashlib.sha1(data).digest())+'}}'
       assert hh in s
@@ -147,7 +152,7 @@ for evidence in ['spawn_effects_current(vm,row,rule.spawn)','plain(vm,fn,3)','fi
     'text(vm,-2,spawn.squad)&&text(vm,-1,spawn.smart)','actor.HasInfo(rule.spawn.latch)',
     'obj->get_instance(registered_class<CSE_ALifeSmartZone>::id)','object==smart','!registered||smart->ID==UINT16_MAX',
     'same_field(vm,lua_gettop(vm),"smrt",smart_obj)','raw_nil(vm,lua_gettop(vm),sq)','text(vm,-1,sq)',
-    'detail::spawn_ready(vm,*selected)&&still()','!ai().patrol_paths().path(patrol,true)']:
+    'detail::spawn_ready(vm,*selected)&&still()','path=ai().patrol_paths().path(patrol,true)','path?path->vertex(0):nullptr','!members_ready(sq,patrol)','stamp!=expected->list','!pSettings->section_exist(entry.c_str())']:
  assert evidence in n,evidence
 assert 'lua_call(' not in n and 'alife().create(' not in n
 # Reference parser checks the allowed descriptor shape. The actual engine
