@@ -22,7 +22,7 @@ assert "blend()->timeCurrent = stalker_animation.blend()->timeCurrent" in pair
 source=read("adapters/openxray16/native_npc_perception_capture.hpp")
 capture=source.split("observe_stalker_pair(")[1].split("// This pass runs")[0]
 ordered(capture,"pair.global_animation()","pair.actual()","pair.animation().valid()","pair.blend()","observed_token(anim,motion)",
-        "def->bone_or_part","dominant(anim,part)","b!=pair.blend()","b->motionID!=motion","b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end")
+        "def->bone_or_part","selected_live(anim,part)","b!=pair.blend()","b->motionID!=motion","b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end")
 ordered(source,"full_parts(anim,bones)","manager.global().animation().valid()","manager.script().animation().valid()",
         "observe_stalker_pair(manager.legs(),anim,all)","observe_stalker_pair(manager.torso(),anim,all)","observe_stalker_pair(manager.head(),anim,all)",
         "std::sort(out.extra.begin()","if(!np::valid_cycles(out.legs,out.extra))out.extra.clear()",

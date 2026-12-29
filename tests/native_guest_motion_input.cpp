@@ -328,6 +328,52 @@ int main(){
     CHECK(!scene_bytes.empty()&&scene_bytes.size()<=checkpoint_transfer::packet_limit&&rs::channel(scene.op)==1);
     const auto parsed_scene=rs::wire::decode(scene_bytes.data(),scene_bytes.size());
     CHECK(parsed_scene&&parsed_scene->living==scene.living&&parsed_scene->roster->rows==scene.roster->rows&&parsed_scene->host==scene.host);
+    // Complete 512-slot scene, including unchanged retired/dead high-water
+    // history, is now much smaller without omitting any observation.
+    CHECK(scene_bytes[2]==4&&scene_bytes[rs::wire::header]==0);
+    const auto fixed_roster=ar::wire::encode(*scene.roster);
+    const auto packed_roster=ar::wire::encode_compact(*scene.roster);
+    CHECK(fixed_roster.size()==ar::wire::header+4*max_campaign_agents);
+    CHECK(packed_roster.size()==ar::wire::header+max_campaign_agents);
+    const auto full_size=scene_bytes.size()+fixed_roster.size()-packed_roster.size()-1;
+    CHECK(full_size<=checkpoint_transfer::packet_limit);
+    for(const std::size_t mtu:{576u,1400u}){
+        const auto fragments=[mtu](std::size_t n){return (n+mtu-65)/(mtu-64);};
+        CHECK(fragments(scene_bytes.size())<fragments(full_size));
+    }
+    const auto unpacked_roster=ar::wire::decode_compact(packed_roster.data(),packed_roster.size());
+    CHECK(unpacked_roster&&unpacked_roster->rows==scene.roster->rows&&unpacked_roster->source_age_ms==37);
+    CHECK(!ar::wire::decode(packed_roster.data(),packed_roster.size())); // ordinary OV18 never accepts compact bytes
+    const auto reject_compact=[&](const Bytes& bytes){return !ar::wire::decode_compact(bytes.data(),bytes.size());};
+    auto malformed=packed_roster;malformed[ar::wire::header]=1;CHECK(reject_compact(malformed)); // zero token delta
+    malformed=packed_roster;malformed[ar::wire::header]=4;CHECK(reject_compact(malformed)); // zero life
+    malformed=packed_roster;malformed[ar::wire::header]|=128u;
+    malformed.insert(malformed.begin()+ar::wire::header+1,0);CHECK(reject_compact(malformed)); // overlong gap
+    malformed=packed_roster;malformed.pop_back();CHECK(reject_compact(malformed)); // missing final life row
+    malformed=packed_roster;malformed.push_back(5);CHECK(reject_compact(malformed)); // trailing gap
+    malformed=packed_roster;std::fill_n(malformed.begin()+ar::wire::header,5,std::uint8_t(255));CHECK(reject_compact(malformed)); // overflow
+    auto mixed=*scene.roster;mixed.rows.clear();
+    mixed.rows={{max_campaign_agent_token-1,AgentLife::dead},{max_campaign_agent_token,AgentLife::retired}};
+    auto edge=ar::wire::encode_compact(mixed);
+    CHECK(!edge.empty());
+    auto parsed_edge=ar::wire::decode_compact(edge.data(),edge.size());
+    CHECK(parsed_edge&&parsed_edge->rows==mixed.rows);
+    malformed=edge;malformed.back()=11;CHECK(reject_compact(malformed)); // positive delta two crosses exact 30-bit ceiling
+    // Colliding lifetime slots cannot sneak through the new representation.
+    malformed=edge;malformed.resize(ar::wire::header);
+    ar::wire::put_gap(malformed,5);ar::wire::put_gap(malformed,std::uint32_t(max_campaign_agents*4+1));
+    CHECK(reject_compact(malformed));
+    auto sparse=scene;sparse.roster->rows.clear();sparse.living.clear();
+    for(std::uint64_t id=1;id<=3;++id)sparse.roster->rows.emplace_back(id*(UINT64_C(1)<<27)+id,AgentLife::alive);
+    sparse.living.push_back({sparse.roster->rows.front().first,19,{1,2,3},0});
+    CHECK(ar::wire::encode_compact(*sparse.roster).empty()); // sparse long gaps would expand
+    const auto sparse_bytes=rs::wire::encode(sparse);
+    CHECK(!sparse_bytes.empty()&&sparse_bytes[2]==1);
+    auto sparse_round=rs::wire::decode(sparse_bytes.data(),sparse_bytes.size());
+    CHECK(sparse_round&&sparse_round->roster->rows==sparse.roster->rows&&sparse_round->living==sparse.living);
+    auto malformed_scene=scene_bytes;malformed_scene[rs::wire::header]=2; // impossible gadget without animation block
+    CHECK(!rs::wire::decode(malformed_scene.data(),malformed_scene.size()));
+    malformed_scene=scene_bytes;malformed_scene[rs::wire::header]=128;CHECK(!rs::wire::decode(malformed_scene.data(),malformed_scene.size()));
     CHECK(!rs::wire::decode(scene_bytes.data(),scene_bytes.size()-1));
     auto bad_scene=scene;bad_scene.roster->scope.identity.birth++;CHECK(rs::wire::encode(bad_scene).empty());
     bad_scene=scene;bad_scene.roster->rows[0].second=AgentLife::retired;CHECK(rs::wire::encode(bad_scene).empty());
@@ -338,6 +384,26 @@ int main(){
     rs::Mirror scene_mirror;
     CHECK(scene_mirror.apply(scene,42,receive)&&!scene_mirror.apply(scene,42,receive+milliseconds(50)));
     auto initial=scene_mirror.fresh(receive);CHECK(initial&&initial->received==receive&&initial->living->sequence==initial->roster->sequence);
+    // A genuinely decoded complete OY4 can skip a lost generation without
+    // introducing a hole: life state, current membership and real source
+    // age still belong to ONE signed image. Older/replayed life cannot win.
+    rs::Mirror packed_loss;
+    CHECK(packed_loss.apply(*parsed_scene,42,receive));
+    auto newer_scene=scene;newer_scene.serial=3;newer_scene.roster->sequence=3;
+    newer_scene.roster->source_age_ms=125;newer_scene.roster->rows.front().second=AgentLife::dead;
+    newer_scene.living.erase(newer_scene.living.begin());
+    const auto newer_wire=rs::wire::encode(newer_scene);
+    auto newer_image=rs::wire::decode(newer_wire.data(),newer_wire.size());
+    CHECK(newer_image&&packed_loss.apply(*newer_image,42,receive+milliseconds(400)));
+    CHECK(!packed_loss.apply(*parsed_scene,42,receive+milliseconds(450)));
+    auto recovered=packed_loss.fresh(receive+milliseconds(450));
+    CHECK(recovered&&recovered->roster->rows.size()==max_campaign_agents&&
+          ar::life(recovered->roster,1)==AgentLife::dead&&recovered->roster->source_age_ms==125);
+    CHECK(!packed_loss.fresh(receive+milliseconds(400+ar::ttl_ms-125)));
+    auto revived=newer_scene;revived.serial=4;revived.roster->sequence=4;revived.roster->rows.front().second=AgentLife::alive;
+    const auto revived_bytes=rs::wire::encode(revived);
+    const auto revived_frame=rs::wire::decode(revived_bytes.data(),revived_bytes.size());
+    CHECK(revived_frame&&!packed_loss.apply(*revived_frame,42,receive+milliseconds(500)));
     CHECK(scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-38))&&!scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-37)));
     // Genuine original actor stock loops attached to this exact singleton
     // OY parent, never a forged canonical NPC or independently guessed pose.
@@ -347,7 +413,7 @@ int main(){
     CHECK(rs::valid(animated_host)&&party_gait::cycle_name(HostGait::crouch_low_idle,Direction::forward)=="cr_idle_1");
     CHECK(party_gait::cycle_name(HostGait::sprint_left,Direction::left)=="norm_escape_ls_00");
     const auto animated_host_bytes=rs::wire::encode(animated_host);
-    CHECK(animated_host_bytes[2]==2&&animated_host_bytes.size()==scene_bytes.size()+20&&animated_host_bytes.size()<=checkpoint_transfer::packet_limit);
+    CHECK(animated_host_bytes[2]==4&&animated_host_bytes[rs::wire::header]==1&&animated_host_bytes.size()==scene_bytes.size()+20&&animated_host_bytes.size()<=checkpoint_transfer::packet_limit);
     const auto parsed_animation=rs::wire::decode(animated_host_bytes.data(),animated_host_bytes.size());
     CHECK(parsed_animation&&parsed_animation->host==scene.host&&parsed_animation->host_animation==animated_host.host_animation);
     auto wrong_animation=animated_host;wrong_animation.host.reset();CHECK(!rs::valid(wrong_animation));
@@ -362,7 +428,13 @@ int main(){
     gadget_scene.host_gadgets.detector={section_id("detector_simple"),91,92,93,4};
     gadget_scene.host_gadgets.torch={{section_id("device_torch"),81,92,83,5},true,{0,0,10000}};
     const auto gadget_scene_bytes=rs::wire::encode(gadget_scene);
-    CHECK(rs::valid(gadget_scene)&&gadget_scene_bytes[2]==3&&gadget_scene_bytes.size()==animated_host_bytes.size()+party_gadget::wire::host_width);
+    CHECK(rs::valid(gadget_scene)&&gadget_scene_bytes[2]==4&&gadget_scene_bytes[rs::wire::header]==3&&gadget_scene_bytes.size()==animated_host_bytes.size()+party_gadget::wire::host_width);
+    sparse.host_animation=animated_host.host_animation;
+    const auto sparse_animated=rs::wire::encode(sparse);
+    CHECK(sparse_animated[2]==2&&rs::wire::decode(sparse_animated.data(),sparse_animated.size()));
+    sparse.host_gadgets=gadget_scene.host_gadgets;
+    const auto sparse_gadgets=rs::wire::encode(sparse);
+    CHECK(sparse_gadgets[2]==3&&rs::wire::decode(sparse_gadgets.data(),sparse_gadgets.size()));
     const auto gadget_read=rs::wire::decode(gadget_scene_bytes.data(),gadget_scene_bytes.size());
     CHECK(gadget_read&&gadget_read->host_gadgets==gadget_scene.host_gadgets);
     auto wrong_gadget=gadget_scene;wrong_gadget.host.reset();CHECK(!rs::valid(wrong_gadget));

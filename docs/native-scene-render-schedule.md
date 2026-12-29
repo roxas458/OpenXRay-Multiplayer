@@ -74,3 +74,35 @@ longer assembly interval and per-page reliable queue gate for dense zones.
 The packed format and expanded slot mapping require matching builds; old clients
 cannot safely share roster generations. Windows and real campaign tests remain
 required.
+
+### Compact authenticated dense scene (OY4)
+
+Each OY4 still carries one whole independently signed complete census and
+its matching native positions, host animation and gadgets on the same
+disposable ENet scene channel. Only the repeated life roster body uses the
+alternate canonical representation: a positive gap from the previous
+sorted incarnation and two exact life bits, using at most five bytes.
+The ordinary OV18 decoder and 30-bit incarnation domain are unchanged.
+If the compact census plus its one optional-field flag byte would not
+strictly reduce the full packet, the sender retains the fixed-length
+OY1/2/3 form. Every compact frame expands through the ordinary bounded
+roster validator before it can enter the exact same-scene life fence.
+
+For 512 consecutive incarnation tokens this saves 1,535 bytes per complete
+signed OY image (1,536 roster bytes minus the one flag byte). The same
+whole image therefore needs fewer ENet fragments at MTU 576/1400;
+actual scene completeness, resubscription, life history and authentication
+are not relaxed to achieve that. This is a byte-count source result,
+not a measured wireless packet loss or FPS figure. OY4 requires the
+matching new checkpoint protocol epoch.
+
+Manual acceptance: Windows host + three independent guests, enter densely
+populated original areas; inspect complete NPC names/poses and deaths at each
+of their separated viewpoints. Repeat at MTU 576 and RTT 150–200 ms with
+packet loss and delayed whole scene packets. After loss, the next whole
+signed census must converge, including dead/retired incarnations, without
+stale resurrection or replacing a missing generation with a fabricated
+partial one. Record actual complete-scene arrival counters and bytes
+before/after. The existing native motion codec fixture now includes the
+dense, sparse fallback, maximum-token, mixed-life, malformed and lost
+whole-scene cases; it has not been compiled or run for this change.

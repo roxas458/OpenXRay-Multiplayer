@@ -44,7 +44,7 @@ if len(sys.argv)>1:
     assert 'm_data.global.blend->speed = m_data.get_speed()' in control
     assert 'B.timeTotal = m_Motions[B.motionID.slot].bone_motions[LL_GetBoneRoot()]->at(motion_ID.idx).GetLength()' in skeletal
     assert 'bool StopAtEnd();' in (engine/'xrCore/Animation/SkeletonMotions.hpp').read_text()
-    assert 'auto* def=anim.LL_GetMotionDef(motion_)' in play
+    assert 'auto* def=anim.LL_GetMotionDef(next_motion)' in play
     assert 'if (DT > 66)' in skeletal and 'DT = 66' in skeletal
     assert 'float const END_EPS_l = SAMPLE_SPF + EPS;' in blend and 'timeCurrent -= (timeTotal - END_EPS_l)' in blend
-print('NATIVE_CREATURE_CYCLE_SOURCE_OK exact observed stock dominant actual full-body cycle, bounded local native phase, explicit backward-compatible scoped OV10 upgrade')
+print('NATIVE_CREATURE_CYCLE_SOURCE_OK exact observed stock selected actual full-body cycle, bounded local native phase, explicit backward-compatible scoped OV10 upgrade')

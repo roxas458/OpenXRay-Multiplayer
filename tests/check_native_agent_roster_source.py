@@ -80,3 +80,85 @@ ordered(active,"max_living=48","max_living_pages=(max_living+npc_scene::page_siz
         "max_living_pages*(2+44)+max_living*30<=limit")
 assert 158+32+2+2147+2+63+20+73+3*(2+44)+48*30<4224
 assert 'remote_live_scene::max_living<=sr::max_native_living' in read("adapters/openxray16/remote_npc_display.hpp")
+
+# Compact encoding is an alternate closed OY4 child only, never an ordinary
+# OV18 format or a new type of authority. Verify the unchanged canonical
+# decoder, bounded expansion, exact life bits and real source age.
+ordered(core,"inline void put_gap","inline std::optional<std::uint32_t> get_gap","if(!r.n)return {}",
+        "i==4&&(byte&0xf0u)","value|=std::uint32_t(byte&127u)<<(7*i)",
+        "if(i&&!(byte&127u))return {}", "inline Bytes encode_compact",
+        "!f.complete||f.rows.empty()||!valid(f)","auto b=encode(f)","b.resize(header)",
+        "const auto delta=row.first-previous", "(delta<<2)|std::uint32_t(row.second)",
+        "if(b.size()+1>=fixed)return {}", "inline std::optional<Frame> decode_compact",
+        "n>=limit", "count>max_campaign_agents", "n+1>=header+count*width",
+        "const auto value=get_gap(gaps)","!delta||delta>max_campaign_agent_token-previous",
+        "AgentLife(*value&3u)", "packed_agent_life::encode(row)", "if(gaps.n)return {}",
+        "auto frame=decode(ordinary.data(),ordinary.size())","!frame||!frame->complete")
+ordered(active,"d[2]==4", "census::wire::encode_compact(*f.roster)", "compact_wire?4:gadget_wire?3:animated?2:1",
+        "if(compact_wire)b.push_back", "append(compact_wire?compact:census::wire::encode(*f.roster))",
+        "if((flags&~3ull)||flags==2)return {}", "census::wire::decode_compact",
+        "census::wire::decode(roster_part->d,roster_part->n)", "canonical.size()!=n-32", "std::equal")
+# Independent binary oracle, not a C++ run. Canonical delta expansion
+# validates lifetime slots as the unchanged ordinary decoder must.
+def put_gap(v):
+    assert 0<=v<=0xffffffff
+    b=bytearray()
+    while v>=128:
+        b.append((v&127)|128);v>>=7
+    b.append(v)
+    return bytes(b)
+def compact_body(rows):
+    prev=0;data=bytearray()
+    assert len({(i-1)%CAP for i,_ in rows})==len(rows)
+    for i,life in rows:
+        assert prev<i<=MAX and 1<=life<=3
+        data+=put_gap(((i-prev)<<2)|life);prev=i
+    return bytes(data)
+def decode_body(data,count):
+    if not count or count>CAP or len(data)<count or len(data)+1>=count*4:return None
+    pos=0;previous=0;result=[];slots=set()
+    for _ in range(count):
+        value=0
+        for i in range(5):
+            if pos>=len(data):return None
+            b=data[pos];pos+=1
+            if i==4 and b&0xf0:return None
+            value|=(b&127)<<(7*i)
+            if not (b&128):
+                if i and not b&127:return None
+                break
+        else:return None
+        delta=value>>2;life=value&3
+        if not delta or previous+delta>MAX or not life:return None
+        previous+=delta;slot=(previous-1)%CAP
+        if slot in slots:return None
+        slots.add(slot);result.append((previous,life))
+    return result if pos==len(data) else None
+dense=[(n,n%3+1) for n in range(1,CAP+1)]
+compact=compact_body(dense)
+assert len(compact)==512 and decode_body(compact,CAP)==dense
+# 512 full life entries save 1,536 roster bytes minus one OY mask byte.
+saving=CAP*4-len(compact)-1
+assert saving==1535
+for base in (1,MAX-CAP+1):
+    rows=[(base+n,n%3+1) for n in range(CAP)]
+    data=compact_body(rows)
+    assert decode_body(data,CAP)==rows
+edge=compact_body([(MAX-1,2),(MAX,3)])
+assert decode_body(edge,2)==[(MAX-1,2),(MAX,3)]
+assert decode_body(edge[:-1]+bytes([11]),2) is None
+for bad in (bytes([1])+compact[1:],bytes([4])+compact[1:],bytes([0x86,0])+compact[1:],
+            compact[:-1],compact+bytes([5]),bytes([255])*5+compact[5:]):
+    assert decode_body(bad,CAP) is None
+assert decode_body(put_gap(5)+put_gap(CAP*4+1),2) is None
+wide=compact_body([(n*((1<<27)+1),1) for n in range(1,4)])
+assert len(wide)>=3*4 and decode_body(wide,3) is None
+fixture=read("tests/native_guest_motion_input.cpp")
+ordered(fixture,"scene_bytes[2]==4", "packed_roster.size()==ar::wire::header+max_campaign_agents",
+        "ar::wire::decode_compact(packed_roster.data()", "!ar::wire::decode(packed_roster.data()",
+        "reject_compact(malformed)", "max_campaign_agent_token-1", "ar::wire::decode_compact(edge.data()",
+        "max_campaign_agents*4+1", "ar::wire::encode_compact(*sparse.roster).empty()", "sparse_bytes[2]==1",
+        "packed_loss.apply(*parsed_scene", "newer_scene.serial=3", "packed_loss.apply(*newer_image",
+        "!packed_loss.apply(*parsed_scene", "ar::life(recovered->roster,1)==AgentLife::dead",
+        "!packed_loss.fresh", "!packed_loss.apply(*revived_frame")
+print("CHECKPOINT_DENSE_ROSTER_SOURCE_OK complete 512 life rows, 1535 fewer signed scene bytes for contiguous IDs, malformed canonical gap/slot/life rejection, actual C++ lost-parent regression defined")

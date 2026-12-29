@@ -15,7 +15,7 @@
 
 namespace oxrmp::native_npc_perception_capture {
 // Stock CStalkerAnimationManager owns distinct actual ordinary pairs.
-// Borrow the actual currently installed dominant base blend, never call a
+// Borrow the actual currently selected accruing base blend, never call a
 // manager update nor infer a torso/head cycle from aim, weapon or movement.
 inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_pair(const CStalkerAnimationPair& pair,
     IKinematicsAnimated& anim,visual_overlay::PartMask all){
@@ -25,7 +25,7 @@ inline std::optional<native_npc_perception::CreatureCycle> observe_stalker_pair(
     const auto token=native_creature_cycle::observed_token(anim,motion);if(!token)return {};
     const auto* def=anim.LL_GetMotionDef(motion);if(!def||def->bone_or_part>=MAX_PARTS)return {};
     const auto part=def->bone_or_part;if(!(all&(1u<<part)))return {};
-    const auto* b=native_creature_cycle::dominant(anim,part);
+    const auto* b=native_creature_cycle::selected_live(anim,part);
     // Compare the pair's raw identity only to a currently borrowed actual
     // renderer blend. Never dereference a stale manager blend pointer.
     if(!b||b!=pair.blend()||b->motionID!=motion)return {};
@@ -46,7 +46,7 @@ inline StalkerParts observe_stalker_global(const CStalkerAnimationPair& pair,con
     const auto* def=anim.LL_GetMotionDef(motion);if(!def||def->bone_or_part!=BI_NONE)return {};
     StalkerParts out;
     for(u16 part=0;part<MAX_PARTS;++part)if(body&(1u<<part)){
-        const auto* b=native_creature_cycle::dominant(anim,part);if(!b||b->motionID!=motion)return {};
+        const auto* b=native_creature_cycle::selected_live(anim,part);if(!b||b->motionID!=motion)return {};
         if(!out.legs){if(b!=pair.blend()||!b->Callback||b->CallbackParam!=&stalker)return {};}
         else if(b->Callback||b->CallbackParam)return {};
         const auto actual=np::capture_cycle(token,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end,std::uint8_t(part+1),true);

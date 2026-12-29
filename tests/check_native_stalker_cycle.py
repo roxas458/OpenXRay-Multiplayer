@@ -15,7 +15,7 @@ assert 'stalker_&&!stalker_snapshot(f.op)' in codec
 assert 'queue(np::Op::subscribe_stalker)' in endpoint and 'stage.stalker?np::Op::stalker_snapshot' in impl
 assert 'row.cycle->part?AgentKind::stalker:AgentKind::mutant' in endpoint
 capture=source[source.index('observe_stalker_pair'):source.index('// This pass runs')]
-for token in ('manager.legs()','manager.global().animation().valid()','manager.script().animation().valid()', 'pair.actual()', 'pair.animation().valid()', 'pair.blend()', 'observed_token(anim,motion)', 'def->bone_or_part', 'dominant(anim,part)', 'b!=pair.blend()','b->motionID!=motion','std::uint8_t(part+1)'):
+for token in ('manager.legs()','manager.global().animation().valid()','manager.script().animation().valid()', 'pair.actual()', 'pair.animation().valid()', 'pair.blend()', 'observed_token(anim,motion)', 'def->bone_or_part', 'selected_live(anim,part)', 'b!=pair.blend()','b->motionID!=motion','std::uint8_t(part+1)'):
     assert token in capture,token
 for token in ('PlayCycle(', 'LL_CloseCycle(', '->timeCurrent=', '->speed='):
     assert token not in capture,token

@@ -419,6 +419,7 @@ CHECKS = (
     ("check_host_native_pacing.py", ""),
     ("check_companion_native_motion.py", ""),
     ("check_npc_native_pacing.py", ""),
+    ("check_npc_stock_crossfade.py", "positional"),
     ("check_scene_motion_integrity.py", ""),
     ("check_buffered_gait_source.py", ""),
     ("check_ranked_prefix_source.py", ""),

@@ -75,6 +75,66 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     for(std::size_t j=0;j<count;++j){const auto row=packed_agent_life::decode(std::uint32_t(r.get(width)));if(!row)return {};f.rows.push_back(*row);}
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
+// Alternate, strictly smaller encoding ONLY inside signed checkpoint OY4.
+// Preserve the exact ordinary OV18 header/identity and every life row.
+// A positive gap between canonical sorted tokens plus its two life bits
+// typically fits one byte in a dense online census. Never truncate tokens,
+// omit retired slots or choose a partial roster to fit an MTU.
+inline void put_gap(Bytes& b,std::uint32_t gap){
+    while(gap>=128){b.push_back(std::uint8_t((gap&127u)|128u));gap>>=7;}
+    b.push_back(std::uint8_t(gap));
+}
+inline std::optional<std::uint32_t> get_gap(c::Reader& r){
+    std::uint32_t value=0;
+    for(unsigned i=0;i<5;++i){
+        if(!r.n)return {};
+        const auto byte=std::uint8_t(r.get(1));
+        if(i==4&&(byte&0xf0u))return {}; // no continuation or overflow past 32 bits
+        value|=std::uint32_t(byte&127u)<<(7*i);
+        if(!(byte&128u)){
+            if(i&&!(byte&127u))return {}; // shortest representation only
+            return value;
+        }
+    }
+    return {};
+}
+inline Bytes encode_compact(const Frame& f){
+    if(f.op!=Op::snapshot||!f.complete||f.rows.empty()||!valid(f))return {};
+    auto b=encode(f);if(b.size()!=header+f.rows.size()*width)return {};
+    const auto fixed=b.size();b.resize(header);std::uint64_t previous=0;
+    for(const auto& row:f.rows){
+        const auto delta=row.first-previous;
+        put_gap(b,std::uint32_t((delta<<2)|std::uint32_t(row.second)));
+        previous=row.first;
+        // Final compact image plus its OY4 host field flag must be smaller
+        // than ordinary OV18. Future rows cannot reduce this byte count.
+        if(b.size()+1>=fixed)return {};
+    }
+    return b;
+}
+inline std::optional<Frame> decode_compact(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<=header||n>=limit||d[3]!=std::uint8_t(Op::snapshot))return {};
+    c::Reader count_field{d+header-2,2};const auto count=count_field.get(2);
+    if(!count||count>max_campaign_agents||n<header+count||n+1>=header+count*width)return {};
+    // Expand only this bounded typed format into the unchanged ordinary
+    // canonical validator. It verifies all source fields, life and slot
+    // uniqueness; no generic compressed blob or external decompressor.
+    c::Reader gaps{d+header,n-header};Bytes ordinary(d,d+header);
+    ordinary.reserve(header+std::size_t(count)*width);
+    std::uint64_t previous=0;
+    for(std::size_t i=0;i<count;++i){
+        const auto value=get_gap(gaps);if(!value)return {};
+        const auto delta=std::uint64_t(*value>>2);
+        if(!delta||delta>max_campaign_agent_token-previous)return {};
+        const packed_agent_life::Row row{previous+delta,AgentLife(*value&3u)};
+        const auto exact_row=packed_agent_life::encode(row);if(!exact_row)return {};
+        c::put(ordinary,*exact_row,width);previous=row.first;
+    }
+    if(gaps.n)return {};
+    auto frame=decode(ordinary.data(),ordinary.size());
+    if(!frame||!frame->complete)return {};
+    return frame;
+}
 }
 using View=std::shared_ptr<const Frame>;
 inline std::optional<AgentLife> life(const View& view,std::uint64_t id){

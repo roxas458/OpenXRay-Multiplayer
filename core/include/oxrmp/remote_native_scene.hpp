@@ -132,15 +132,22 @@ constexpr std::size_t limit=checkpoint_transfer::packet_limit;
 constexpr auto max_living_pages=(max_living+npc_scene::page_size-1)/npc_scene::page_size;
 static_assert(header+32+2+census::wire::limit+2+63+20+party_gadget::wire::host_width+max_living_pages*(2+44)+max_living*30<=limit,
               "complete scene must fit the dedicated checkpoint packet bound");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&(d[2]==1||d[2]==2||d[2]==3);}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&(d[2]==1||d[2]==2||d[2]==3||d[2]==4);}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
     const bool gadget_wire=f.host_gadgets.known();const bool animated=gadget_wire||f.host_animation.known();
-    Bytes b{'O','Y',std::uint8_t(gadget_wire?3:animated?2:1),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const auto compact=f.op==Op::snapshot?census::wire::encode_compact(*f.roster):Bytes{};
+    const bool compact_wire=!compact.empty();
+    Bytes b{'O','Y',std::uint8_t(compact_wire?4:gadget_wire?3:animated?2:1),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
     const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
     auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
     if(f.op==Op::snapshot){
-        if(!append(census::wire::encode(*f.roster))||!append(npc_scene::wire::host_encode({f.role.scope.token,f.roster->sequence,f.host})))return {};
+        // OY4 adds one explicit host optional-field mask. The compact
+        // roster must save more than that byte, so the existing full
+        // worst-case signed packet bound and independent lanes are intact.
+        if(compact_wire)b.push_back(std::uint8_t((animated?1u:0u)|(gadget_wire?2u:0u)));
+        if(!append(compact_wire?compact:census::wire::encode(*f.roster))||
+           !append(npc_scene::wire::host_encode({f.role.scope.token,f.roster->sequence,f.host})))return {};
         if(animated){
             b.push_back(std::uint8_t(f.host_animation.gait));b.push_back(std::uint8_t(f.host_animation.direction));
             b.push_back(party_gait::pack(f.host_animation.torso));c::put(b,f.host_animation.held,8);
@@ -167,17 +174,27 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     auto take=[&]()->std::optional<c::Reader>{if(r.n<2)return {};const auto size=r.get(2);if(!size||size>r.n)return {};
         c::Reader part{r.d,std::size_t(size)};r.d+=size;r.n-=size;return part;};
     if(f.op==Op::snapshot){
-        const auto roster_part=take();if(!roster_part)return {};f.roster=census::wire::decode(roster_part->d,roster_part->n);
+        const bool compact_wire=d[2]==4;
+        bool animated=d[2]>=2;bool gadget_wire=d[2]==3;
+        if(compact_wire){
+            if(!r.n)return {};
+            const auto flags=r.get(1);
+            if((flags&~3ull)||flags==2)return {};
+            animated=(flags&1u)!=0;gadget_wire=(flags&2u)!=0;
+        }
+        const auto roster_part=take();if(!roster_part)return {};
+        f.roster=compact_wire?census::wire::decode_compact(roster_part->d,roster_part->n):
+            census::wire::decode(roster_part->d,roster_part->n);
         if(!f.roster)return {};
         const auto host_part=take();if(!host_part)return {};const auto host=npc_scene::wire::host_decode(host_part->d,host_part->n);
         if(!host||!(host->token==f.role.scope.token)||host->sequence!=f.serial)return {};f.host=host->actor;
-        if(d[2]>=2){
+        if(animated){
             if(r.n<20||!f.host)return {};
             f.host_animation.gait=party_gait::Gait(r.get(1));f.host_animation.direction=Direction(r.get(1));
             const auto torso=party_gait::unpack(std::uint8_t(r.get(1)));if(!torso)return {};f.host_animation.torso=*torso;
             f.host_animation.held=r.get(8);f.host_animation.held_model=r.get(8);f.host_animation.addons=std::uint8_t(r.get(1));
         }
-        if(d[2]==3){const auto gadgets=party_gadget::wire::host_get(r);if(!gadgets)return {};f.host_gadgets=*gadgets;}
+        if(gadget_wire){const auto gadgets=party_gadget::wire::host_get(r);if(!gadgets)return {};f.host_gadgets=*gadgets;}
         std::optional<unsigned> size;
         do {
             const auto part=take();if(!part)return {};const auto page=npc_scene::wire::decode(part->d,part->n);

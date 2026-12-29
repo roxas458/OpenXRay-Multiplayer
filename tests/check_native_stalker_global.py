@@ -34,7 +34,7 @@ source=read('adapters/openxray16/native_npc_perception_capture.hpp')
 assert 'observe_stalker_global' in source
 capture=source[source.index('observe_stalker_global'):source.index('// This pass runs')]
 ordered(capture,'pair.global_animation()','pair.actual()','pair.animation().valid()','pair.blend()',
-        'global_parts(anim,bones)','def->bone_or_part!=BI_NONE','dominant(anim,part)',
+        'global_parts(anim,bones)','def->bone_or_part!=BI_NONE','selected_live(anim,part)',
         'b->motionID!=motion','b!=pair.blend()','capture_cycle','observe_stalker_pair(head,anim,all)','valid_cycles')
 assert 'manager.script()' in source and 'manager.global()' in source
 for forbidden in ('PlayCycle(', 'LL_CloseCycle(', '->timeCurrent=', '->speed='):
