@@ -40,23 +40,35 @@ namespace detail {
 // checkpoint importer, but a separate root and stable campaign namespace.
 // A marked save may LOOK UP its exact local root, never create a new one
 // or pick a more recent candidate, profile, nickname or network path.
-inline std::optional<fs::path> root(const fs::path& stock_saves,bool create)noexcept{
+inline std::optional<fs::path> root(const fs::path& stock_saves,bool create,const char*& stage)noexcept{
     try{
 #if defined(_WIN32)
+        stage="lineage/LocalAppData lookup";
         PWSTR path=nullptr;
         const auto rc=SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&path);
         struct Free{PWSTR p;~Free(){if(p)CoTaskMemFree(p);}} free{path};
         if(FAILED(rc)||!path)return {};
         const auto parent=fs::path(path).lexically_normal();
-        if(!io::safe_dir(parent)||!io::safe_dir(stock_saves))return {};
+        stage="lineage/LocalAppData path";
+        if(!io::safe_dir(parent))return {};
+        stage="lineage/stock saves path";
+        if(!io::safe_dir(stock_saves))return {};
         const auto out=parent/L"OXRMP-Host-Private-v1";
+        stage="lineage/private root location";
         if(!fs::exists(fs::symlink_status(out))){
-            if(!create||!io::separate_candidate(out,stock_saves)||!remote_checkpoint::cache_detail::make_private_directory(out))return {};
+            if(!create||!io::separate_candidate(out,stock_saves))return {};
+            // A second host may create the shared root first. Always verify
+            // the resulting directory, including its protected user-only ACL.
+            stage="lineage/private root creation";
+            if(!remote_checkpoint::cache_detail::make_private_directory(out)&&!fs::exists(fs::symlink_status(out)))return {};
         }
-        if(!remote_checkpoint::cache_detail::private_directory(out,true)||!io::separate(out,stock_saves))return {};
+        stage="lineage/private root owner or ACL";
+        if(!remote_checkpoint::cache_detail::private_directory(out,true))return {};
+        stage="lineage/private root separation";
+        if(!io::separate(out,stock_saves))return {};
         return out;
 #else
-        (void)stock_saves;(void)create;return {};
+        (void)stock_saves;(void)create;(void)stage;return {};
 #endif
     }catch(...){return {};}
 }
@@ -74,7 +86,8 @@ inline bool within_limit(const fs::path& root){
 inline std::optional<Package> resolve(const fs::path& saves,Guid campaign,const party_profile::World& world,std::string_view label)noexcept{
     try{
         const auto expected=scope_record(campaign,world,label);
-        const auto parent=detail::root(saves,false);
+        const char* stage=nullptr;
+        const auto parent=detail::root(saves,false,stage);
         if(expected.empty()||!parent)return {};
         const auto folder=*parent/leaf(campaign),transfer=folder/"transfer";
         if(!remote_checkpoint::cache_detail::private_directory(folder,true)||
@@ -88,21 +101,31 @@ inline std::optional<Package> resolve(const fs::path& saves,Guid campaign,const 
 // native campaign. It allocates a unique local root and marker, but does NOT
 // claim the save lineage. The stock writer independently claims that exact
 // marker before serializing its original campaign chunk.
-inline std::optional<Package> create(const fs::path& saves,const party_profile::World& world,std::string_view label)noexcept{
+inline std::optional<Package> create(const fs::path& saves,const party_profile::World& world,std::string_view label,const char*& stage)noexcept{
+    stage="lineage/campaign identity";
     try{
 #if defined(_WIN32)
         if(!world.valid()||!party_profile::label_ok(label))return {};
-        const auto parent=detail::root(saves,true);if(!parent||!detail::within_limit(*parent))return {};
+        const auto parent=detail::root(saves,true,stage);if(!parent)return {};
+        stage="lineage/campaign count or existing directory";
+        if(!detail::within_limit(*parent))return {};
+        stage="lineage/campaign GUID";
         Guid campaign{};
         if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(campaign.data()),static_cast<ULONG>(sizeof(campaign)),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||
            campaign==Guid{})return {};
         const auto folder=*parent/leaf(campaign),transfer=folder/"transfer";
         const auto expected=scope_record(campaign,world,label);
+        stage="lineage/campaign directory creation or ACL";
         if(expected.empty()||fs::exists(fs::symlink_status(folder))||
-           !remote_checkpoint::cache_detail::make_private_directory(folder)||
-           !remote_checkpoint::cache_detail::make_private_directory(transfer)||
-           !io::separate(transfer,saves)||!io::write(folder,"campaign.scope",expected)||
-           !exact_scope(folder,expected)||!io::write(transfer,"campaign.id",dropin_local::format::id(campaign))||
+           !remote_checkpoint::cache_detail::make_private_directory(folder))return {};
+        stage="lineage/transfer directory creation or ACL";
+        if(!remote_checkpoint::cache_detail::make_private_directory(transfer))return {};
+        stage="lineage/transfer separation";
+        if(!io::separate(transfer,saves))return {};
+        stage="lineage/campaign.scope write or verification";
+        if(!io::write(folder,"campaign.scope",expected)||!exact_scope(folder,expected))return {};
+        stage="lineage/campaign.id write or verification";
+        if(!io::write(transfer,"campaign.id",dropin_local::format::id(campaign))||
            dropin_local::marker(transfer)!=campaign||dropin_local::seeded(transfer))return {};
         return Package{campaign,transfer};
 #else

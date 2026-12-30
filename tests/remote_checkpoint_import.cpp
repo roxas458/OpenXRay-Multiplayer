@@ -1,4 +1,5 @@
 #include "remote_checkpoint_import.hpp"
+#include "remote_host_campaign.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace r=remote_checkpoint;namespace fs=std::filesystem;
@@ -42,6 +43,20 @@ int main(){
     struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
     const auto cache=root/"private",saves=root/"saves";
     CHECK(r::cache_detail::make_private_directory(cache)&&r::io::make_private_leaf(saves)&&r::io::separate(cache,saves));
+    CHECK(r::cache_detail::private_directory(cache,true));
+    CHECK(!r::cache_detail::make_private_directory(cache));
+    const auto host=cache/remote_host_campaign::leaf(campaign);
+    CHECK(r::cache_detail::make_private_directory(host));
+    CHECK(remote_host_campaign::detail::within_limit(cache));
+    const auto transfer=host/"transfer";
+    CHECK(r::cache_detail::make_private_directory(transfer)&&r::io::separate(transfer,saves));
+    const auto scope=remote_host_campaign::scope_record(campaign,world,"test");
+    CHECK(r::io::write(host,"campaign.scope",scope)&&remote_host_campaign::exact_scope(host,scope));
+    CHECK(r::io::write(transfer,"campaign.id",dropin_local::format::id(campaign)));
+    CHECK(dropin_local::marker(transfer)==campaign&&!dropin_local::seeded(transfer));
+    CHECK(dropin_local::claim(transfer,campaign)&&dropin_local::seeded_exact(transfer,campaign));
+    CHECK(!dropin_local::seeded_exact(transfer,{31,33}));
+    fs::remove_all(host);
     const r::Bytes solo{9,8,7};CHECK(r::io::write(saves,"solo.scop",solo));
     const auto area=cache/"oxrmp-remote-checkpoints-v1";CHECK(r::cache_detail::make_private_directory(area)&&r::detail::room(area,image.size()));
     // Distinct same-account game processes cannot replace the shared cache

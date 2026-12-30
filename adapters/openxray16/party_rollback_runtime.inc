@@ -1038,7 +1038,7 @@ void host_save_failed() noexcept {
     r.incoming.reset();r.baseline.clear();fence_local();
     if(remote_death_mode()&&local_stock_save){
         const auto& request=local_stock_save->request;stock_save_result=StockSaveFeedback{request.value.slot,request.history,false,request.serial};
-        notify("Common save failed; previous verified checkpoint retained.",u8"Не удалось сохранить общую точку. Предыдущее подтверждённое сохранение сохранено.");
+        notify("Shared checkpoint failed. Check the OXRMP log for details.",u8"Не удалось сохранить общую точку. Подробности в журнале OpenXRay.");
     }
 }
 void reject_native_create_fallback() noexcept{impl::menu_new_game.reset();(void)menu_session::take_native_create_entry();}
@@ -1141,8 +1141,9 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
             if(!first||loaded_lineage.kind!=dropin_lineage::Kind::unmarked)return {};
             const auto world=campaign_world::capture();const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
             if(!label||!party_profile::label_ok(label)||native::campaign_manifest()!=party_profile::manifest(world,label))return {};
-            const auto allocated=remote_host_campaign::create(directory(),world,label);
-            if(!allocated){report_save_gate("lineage/private Windows campaign directory");return {};}
+            const char* stage=nullptr;
+            const auto allocated=remote_host_campaign::create(directory(),world,label,stage);
+            if(!allocated){report_save_gate(stage);return {};}
             // The marker becomes the current native lineage only when
             // BOTH the actual fresh private namespace claim AND its exact
             // running first host epoch have committed. A failed provisional

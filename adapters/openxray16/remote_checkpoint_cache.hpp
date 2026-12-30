@@ -39,7 +39,8 @@ public:
 };
 inline bool private_acl(const fs::path& directory,PSID user,bool require_protected){
     if(!user||!io::private_dir(directory))return false;
-    HANDLE fd=CreateFileW(directory.c_str(),READ_CONTROL,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+    // The same handle supplies both directory attributes and the security descriptor.
+    HANDLE fd=CreateFileW(directory.c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
         OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
     if(fd==INVALID_HANDLE_VALUE)return false;
     struct Close{HANDLE fd;~Close(){CloseHandle(fd);}} close{fd};
