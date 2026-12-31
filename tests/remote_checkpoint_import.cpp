@@ -44,6 +44,25 @@ int main(){
     const auto cache=root/"private",saves=root/"saves";
     CHECK(r::cache_detail::make_private_directory(cache)&&r::io::make_private_leaf(saves)&&r::io::separate(cache,saves));
     CHECK(r::cache_detail::private_directory(cache,true));
+    {
+        // Fresh installation: the engine has not created the saves folder yet.
+        const auto fresh=root/"fresh-saves";
+        CHECK(!fs::exists(fresh)&&r::io::ensure_save_dir(fresh)&&fs::is_directory(fresh));
+        CHECK(r::io::ensure_save_dir(fresh)&&r::io::separate(cache,fresh));
+        CHECK(!r::io::ensure_save_dir(root/"absent"/"savedgames")&&!fs::exists(root/"absent")); // one leaf only
+        {std::ofstream f(root/"not-a-folder");f.put('x');}
+        CHECK(!r::io::ensure_save_dir(root/"not-a-folder")&&fs::is_regular_file(root/"not-a-folder"));
+        CHECK(!r::io::ensure_save_dir("oxrmp-relative-saves")&&!fs::exists("oxrmp-relative-saves"));
+#if defined(_WIN32)
+        // The guest's actual first step: a join must not require an earlier save.
+        const auto unsaved=root/"guest-saves";
+        CHECK(!fs::exists(unsaved)&&r::cache_root(unsaved)&&fs::is_directory(unsaved));
+        // Host enrollment creates it too, but a read-only lookup never does.
+        const char* step=nullptr;const auto enrolling=root/"host-saves";
+        CHECK(!remote_host_campaign::detail::root(enrolling,false,step)&&!fs::exists(enrolling));
+        CHECK(remote_host_campaign::detail::root(enrolling,true,step)&&fs::is_directory(enrolling));
+#endif
+    }
     CHECK(!r::cache_detail::make_private_directory(cache));
     const auto host=cache/remote_host_campaign::leaf(campaign);
     CHECK(r::cache_detail::make_private_directory(host));

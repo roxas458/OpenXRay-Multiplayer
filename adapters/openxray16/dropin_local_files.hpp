@@ -70,6 +70,17 @@ inline bool private_dir(const fs::path& p){
 #endif
     return true;
 }
+// The engine creates $game_saves$ only when it first writes a file into it. A
+// fresh installation has no such folder, while the co-op gates need it before
+// that first write, and a joining guest may never have saved at all. Create
+// only this one missing leaf of the local game's own save path below an already
+// safe parent, then apply the ordinary proof to whatever is there.
+inline bool ensure_save_dir(const fs::path& p){
+    std::error_code ec;
+    if(fs::symlink_status(p,ec).type()==fs::file_type::not_found&&safe_dir(p.parent_path()))
+        fs::create_directory(p,ec);
+    return safe_dir(p);
+}
 inline bool make_private_leaf(const fs::path& p){
     if(!safe_dir(p.parent_path())||p.filename().empty()||p.filename()=="."||p.filename()=="..")return false;
 #if defined(__linux__)

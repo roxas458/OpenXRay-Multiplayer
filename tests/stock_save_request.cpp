@@ -45,6 +45,11 @@ int main(){
         CHECK(cf::verify(other,header,unrelated,sizeof(unrelated)));
         unsigned files=0;for(const auto& item:fs::directory_iterator(dir)){CHECK(item.is_regular_file());++files;}
         CHECK(files==2); // no leftover stage on every ordinary exit
+        // First save of a fresh installation: only the saves leaf is missing.
+        const auto first=dir/"savedgames"/"first.scop";
+        CHECK(!sf::publish(first,invalid,fresh,sizeof(fresh))&&!fs::exists(first.parent_path()));
+        CHECK(sf::publish(first,header,fresh,sizeof(fresh))&&cf::verify(first,header,fresh,sizeof(fresh)));
+        CHECK(!sf::publish(dir/"no"/"such"/"first.scop",header,fresh,sizeof(fresh))&&!fs::exists(dir/"no"));
     }
     namespace ra=oxrmp::stock_route_autosave;
     CHECK(ra::rules.size()==11&&ra::find("jup_b15_zulus_go_to_pripyat","1")&&

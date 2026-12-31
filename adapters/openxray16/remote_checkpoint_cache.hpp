@@ -109,7 +109,7 @@ inline std::optional<fs::path> cache_root(const fs::path& stock_saves)noexcept{
         struct Free{PWSTR path;~Free(){if(path)CoTaskMemFree(path);}} free{path};
         if(FAILED(code)||!path)return {};
         const auto parent=fs::path(path).lexically_normal();
-        if(!io::safe_dir(parent)||!io::safe_dir(stock_saves))return {};
+        if(!io::safe_dir(parent)||!io::ensure_save_dir(stock_saves))return {};
         const auto root=parent/L"OXRMP-Remote-Private-v1";cache_detail::CurrentUser user;
         if(!user.sid())return {};
         if(!fs::exists(fs::symlink_status(root))){

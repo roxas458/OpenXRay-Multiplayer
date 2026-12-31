@@ -27,6 +27,19 @@ using Bytes=dropin_local::Bytes;
 using Digest=checkpoint_transfer::Digest;
 using Witness=std::function<bool(const bootstrap::Offer&,const personal::Binding&)>;
 enum class ImportError{none,invalid,changed,decoder_unavailable,source_mismatch,quota,disk};
+// Fixed local log text only: no paths, identities or remote strings.
+inline const char* describe(ImportError error)noexcept{
+    switch(error){
+    case ImportError::none:return "none";
+    case ImportError::invalid:return "private cache, offer, member or save header check";
+    case ImportError::changed:return "authorization expired or changed";
+    case ImportError::decoder_unavailable:return "xrCore.dll has no safe decoder, use the matched full kit";
+    case ImportError::source_mismatch:return "save does not match the installed world or campaign";
+    case ImportError::quota:return "private cache is full or disk space is low";
+    case ImportError::disk:return "private cache write or readback";
+    }
+    return "unknown";
+}
 inline bool same_profile(const Profile& a,const Profile& b)noexcept{
     return a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
 }

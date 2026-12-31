@@ -52,7 +52,9 @@ inline std::optional<fs::path> root(const fs::path& stock_saves,bool create,cons
         stage="lineage/LocalAppData path";
         if(!io::safe_dir(parent))return {};
         stage="lineage/stock saves path";
-        if(!io::safe_dir(stock_saves))return {};
+        // Enrollment runs before the first native write, which is what would
+        // otherwise create the folder. A read-only lookup never creates it.
+        if(!(create?io::ensure_save_dir(stock_saves):io::safe_dir(stock_saves)))return {};
         const auto out=parent/L"OXRMP-Host-Private-v1";
         stage="lineage/private root location";
         if(!fs::exists(fs::symlink_status(out))){

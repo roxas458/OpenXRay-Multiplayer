@@ -30,6 +30,8 @@ class ImportJob final {
     // unique owner rather than adding any way to overwrite its witness.
     std::future<std::unique_ptr<cp::VerifiedImport>> work_;
     std::shared_ptr<std::atomic_bool> live_;
+    // Written by the worker before its result is ready, read only after that.
+    std::shared_ptr<cp::ImportError> why_;
     std::uint64_t id_{};
 public:
     bool available()noexcept{
@@ -44,12 +46,13 @@ public:
         if(!available()||id_==UINT64_MAX||!completed.live())return 0;
         live_=std::make_shared<std::atomic_bool>(true);
         try{
+            why_=std::make_shared<cp::ImportError>(cp::ImportError::invalid);
             work_=std::async(std::launch::async,[root=std::move(root),saves=std::move(saves),selected,world,installed_content,member,
-                completed=std::move(completed),live=live_]()mutable{
+                completed=std::move(completed),live=live_,why=why_]()mutable{
                 const cp::Witness witness=[live,selected,member](const bootstrap::Offer& offer,const personal::Binding& actual){
                     return live->load(std::memory_order_acquire)&&bootstrap::same(offer,selected.offer)&&observer_action::same(actual,member);
                 };
-                auto checked=cp::stage(root,saves,selected.offer.target,world,installed_content,selected.offer,member,completed,witness);
+                auto checked=cp::stage(root,saves,selected.offer.target,world,installed_content,selected.offer,member,completed,witness,why.get());
                 return checked?std::make_unique<cp::VerifiedImport>(std::move(*checked)):std::unique_ptr<cp::VerifiedImport>{};
             });
             return ++id_;
@@ -62,7 +65,10 @@ public:
             if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
             if(!live_||!live_->load(std::memory_order_acquire))return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
             auto checked=work_.get();live_.reset();
-            if(!checked)return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
+            if(!checked){
+                Msg("! OXRMP: guest checkpoint import refused: %s",cp::describe(why_?*why_:cp::ImportError::invalid));
+                return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
+            }
             return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,std::in_place,std::move(*checked));
         }catch(...){live_.reset();return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);}
     }
@@ -98,6 +104,9 @@ class Probe final {
             rechecked_=now;
         }
         return true;
+    }
+    static bool import_refused(const char* step){
+        Msg("! OXRMP: guest checkpoint import refused: %s",step);return false;
     }
     bool exact(const ct::Selection& s)const{
         const auto actual=socket_?socket_->checkpoint_transfer_selection():std::nullopt;
@@ -431,13 +440,15 @@ public:
             observer_action::same(done->member(),verified_->member())&&socket_->persist_checkpoint_transfer_member(true);
     }
     std::optional<bool> start_import(std::uint64_t owner,const Offer& selected){
-        if(import_id_||owner!=owner_||!exact(selected)||!credential_)return false;
+        if(import_id_||owner!=owner_||!exact(selected)||!credential_)return import_refused("join session changed");
         if(!import_job().available())return {};
-        if(!mounted_current(true))return false;
-        auto complete=socket_->received_checkpoint_transfer();if(!complete||!complete->live())return false;
-        const auto saves=stock_saves();const auto cache=cp::cache_root(saves);if(!cache)return false;
+        if(!mounted_current(true))return import_refused("installed map resources changed");
+        auto complete=socket_->received_checkpoint_transfer();
+        if(!complete||!complete->live())return import_refused("transfer receipt expired");
+        const auto saves=stock_saves();const auto cache=cp::cache_root(saves);
+        if(!cache)return import_refused("game saves folder or private cache folder");
         import_id_=import_job().start(*cache,saves,selected,world_->world(),mounted_->witness().digest,credential_->binding(),std::move(*complete));
-        return import_id_!=0;
+        return import_id_?true:import_refused("disk worker did not start");
     }
     std::optional<bool> verified_import(std::uint64_t owner,const Offer& selected){
         if(owner!=owner_||!exact(selected)||!mounted_current()||!credential_)return false;
