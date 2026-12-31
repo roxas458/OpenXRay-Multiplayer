@@ -2,6 +2,7 @@
 
 ## 0.15.0-dev — native managed campaign (development checkpoint)
 
+- Guest admission diagnostics: a guest could stay on "waiting for host handoff" with nothing in either log. Both sides now write `OXRMP join: <reason>` (once per ten seconds per reason) where admission waits or is refused, and a closed guest startup logs the source line that closed it. No behaviour change; the cause of the reported hang is not yet identified.
 - Fix a fresh installation without `_appdata_\savedgames`: a guest that had never saved failed every join with "Could not stage checkpoint safely", and the host's first co-op saves were refused at `lineage/stock saves path`. The missing saves folder is now created before those checks. A refused guest import also logs which step failed.
 - Actual two-copy Windows playtest stabilization: native join now accepts exact 127.0.0.1; an OS-assigned owner-only loopback control socket is separate from the user-selected authenticated service (29860 by default), with exact socket readback and no legacy ordinary guest admission. The host logs both ports; the guest logs the cold title connection, content proof, map transfer and actual actor/role handoff stages. No game data or credentials are logged.
 - The original-style cooperative menu uses a compact cached layout, shows the exact live room address and confirmed guest count (not unused invitations), and reports real idle/check/retry/verification states. Early active-renderer capability checks use the matched loaded renderer, not a graphics-mode guess or forced setting change.

@@ -5,6 +5,7 @@
 #include "resident_actor.hpp"
 #include "pending_resident_book.hpp"
 #include "remote_native_owner_startup.hpp"
+#include "join_trace.hpp"
 #include "native_guest_seed_gate.hpp"
 #include <thread>
 #include <array>
@@ -132,6 +133,8 @@ public:
                !g_pGameLevel||!actor||actor!=g_actor||actor->getDestroy()||!actor->getReady()||!actor->g_Alive()||
                Level().CurrentControlEntity()!=actor||!Level().IsServer()||!IsGameTypeSingle()||!psNET_direct_connect||
                !Level().Server||!Level().bReady||!Level().pLevel||!g_ai_space||!g_ai_space->get_alife()){
+                join_trace::note(blocked?"host: campaign actions are blocked":Device.Paused()?"host: game is paused":
+                    native::ordinary_host_pending()?"host: an ordinary connection is still pending":"host: owner frame is not ready");
                 clear();return false;
             }
             const auto authority=native::companion_authority();
@@ -150,6 +153,8 @@ public:
                !story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!story->g_Alive()||story->ID!=actor->ID()||
                Level().Objects.net_Find(story->ID)!=actor||host.ID_to_entity(story->ID)!=story||
                sim.objects().object(story->ID,true)!=story||!story->s_name.c_str()||std::strcmp(story->s_name.c_str(),"actor")){
+                join_trace::note(!exact_clients?"host: unexpected number of native clients":
+                    !mesh||!static_walk::ready(*mesh)?"host: level collision mesh is not ready":"host: host character state is not eligible");
                 clear();return false;
             }
             const observer_control::Scope scope{&host,&Level(),story,authority.session,authority.world,native::campaign_level()};
@@ -165,12 +170,14 @@ public:
             for(const auto& request:requests){
                 const auto* source=bank.source(request);
                 if(!source||!source->current(request)||request.content_digest()!=installed_content)continue;
-                (void)endpoint.prepare_checkpoint_native_link(request,writer,true);
+                if(!endpoint.prepare_checkpoint_native_link(request,writer,true))
+                    join_trace::note("host: cannot publish the live world snapshot to the guest");
             }
             const auto links=endpoint.checkpoint_native_pending_links();
             if(links.world!=scope.world||links.size>bootstrap::max_managed_guests||links.size>links.members.size()){
                 clear();return false;
             }
+            if(!links.size&&!requests.empty())join_trace::note("host: waiting for the guest to acknowledge the world snapshot");
             observer_control::Links verified{};verified.world=scope.world;
             std::array<const Request*,bootstrap::max_managed_guests> selected{};
             for(std::size_t n=0;n<links.size;++n){
@@ -215,7 +222,7 @@ public:
                     if(!source||!matches(scope,link,request,*source))continue;
                     if(match){clear();return false;}match=&request;
                 }
-                if(!match)continue;
+                if(!match){join_trace::note("host: guest link does not match its request");continue;}
                 for(std::size_t i=0;i<verified.size;++i)if(verified.members[i].socket.same(link.socket)||
                     verified.members[i].offer.token.peer==link.offer.token.peer||
                     (selected[i]&&observer_action::same(selected[i]->member(),match->member()))){clear();return false;}
@@ -229,18 +236,18 @@ public:
             auto create=[&](const Link& link)->std::unique_ptr<Body>{
                 const Request* request=nullptr;
                 for(std::size_t i=0;i<verified.size;++i)if(observer_control::same(verified.members[i],link))request=selected[i];
-                if(!request||!reserved.complete())return {};
+                if(!request||!reserved.complete()){join_trace::note("host: nearby guest positions are incomplete");return {};}
                 const auto fresh=remote_native_owner_startup::inspect(endpoint,listener,*request,installed_content,true);
-                if(!fresh||!matches(scope,link,*request,*fresh)||!writer.alive())return {};
+                if(!fresh||!matches(scope,link,*request,*fresh)||!writer.alive()){join_trace::note("host: second file check of the guest failed");return {};}
                 const auto clear=[&](const Fvector& a,const Fvector& b){return dynamic_walk::host_allows(a,b)&&reserved.allows(a,b);};
                 const auto spawn=dynamic_walk::nearby_spawn(*mesh,bounds,actor->Position(),[&](const Fvector& p){return clear(p,p);});
-                if(!spawn)return {};
+                if(!spawn){join_trace::note("host: NO FLAT FREE SPOT for the guest within 3 m of the host character");return {};}
                 auto b=Body::at_host(*spawn,story->m_tClassID);
                 const auto facing=actor->XFORM().k;
                 const auto angle=std::atan2(facing.x,facing.z)/static_walk::rad;
                 if(!b||!std::isfinite(angle)||angle<-18001.f||angle>18001.f)return {};
                 companion_input::Move initial{};initial.yaw=std::int16_t(std::clamp(std::lround(angle),-18000L,18000L));
-                if(!b->drive(*mesh,bounds,initial,0.f,clear)||!reserved.add(*spawn))return {};
+                if(!b->drive(*mesh,bounds,initial,0.f,clear)||!reserved.add(*spawn)){join_trace::note("host: guest body cannot stand at the chosen spot");return {};}
                 return b;
             };
             (void)book_.sync(scope,verified,create,reserved.complete());
@@ -256,7 +263,7 @@ public:
             for(std::size_t n=0;n<verified.size;++n){
                 const auto& link=verified.members[n];const auto* request=selected[n];
                 const auto lease=book_.lease(link.offer.token);
-                if(!lease||!lease->alive())continue;
+                if(!lease||!lease->alive()){join_trace::note("host: the guest body was not created");continue;}
                 if(auto* held=row(*lease);held&&(held->role.alive()||held->withdrawn))continue; // actual solver owns the lease
                 auto* old=row(*lease);
 #if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
@@ -275,7 +282,8 @@ public:
                     }
                 }
                 if(!old||!old->armed||!remote_native_owner_startup::same_request(old->request,*request)||
-                   !endpoint.checkpoint_native_pending_control_current(*request,*lease,writer))continue;
+                   !endpoint.checkpoint_native_pending_control_current(*request,*lease,writer)){
+                    join_trace::note("host: the guest body could not be linked to the connection");continue;}
                 const auto neighbors=occupied(verified,&link.offer.token);
                 // Remain a stationary private owner until the native
                 // controller and authenticated input/feedback lane exist.
@@ -286,12 +294,13 @@ public:
                     if(!p||!neighbors.complete()||!dynamic_walk::host_allows(*p,*p)||!neighbors.allows(*p,*p)||
                        !b.drive(*mesh,bounds,idle,0.f,[&](const Fvector& a,const Fvector& c){
                            return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);
-                       })){b.disable_walk();old->armed=false;}
+                       })){join_trace::note("host: guest body lost its footing");b.disable_walk();old->armed=false;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
                     // Only the actual local stationary collision read can
                     // produce the signed pending feedback, never a fake ACK.
                     if(old->armed)if(const auto pose=b.walk_pose())
-                        (void)endpoint.publish_checkpoint_native_pending_feedback(*request,*lease,writer,*pose,b.walk_pitch());
+                        if(!endpoint.publish_checkpoint_native_pending_feedback(*request,*lease,writer,*pose,b.walk_pitch()))
+                            join_trace::note("host: guest position was not sent");
 #endif
                     return old->armed;
                 });

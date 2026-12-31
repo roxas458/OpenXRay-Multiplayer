@@ -276,7 +276,7 @@ bool finish_authenticated_admissions(){
             r=find(h);
             if(!r||!r->managed||!r->managed->remote_active||!r->managed->role_life.mark().same(role))return false;
             r->managed->remote_active->approval_sent=true;
-        }
+        }else join_trace::note("host: final handoff to the guest was refused");
         if(!gate_ready()||!verify(h,lease,member))return false;
     }
     return true;

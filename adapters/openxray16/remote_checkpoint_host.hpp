@@ -5,6 +5,7 @@
 #include "bridge.hpp"
 #include "remote_host_transport.hpp"
 #include "remote_native_owner_startup.hpp"
+#include "join_trace.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/local_lifetime.hpp"
@@ -439,7 +440,11 @@ public:
                             startup_.observe(actual,request);return true;
                         });
                     if(visited)startup_.finish();else startup_.clear();
-                }else if(!party_rollback::menu_host_package_requested())startup_.clear();
+                    if(!startup_.count())join_trace::note("host: the guest request has not passed the file check");
+                }else{
+                    if(waiting)join_trace::note("host: guest request held (dialogue, travel, item custody or menu state)");
+                    if(!party_rollback::menu_host_package_requested())startup_.clear();
+                }
                 // During actual pending inventory/ground custody, do not
                 // attempt a new startup inspection or disconnect active roles.
 
@@ -461,7 +466,8 @@ public:
     template<class Visitor>bool visit_native_owner(Visitor&& visit)noexcept{
         try{
             if(state_!=HostState::offering||!listener_life_||!source_life_||!mounted_||
-               !party_rollback::menu_host_package_requested()||empty_transport()||!source_current())return false;
+               !party_rollback::menu_host_package_requested()||empty_transport())return false;
+            if(!source_current()){join_trace::note("host: the shared checkpoint is no longer current");return false;}
             const auto listener=listener_life_->mark(),writer=source_life_->mark();
             const auto content=mounted_->witness().digest;
             return native::visit_remote_native_owner(connection_,listener,writer,[&](Endpoint& actual){

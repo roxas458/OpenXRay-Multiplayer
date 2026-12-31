@@ -29,6 +29,7 @@
 #include "dropin_menu_probe.hpp"
 #include "menu_session.hpp"
 #include "remote_level_entry_native.hpp"
+#include "join_trace.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "remote_checkpoint_scene_native.hpp"
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)

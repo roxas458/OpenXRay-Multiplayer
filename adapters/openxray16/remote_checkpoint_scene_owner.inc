@@ -308,28 +308,32 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         return receipt_values(context_hold_->actor(),context_hold_->game());
     }
     bool prepare_held_context(Clock::time_point now){
-        if(now>=hard_deadline_||persistent_.active()||context_resuming_||context_ready_||role_requested_)return false;
+        if(now>=hard_deadline_||persistent_.active()||context_resuming_||context_ready_||role_requested_){
+            join_trace::note("guest: character setup timed out or is out of order");return false;}
         if(!context_requested_){
-            if(!native_receipt())return true; // actual fresh pair, not pending stationary pose
+            if(!native_receipt()){join_trace::note("guest: waiting for the host to send the character");return true;} // actual fresh pair, not pending stationary pose
             if(!source_.socket->reserve_checkpoint_native_context(install_.mark(),true))return true;
             context_requested_=true;return true;
         }
         auto hold=source_.socket->checkpoint_native_context_reservation();
         if(!hold)return true; // signed independent grant, inside existing bounded wait
         if(!setup_hold_current(*hold)||!receipt_values(hold->actor(),hold->game())||!source_.current_receipt()||
-           !source_.socket->begin_checkpoint_native_context(*hold,true))return false;
+           !source_.socket->begin_checkpoint_native_context(*hold,true)){join_trace::note("guest: character loading hold refused");return false;}
         context_hold_.emplace(std::move(*hold));
         // Begin retired ordinary context/Completed liveness. The complete
         // local descriptor census and actual existing native actor factory
         // may take much longer than their normal receipt TTL. No Endpoint
         // polling, role request, input, or renderer activation during hold.
         if(!setup_hold_current(*context_hold_)||!source_.mounted.current_serverless(&level_)||
-           !source_.imported.isolated_from(RemotePending::saves())||!setup_hold_current(*context_hold_))return false;
-        if(!persistent_.remote_frame([&]{return held_setup_receipt();},Clock::now())||!persistent_.active())return false;
+           !source_.imported.isolated_from(RemotePending::saves())||!setup_hold_current(*context_hold_)){
+            join_trace::note("guest: private checkpoint check failed during character setup");return false;}
+        if(!persistent_.remote_frame([&]{return held_setup_receipt();},Clock::now())||!persistent_.active()){
+            join_trace::note("guest: the local character could not be created");return false;}
         const auto actual=persistent_.remote_source();const auto installed=held_setup_receipt();
         if(!actual||!actual->scene.same(install_.mark())||!actual->socket.same(context_hold_->link_lifetime())||
            !installed||!persistent_.remote_matches_context(*installed)||!setup_hold_current(*context_hold_)||
-           !source_.socket->resume_checkpoint_native_context(*context_hold_,true))return false;
+           !source_.socket->resume_checkpoint_native_context(*context_hold_,true)){
+            join_trace::note("guest: resume after character setup refused");return false;}
         context_resuming_=true;native_mount_checked_=true;
         const auto after=Clock::now();assets_at_=after+std::chrono::seconds(2);
         // Actual native resource setup is progress, never a new proof of
@@ -349,7 +353,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // native Registry and exact scene/socket, with actual new sequences.
         if(!old||!actual||!native_guest_role::follows(*old,*actual)||actual->actor_sequence<=old->actor_sequence||
            actual->game_sequence<=old->game_sequence||
-           !persistent_.remote_frame([&]{return native_receipt();},now)||!persistent_.remote_matches_context(*fresh))return false;
+           !persistent_.remote_frame([&]{return native_receipt();},now)||!persistent_.remote_matches_context(*fresh)){
+            join_trace::note("guest: fresh character data does not match the prepared character");return false;}
         context_ready_=true;context_resuming_=false;context_hold_.reset();(void)progress(4,now);
         return true;
     }
@@ -439,12 +444,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             return false;
         }
         if(!remote_native_motion::matched_offer(source_.imported.offer(),*offered)||
-           (live_offer_&&!bootstrap::same(*live_offer_,*offered)))return false;
+           (live_offer_&&!bootstrap::same(*live_offer_,*offered))){join_trace::note("guest: host world snapshot changed");return false;}
         live_offer_=*offered;(void)progress(1,now);
         // Actual signed stationary host body feedback is progress only.
         // Never install a character or acknowledge a role from that pose.
         if(const auto pending=source_.socket->checkpoint_native_pending_feedback_view()){
-            if(!checkpoint_transfer::valid(*pending)||!(pending->live==live_offer_->token))return false;
+            if(!checkpoint_transfer::valid(*pending)||!(pending->live==live_offer_->token)){
+                join_trace::note("guest: invalid character position from the host");return false;}
             (void)progress(2,now);
         }
 #if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
@@ -509,7 +515,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
             const auto role=source_.socket->checkpoint_native_role_view(*own);
             const auto body=source_.socket->checkpoint_native_solved_body_view(*own);
-            if(!role||!body)return true;
+            if(!role||!body){join_trace::note("guest: waiting for the host to grant the character role");return true;}
             remote_native_motion::Feedback exact{*role,*body};
             if(!remote_native_motion::valid(exact))return false;
             if(!native_receipt(exact))return true; // bounded stream skew; do not install standing fallback
@@ -1030,15 +1036,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         return true;
     }
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
-    void close(bool authority_lost=false)noexcept{
+    void close(bool authority_lost=false,unsigned line=__builtin_LINE())noexcept{
         if(closing_)return;
         closing_=true;
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
-        if(!motion_accepted_)Msg("! OXRMP: remote native startup closed: phase=%u requested=%d accepted=%d authority_lost=%d",
-            stage_,int(requested_),int(accepted_),int(authority_lost));
+        if(!motion_accepted_)Msg("! OXRMP: remote native startup closed: phase=%u requested=%d accepted=%d authority_lost=%d line=%u",
+            stage_,int(requested_),int(accepted_),int(authority_lost),line);
 #else
-        if(!accepted_)Msg("! OXRMP: remote native startup closed before handoff: requested=%d authority_lost=%d",
-            int(requested_),int(authority_lost));
+        if(!accepted_)Msg("! OXRMP: remote native startup closed before handoff: requested=%d authority_lost=%d line=%u",
+            int(requested_),int(authority_lost),line);
 #endif
         if(authority_lost&&!Engine.Event.Peek("KERNEL:quit")){
             if(continuation_armed_&&source_.resume){
@@ -1126,7 +1132,11 @@ public:
             const auto now=std::chrono::steady_clock::now();
             if(!resuming_||!install_.mark().alive()||!source_.installed_map(level_)||!renderer_.live()||
                 !Device.b_is_Ready||Device.dwPrecacheFrame||!pInput||pInput->CurrentIR()!=this||
-                Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")){close();return;}
+                Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")){
+                join_trace::note(!resuming_||!install_.mark().alive()||!source_.installed_map(level_)?"guest: loaded map is no longer current":
+                    !renderer_.live()||!Device.b_is_Ready||Device.dwPrecacheFrame?"guest: renderer is not ready":
+                    !pInput||pInput->CurrentIR()!=this?"guest: another window or menu took the input":"guest: disconnect requested");
+                close();return;}
             if(!source_.poll_link()){close(true);return;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
             const bool setup_expired=!motion_accepted_&&now>=deadline_;

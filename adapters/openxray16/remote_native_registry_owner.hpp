@@ -3,6 +3,7 @@
 #include "native_guest_host_owner.hpp"
 #include "native_guest_runtime_bridge.hpp"
 #include "native_guest_registry.hpp"
+#include "join_trace.hpp"
 #include "pending_resident_actor.hpp"
 #include "native_guest_game_host.hpp"
 
@@ -306,19 +307,24 @@ public:
         return images;
     }
 #endif
+    bool refuse(unsigned line=__builtin_LINE())noexcept{
+        join_trace::note("host: guest character registry refused",line);return close();
+    }
     bool update(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
                 const remote_native_owner_startup::Bank& bank,const checkpoint_transfer::Digest& content){
         try{
             if(!owner_.owner_thread()||!listener.alive()||!writer.alive()||!endpoint.attached_checkpoint_transfer_listener(listener))
-                return close();
+                return refuse();
             std::vector<Body> actual;
             for(const auto& request:endpoint.checkpoint_native_guest_requests()){
                 const auto* source=bank.source(request);
                 if(!source||!source->current(request)||request.content_digest()!=content)continue;
+                const auto before=actual.size();
                 (void)resident::pending_residents().visit_authenticated_body(endpoint,listener,writer,request,[&](const Body& body){
                     if(endpoint.checkpoint_native_pending_feedback_current(request,body.lease,writer,body.seed.body,body.seed.pitch))
                         actual.push_back(body);
                 });
+                if(actual.size()==before)join_trace::note("host: waiting for the guest to confirm its character position");
             }
 #if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
             if(!owner_.idle())for(const auto& old:bodies_){
@@ -330,29 +336,29 @@ public:
             }
 #endif
             auto active=resident::pending_residents().authenticated_active_bodies(endpoint,listener,writer);
-            if(actual.size()+active.size()>bootstrap::max_managed_guests||(actual.empty()&&active.empty()))return close();
+            if(actual.size()+active.size()>bootstrap::max_managed_guests||(actual.empty()&&active.empty()))return refuse();
             const auto& observed_scope=actual.empty()?active.front().scope:actual.front().scope;
-            for(const auto& body:actual)if(!observed_scope.same(body.scope))return close();
-            for(const auto& body:active)if(!observed_scope.same(body.scope))return close();
-            if(!owner_.idle()&&(!scope_.same(observed_scope)||!listener_.same(listener)||!writer_.same(writer)))return close();
+            for(const auto& body:actual)if(!observed_scope.same(body.scope))return refuse();
+            for(const auto& body:active)if(!observed_scope.same(body.scope))return refuse();
+            if(!owner_.idle()&&(!scope_.same(observed_scope)||!listener_.same(listener)||!writer_.same(writer)))return refuse();
             if(owner_.idle()){
-                if(actual.empty()||!active.empty())return close(); // active owner is never rebuilt from an old lease
+                if(actual.empty()||!active.empty())return refuse(); // active owner is never rebuilt from an old lease
                 scope_=observed_scope;
                 const auto a=anchor();if(!a||a->server->GetClientsCount()!=1||!psNET_direct_connect||!OnServer()||
                     !Level().IsServer()||!Level().bReady||!Level().pLevel||!g_actor||g_actor->getDestroy()||
-                    !g_actor->getReady()||!g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor)return close();
+                    !g_actor->getReady()||!g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor)return refuse();
                 auto* game=dynamic_cast<game_sv_Single*>(a->server->GetGameState());
                 auto* local_game=dynamic_cast<game_cl_Single*>(Level().game);
                 if(!game||!local_game||!game->custom_sls_default()||&game->alife()!=&g_ai_space->alife()||
-                    game->Type()!=eGameIDSingle||local_game->Type()!=eGameIDSingle)return close();
+                    game->Type()!=eGameIDSingle||local_game->Type()!=eGameIDSingle)return refuse();
                 host_=a->host;listener_=listener;writer_=writer;
-                const auto mark=owner_.begin();if(!mark.alive())return close();
+                const auto mark=owner_.begin();if(!mark.alive())return refuse();
                 auto borrow=native::acquire_remote_prepared_guest_transport(actual.front().request,actual.front().lease,writer,mark,this,before_reset);
-                if(!borrow)return close();
+                if(!borrow)return refuse();
                 if(!owner_.adopt(std::move(*borrow)))std::abort();
                 const auto* held=owner_.borrow();
                 if(!held||held->endpoint!=&endpoint||!held->lease.same_lifetime(actual.front().lease)||
-                   !observer_action::same(held->member,actual.front().member))return close();
+                   !observer_action::same(held->member,actual.front().member))return refuse();
                 auto registry=std::make_unique<Registry>(endpoint,*a->server,*a->story,*a->host,scope_,
                     [this]{return current();},
                     [this](u16 id,const CSE_Abstract* entity){return excluded(id,entity);},
@@ -382,15 +388,15 @@ public:
                     &Level(),static_cast<IClient*>(a->host),static_cast<CSE_Abstract*>(a->story),a->story->ID};
                 if(!registry->attach_lifecycle(native_guest_lifecycle::fixture_engine_gate(),gate_scope)||
                    !registry->enable_authenticated_pending(listener,writer)){
-                    registry.reset();return close();
+                    registry.reset();return refuse();
                 }
                 if(!owner_.install(registry))std::abort();
             }
-            const auto* borrow=owner_.borrow();if(!borrow||borrow->endpoint!=&endpoint)return close();
+            const auto* borrow=owner_.borrow();if(!borrow||borrow->endpoint!=&endpoint)return refuse();
             std::vector<Lease> leases;for(const auto& body:actual)leases.push_back(body.lease);
             for(const auto& body:active)leases.push_back(body.lease);
             const auto members=native::sync_prepared_guest_transport(borrow->ticket,owner_.mark(),leases);
-            if(!members||members->empty())return close();
+            if(!members||members->empty())return refuse();
             std::vector<Registry::AuthenticatedFrameMember> desired;
             bodies_.clear();active_.clear();
             for(const auto& member:*members){
@@ -402,7 +408,7 @@ public:
             }
             frame_=Device.dwFrame;
             installed_content_=content;
-            if((desired.empty()&&active_.empty())||!current())return close();
+            if((desired.empty()&&active_.empty())||!current())return refuse();
             // The real stock xrClientData/CSE row is created and excluded
             // under the independently verified common writer and body proof.
             // No legacy actor publication, managed ruck or native role ACK.
@@ -410,9 +416,9 @@ public:
                 // The native stock owner frame must unwind before the
                 // strict durable receipt verifier accepts a real role.
                 return registry.frame_authenticated_pending(desired,content)&&registry.finish_authenticated_frame();
-            }))return close();
+            }))return refuse();
             return true;
-        }catch(...){return close();}
+        }catch(...){return refuse();}
     }
 };
 inline Owner& native_owner(){static Owner value;return value;}

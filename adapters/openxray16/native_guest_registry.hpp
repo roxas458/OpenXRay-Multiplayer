@@ -9,6 +9,7 @@
 #include "oxrmp/endpoint.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
 #include "remote_native_owner_startup.hpp"
+#include "join_trace.hpp"
 #endif
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #define OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT 1

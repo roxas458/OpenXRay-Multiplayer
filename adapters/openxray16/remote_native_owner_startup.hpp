@@ -2,6 +2,7 @@
 #include "remote_native_owner_group.hpp"
 #include "remote_member_continuity.hpp"
 #include "bridge.hpp"
+#include "join_trace.hpp"
 #include <array>
 #include <thread>
 
@@ -118,13 +119,14 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
     const auto unavailable=[&]()->std::optional<Source>{if(retry_unavailable)*retry_unavailable=true;return {};};
     try{
         if(!consent)return {};
-        const auto scope=detail::capture_scope(endpoint,listener,request,installed_content);if(!scope)return {};
+        const auto scope=detail::capture_scope(endpoint,listener,request,installed_content);
+        if(!scope){join_trace::note("host: guest request does not match the current checkpoint");return {};}
         if(earlier_excluded_read&&(!earlier_excluded_read->current(request)||!earlier_excluded_read->listener_.same(listener)||
            !earlier_excluded_read->same_native_writer(*scope)))return {};
         const auto& package=scope->package;
         const auto credential=remote_member_auth::load(remote_member_auth::Role::host,package.target,package.campaign,
             request.member().player(),consent);
-        if(!credential)return unavailable(); // absent/revoked also never confers authority
+        if(!credential){join_trace::note("host: guest credential is unavailable");return unavailable();} // absent/revoked also never confers authority
         if(!credential->durable()||!observer_action::same(credential->binding(),request.member()))return {};
         const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,consent);
         if(!approved)return unavailable();
@@ -132,7 +134,7 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         const personal::Store store(scope->directory.parent_path());
         const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
         const auto group=store.load_checkpoint(package.target,package.campaign,key);
-        if(group.status==personal::Status::unavailable)return unavailable();
+        if(group.status==personal::Status::unavailable){join_trace::note("host: party archive cannot be read");return unavailable();}
         bool closed_absence=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
         if(!pristine&&group.status==personal::Status::restored&&!pending_inventory::select_member(group.members,request.member())){
@@ -145,7 +147,7 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         }
 #endif
         const auto selected=group_custody(package.target,package.campaign,request.member(),*approved,group,pristine,closed_absence);
-        if(!selected)return {}; // corrupt/missing/wrong-campaign or mismatching group is not transient
+        if(!selected){join_trace::note("host: party archive does not admit this guest");return {};} // corrupt/missing/wrong-campaign or mismatching group is not transient
         // Read/hash the actual immutable image only once the cheap local
         // group and roster proof succeeded. A locked store does not force
         // repeated multi-megabyte SHA reads on the engine owner thread.
@@ -171,7 +173,8 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         }
         if(!earlier_excluded_read){
             const auto bytes=dropin_local::detail::load_image(scope->directory,package);
-            if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
+            if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest())){
+                join_trace::note("host: checkpoint file failed verification");return {};}
             verified_at=std::chrono::steady_clock::now();
         }
         const auto fresh=detail::capture_scope(endpoint,listener,request,installed_content);

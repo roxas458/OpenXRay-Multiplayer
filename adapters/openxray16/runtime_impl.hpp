@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "bounded_format.hpp"
+#include "join_trace.hpp"
 // Only Level.cpp includes this implementation. Level_network.cpp sees the API
 // declarations, avoiding a second compilation of every engine-specific header.
 #include "runtime_api.hpp"
@@ -141,6 +142,8 @@ bool playtest_enabled() {
     const char* mode=menu_session::launch_value("OXRMP_MODE");
     return mode && (std::strcmp(mode,"host")==0 || std::strcmp(mode,"client")==0);
 }
+void diagnostic(const char* line);
+[[maybe_unused]] const bool join_trace_ready=(join_trace::sink=&diagnostic,true);
 void diagnostic(const char* line) {
     Msg("%s",line);
     // Independent per-launch file, even if both copies share engine log paths.
@@ -561,6 +564,10 @@ void frame(CActor* actor,const char* level) {
         party_rollback::try_deferred_stock_save(); // actual owner/bridge visitor has fully unwound
         if(prepared)party_rollback::try_remote_late_enrollment(); // actual owner/bridge visitor has fully unwound
         if(!prepared){
+            if(remote_join_menu::host_transfer().authenticated_readers())
+                join_trace::note(Device.Paused()?"host: game is paused, the guest character is not prepared":
+                    g_pGamePersistent&&g_pGamePersistent->IsMainMenuActive()&&!shared_host_menu_running()?
+                    "host: a menu is open, the guest character is not prepared":"host: guest character is not ready this frame");
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
             if(native_guest_host_runtime::remote_manual_load_required())managed_zone_native::clear();
             if(!native_guest_host_runtime::remote_pending::native_owner().close())std::abort();
