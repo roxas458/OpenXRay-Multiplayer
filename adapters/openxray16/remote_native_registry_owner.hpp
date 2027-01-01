@@ -336,7 +336,8 @@ public:
             }
 #endif
             auto active=resident::pending_residents().authenticated_active_bodies(endpoint,listener,writer);
-            if(actual.size()+active.size()>bootstrap::max_managed_guests||(actual.empty()&&active.empty()))return refuse();
+            if(actual.empty()&&active.empty())return close(); // nobody has joined yet: nothing to log
+            if(actual.size()+active.size()>bootstrap::max_managed_guests)return refuse();
             const auto& observed_scope=actual.empty()?active.front().scope:actual.front().scope;
             for(const auto& body:actual)if(!observed_scope.same(body.scope))return refuse();
             for(const auto& body:active)if(!observed_scope.same(body.scope))return refuse();

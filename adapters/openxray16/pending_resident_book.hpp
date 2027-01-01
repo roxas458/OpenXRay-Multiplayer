@@ -33,6 +33,9 @@ template<class Body>class Book final{
     Scope scope_{};std::array<Slot,bootstrap::max_guests> slots_{};
 public:
     void clear(){for(auto& r:slots_)r.retire();scope_={};}
+    // sync() alone never asks a factory again for a link it has refused. An
+    // owner whose refusal can pass (no free spot yet) releases it here.
+    void release_refused(){for(auto& r:slots_)if(r.link&&!r.body)r.retire();}
     template<class Factory>std::size_t sync(const Scope& scope,const Links& links,Factory make,bool may_create=true){
         if(!scope.active()||scope.world!=links.world||links.size>slots_.size()){clear();return 0;}
         if(!scope.same(scope_)){clear();scope_=scope;}

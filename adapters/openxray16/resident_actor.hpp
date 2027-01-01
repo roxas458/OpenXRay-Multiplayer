@@ -65,6 +65,15 @@ public:
     bool drive(const CDB::MODEL& mesh,const Fbox& bounds,const companion_input::Move& m,float dt){
         return drive(mesh,bounds,m,dt,[](const Fvector&,const Fvector&){return true;});
     }
+    // Stationary placeholder for a waiting guest: the caller checks the spot
+    // with its own rules, which are less strict than walking needs.
+    template<class Stands>bool stand(std::int16_t yaw,std::int16_t pitch,Stands stands){
+        if(walk_fault_||!detached()||!g_Alive())return false;
+        const Fvector at=walking_?o_Position:anchor_;
+        if(!stands(at))return false;
+        o_Position=at;o_model=yaw*static_walk::rad;walk_yaw_=yaw;walk_pitch_=pitch;
+        walk_moving_=false;walking_=true;return true;
+    }
     void idle_walk(){walk_moving_=false;}
     void disable_walk(){walk_fault_=true;walk_moving_=false;}
     std::optional<companion_input::BodyPose> walk_pose()const{

@@ -6,6 +6,9 @@
 #include "pending_resident_book.hpp"
 #include "remote_native_owner_startup.hpp"
 #include "join_trace.hpp"
+#include "bounded_format.hpp"
+#include "guest_placement.hpp"
+#include "xrMaterialSystem/GameMtlLib.h"
 #include "native_guest_seed_gate.hpp"
 #include <thread>
 #include <array>
@@ -48,6 +51,11 @@ private:
     std::thread::id owner_thread_{};
     std::uint32_t frame_{};
     bool frame_live_{};
+    std::uint64_t retry_ms_{};
+    // Static triangles a character collides with.
+    static bool solid_material(std::uint32_t id){
+        return id>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(std::uint16_t(id))->Flags.is(SGameMtl::flPassable);
+    }
     static std::uint64_t now_ms()noexcept{return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
         Clock::now().time_since_epoch()).count());}
     static bool matches(const observer_control::Scope& scope,const Link& link,const Request& request,const Source& source){
@@ -240,16 +248,28 @@ public:
                 const auto fresh=remote_native_owner_startup::inspect(endpoint,listener,*request,installed_content,true);
                 if(!fresh||!matches(scope,link,*request,*fresh)||!writer.alive()){join_trace::note("host: second file check of the guest failed");return {};}
                 const auto clear=[&](const Fvector& a,const Fvector& b){return dynamic_walk::host_allows(a,b)&&reserved.allows(a,b);};
-                const auto spawn=dynamic_walk::nearby_spawn(*mesh,bounds,actor->Position(),[&](const Fvector& p){return clear(p,p);});
-                if(!spawn){join_trace::note("host: NO FLAT FREE SPOT for the guest within 3 m of the host character");return {};}
+                const auto stands=[&](const Fvector& p){return placement::standable(*mesh,bounds,p,solid_material)&&clear(p,p);};
+                // Flat ground first, then any ground a character can stand on.
+                auto spawn=dynamic_walk::nearby_spawn(*mesh,bounds,actor->Position(),stands);
+                placement::Refused why;
+                if(!spawn)spawn=placement::nearby(*mesh,bounds,actor->Position(),solid_material,
+                    [&](const Fvector& p){return clear(p,p);},why);
+                if(!spawn){
+                    static char text[128];
+                    bounded_format(text,"host: no free spot for the guest (ground %u, room %u, wall %u, taken %u); retrying",
+                        why.ground,why.room,why.wall,why.taken);
+                    join_trace::note(text);return {};
+                }
                 auto b=Body::at_host(*spawn,story->m_tClassID);
                 const auto facing=actor->XFORM().k;
                 const auto angle=std::atan2(facing.x,facing.z)/static_walk::rad;
                 if(!b||!std::isfinite(angle)||angle<-18001.f||angle>18001.f)return {};
                 companion_input::Move initial{};initial.yaw=std::int16_t(std::clamp(std::lround(angle),-18000L,18000L));
-                if(!b->drive(*mesh,bounds,initial,0.f,clear)||!reserved.add(*spawn)){join_trace::note("host: guest body cannot stand at the chosen spot");return {};}
+                if(!b->stand(initial.yaw,0,stands)||!reserved.add(*spawn)){join_trace::note("host: guest body cannot stand at the chosen spot");return {};}
                 return b;
             };
+            // A spot that was not free a moment ago can be free now.
+            if(const auto now=now_ms();now>=retry_ms_){book_.release_refused();retry_ms_=now+1000;}
             (void)book_.sync(scope,verified,create,reserved.complete());
             for(auto& row:rows_)if(row){
                 const auto lease=book_.lease(row->lease.offer().token);
@@ -289,12 +309,15 @@ public:
                 // controller and authenticated input/feedback lane exist.
                 // Every exported local seed must still have real collision.
                 book_.observe(*lease,[&](Body& b){
-                    b.idle_walk();const auto p=b.walk_position();companion_input::Move idle{};
-                    idle.yaw=b.walk_yaw();idle.pitch=b.walk_pitch();
-                    if(!p||!neighbors.complete()||!dynamic_walk::host_allows(*p,*p)||!neighbors.allows(*p,*p)||
-                       !b.drive(*mesh,bounds,idle,0.f,[&](const Fvector& a,const Fvector& c){
-                           return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);
-                       })){join_trace::note("host: guest body lost its footing");b.disable_walk();old->armed=false;}
+                    b.idle_walk();
+                    if(!neighbors.complete()||!b.stand(b.walk_yaw(),b.walk_pitch(),[&](const Fvector& p){
+                           return placement::standable(*mesh,bounds,p,solid_material)&&
+                               dynamic_walk::host_allows(p,p)&&neighbors.allows(p,p);
+                       })){
+                        // Someone may only be passing through. Send nothing
+                        // now, so the last receipt expires, and look again.
+                        join_trace::note("host: something is on the guest's spot; waiting");return false;
+                    }
 #if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
                     // Only the actual local stationary collision read can
                     // produce the signed pending feedback, never a fake ACK.
