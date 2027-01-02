@@ -64,6 +64,7 @@ class HostTransfer final {
     std::optional<ResumePlan> resume_;
     bool resuming_{},auto_ip_approval_{};
     Clock::time_point next_ip_approval_{},last_idle_disk_check_{},next_proof_report_{};
+    mutable std::uint32_t proven_frame_{UINT32_MAX}; // engine frame of the last passed disk proof
     // Count only owner-thread proof work, never credentials/paths/addresses.
     struct ProofCost{
         unsigned reads{},idle_hits{},mounts{};
@@ -85,16 +86,24 @@ class HostTransfer final {
         next_proof_report_=now+std::chrono::seconds(5);proof_cost_={};
     }
     bool source_current()const noexcept{
-        TimedProof cost{proof_cost_.reads,proof_cost_.disk_time};
         try{
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
                !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked())return false;
+            // Menu, transport and character paths all ask within one frame,
+            // and repeating the disk proof for each took most of the host's
+            // frame time while a guest was joining. One passed proof serves
+            // that frame only; the native identity is still re-read here.
+            if(proven_frame_==Device.dwFrame&&party_rollback::host_live_package_memory_current(*source_,root_))return true;
+            proven_frame_=UINT32_MAX;
+            TimedProof cost{proof_cost_.reads,proof_cost_.disk_time};
             // Each active proof still resolves protected ACLs, scope and
             // marker/claim from disk. Compare our expected root during
             // that same actual resolution, instead of doing it twice.
             const auto both=party_rollback::host_live_package_proof(&root_);
-            return both&&both->proof.data&&dropin_local::same(both->package,*source_)&&
+            const bool exact=both&&both->proof.data&&dropin_local::same(both->package,*source_)&&
                 both->proof.base==source_->base&&both->proof.campaign==source_->campaign;
+            if(exact)proven_frame_=Device.dwFrame;
+            return exact;
         }catch(...){return false;}
     }
     bool new_admission_current()const noexcept{
@@ -153,7 +162,7 @@ class HostTransfer final {
         if(content_id_)mounted_content::host_job().cancel(content_id_);
         content_id_=connection_=0;mounted_.reset();verified_image_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};next_admission_check_={};
-        last_idle_disk_check_={};next_proof_report_={};proof_cost_={};
+        last_idle_disk_check_={};proven_frame_=UINT32_MAX;next_proof_report_={};proof_cost_={};
         // An existing read-only worker is left to drain. A later exact
         // continuation may only use a newly captured canonical package.
     }

@@ -4,6 +4,7 @@
 #include "native_guest_runtime_bridge.hpp"
 #include "native_guest_registry.hpp"
 #include "join_trace.hpp"
+#include "bounded_format.hpp"
 #include "pending_resident_actor.hpp"
 #include "native_guest_game_host.hpp"
 
@@ -319,12 +320,19 @@ public:
             for(const auto& request:endpoint.checkpoint_native_guest_requests()){
                 const auto* source=bank.source(request);
                 if(!source||!source->current(request)||request.content_digest()!=content)continue;
-                const auto before=actual.size();
+                bool read=false;
                 (void)resident::pending_residents().visit_authenticated_body(endpoint,listener,writer,request,[&](const Body& body){
-                    if(endpoint.checkpoint_native_pending_feedback_current(request,body.lease,writer,body.seed.body,body.seed.pitch))
-                        actual.push_back(body);
+                    read=true;
+                    if(endpoint.checkpoint_native_pending_feedback_current(request,body.lease,writer,body.seed.body,body.seed.pitch)){
+                        actual.push_back(body);return;
+                    }
+                    const auto ack=endpoint.checkpoint_native_pending_ack_status(body.lease);
+                    static char text[160];
+                    bounded_format(text,"host: waiting for the guest to confirm its character position (sent %u, answered %u, accepted %u, delay %u ms)",
+                        ack.sent,ack.answered,ack.accepted,ack.answer_ms);
+                    join_trace::note(text);
                 });
-                if(actual.size()==before)join_trace::note("host: waiting for the guest to confirm its character position");
+                if(!read)join_trace::note("host: the waiting guest character is not readable this frame");
             }
 #if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
             if(!owner_.idle())for(const auto& old:bodies_){

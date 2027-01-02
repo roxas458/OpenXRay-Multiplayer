@@ -248,9 +248,9 @@ struct CheckpointPendingLink{
     std::optional<observer_control::Lease> armed;
     bool offer_sent{},observed{},confirmed{};
     struct Issued{checkpoint_transfer::PendingFeedback frame;Clock::time_point at;};
-    std::array<std::optional<Issued>,3> feedback{};
+    std::array<std::optional<Issued>,remote_native_motion::pending_context_receipts> feedback{};
     std::optional<Issued> acknowledged;
-    std::uint32_t sequence{},seen_ack{};Clock::time_point feedback_at{},ack_at{};
+    std::uint32_t sequence{},seen_ack{},answer_ms{};Clock::time_point feedback_at{},ack_at{};
     CheckpointActorStage actor;
 };
 struct CheckpointGuestLink{
@@ -488,8 +488,8 @@ bool checkpoint_actor_eligible(const CheckpointPeer& row,const observer_control:
     if(!actor.source){
         const auto& pending=*row.pending_link;
         return row.native.phase==CheckpointNativePhase::requested&&pending.acknowledged&&now>=pending.ack_at&&
-            now-pending.ack_at<remote_native_motion::source_ttl&&now>=pending.acknowledged->at&&
-            now-pending.acknowledged->at<remote_native_motion::source_ttl;
+            now-pending.ack_at<remote_native_motion::pending_ack_ttl&&now>=pending.acknowledged->at&&
+            now-pending.acknowledged->at<remote_native_motion::pending_ack_ttl;
     }
     return true;
 }
@@ -948,12 +948,14 @@ bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t
             if(!(ack->live==pending.offer.token)||ack->request!=native.request_serial||ack->sequence>pending.sequence||
                ack->sequence<=pending.seen_ack)return false;
             pending.seen_ack=ack->sequence;
+            for(const auto& issued:pending.feedback)if(issued&&issued->frame.sequence==ack->sequence&&at>=issued->at)
+                pending.answer_ms=static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(at-issued->at).count());
             // Delayed signed receipts after actual role transition are
             // consumed, never renewed or interpreted as native input.
             auto& setup=row.context_hold;
             if(native.phase==CheckpointNativePhase::requested&&!setup.held()){
                 for(const auto& issued:pending.feedback)if(issued&&ct::same(issued->frame,*ack)&&
-                    at>=issued->at&&at-issued->at<remote_native_motion::source_ttl){
+                    at>=issued->at&&at-issued->at<remote_native_motion::pending_ack_ttl){
                     // A resumed setup retains the real already-bound owner
                     // until a NEW stationary collision witness is observed.
                     // An old ACK cannot end retention or renew anything.

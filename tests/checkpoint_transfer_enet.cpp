@@ -343,6 +343,15 @@ int main(int argc,char** argv){
     auto different=stationary;++different.position[0];
     CHECK(!primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),different,0)&&
           !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,1));
+    // A slow loading frame on either side: the guest reads the next sample
+    // later than source_ttl. Its answer must still confirm the same spot.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const auto before_slow=primary.checkpoint_native_pending_ack_status(*lease).sent;
+    CHECK(primary.publish_checkpoint_native_pending_feedback(attached_request,*lease,attached_source.mark(),stationary,0));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    CHECK(attached_wait([&]{return primary.checkpoint_native_pending_ack_status(*lease).accepted>before_slow;}));
+    CHECK(primary.checkpoint_native_pending_ack_status(*lease).answer_ms>=1000&&
+          primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0));
     CHECK(member&&observer_action::same(*member,attached_request.member())&&
           !primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)&&
           !primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true));

@@ -17,6 +17,11 @@ for key in ('dropin_local::same(', 'source_->base','source_->campaign','native::
     assert key in source
 # Active mutations still perform a fresh proof. Remove only redundant
 # disk calls inside ONE proof, never reuse a prior frame's authorization.
+# Repeated questions within one engine frame share the passed proof, while
+# the native identity witness is re-read every time.
+assert 'proven_frame_==Device.dwFrame&&party_rollback::host_live_package_memory_current(*source_,root_))return true;' in source
+assert 'proven_frame_=UINT32_MAX;' in source and 'if(exact)proven_frame_=Device.dwFrame;' in source
+assert source.index('actions_blocked()')<source.index('proven_frame_==Device.dwFrame')<source.index('host_live_package_proof(&root_)')
 active=rt.split('std::optional<dropin_local::Manifest> package_current(',1)[1].split('save_world_witness::Scope read_writer_scope(',1)[0]
 assert active.count('host_package_directory()')==1
 for key in ('expected_directory&&directory!=*expected_directory','loaded_lineage.id!=r.package->campaign',
@@ -31,7 +36,7 @@ assert 'dropin_local::marker(transfer)' not in resolved
 seed=(a/'dropin_local_package.hpp').read_text().split('inline bool seeded_exact(',1)[1].split('inline bool claim(',1)[0]
 assert seed.count('marker(dir)')==1 and seed.count('io::read(')==1
 assert 'expected==Guid{}||marker(dir)!=expected' in seed and '*claim==format::id(expected)' in seed
-print('HOST_LIVE_SOURCE_COST_OK one fresh protected directory and same-GUID marker/claim proof per active authorization check; no cross-frame cache')
+print('HOST_LIVE_SOURCE_COST_OK one fresh protected directory and same-GUID marker/claim proof per active engine frame; no cross-frame cache')
 
 # Actual user regression: their host frame heartbeat collapsed while a
 # listener had reserved credentials but zero inbound peer traffic. The
@@ -64,7 +69,8 @@ for key in ('state_==HostState::checking||empty_transport()','if(!idle){last_idl
             'if(!source_current())return false;','last_idle_disk_check_=Clock::now()'):
     assert key in poll
 assert poll.index('host_live_package_memory_current')<poll.index('idle_hits')
-assert 'last_idle_disk_check_={}' in part(host,'void close(HostState result)','bool disk_available()')
+closing=part(host,'void close(HostState result)','bool disk_available()')
+assert 'last_idle_disk_check_={}' in closing and 'proven_frame_=UINT32_MAX' in closing
 # No unknown or known peer may use the idle witness to admit a body,
 # copy a credential or mutate a peer's state. UI only avoids reads when
 # the exact endpoint itself has returned an empty observation.

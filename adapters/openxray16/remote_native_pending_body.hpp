@@ -43,6 +43,7 @@ private:
         Request request;Lease lease;bool armed{};
         lifetime::Mark role;bool withdrawn{};
         std::optional<native_guest_seed::Solved> solved;std::uint64_t sampled_ms{};
+        bool obstructed{}; // the latest spot check failed: offer no seed from it
     };
     observer_control::Book<Body> book_;
     std::array<std::optional<Row>,bootstrap::max_managed_guests> rows_{};
@@ -309,14 +310,20 @@ public:
                 // controller and authenticated input/feedback lane exist.
                 // Every exported local seed must still have real collision.
                 book_.observe(*lease,[&](Body& b){
-                    b.idle_walk();
+                    b.idle_walk();old->obstructed=false;
+                    const char* blocked="host: the guest's spot is not usable this frame; waiting";
                     if(!neighbors.complete()||!b.stand(b.walk_yaw(),b.walk_pitch(),[&](const Fvector& p){
-                           return placement::standable(*mesh,bounds,p,solid_material)&&
-                               dynamic_walk::host_allows(p,p)&&neighbors.allows(p,p);
+                           if(!placement::standable(*mesh,bounds,p,solid_material)){
+                               blocked="host: the guest's spot fails the ground check; waiting";return false;}
+                           if(!dynamic_walk::host_allows(p,p)){
+                               blocked="host: a character or object is on the guest's spot; waiting";return false;}
+                           if(!neighbors.allows(p,p)){
+                               blocked="host: another guest is on the guest's spot; waiting";return false;}
+                           return true;
                        })){
                         // Someone may only be passing through. Send nothing
-                        // now, so the last receipt expires, and look again.
-                        join_trace::note("host: something is on the guest's spot; waiting");return false;
+                        // and offer no seed now, and look again.
+                        old->obstructed=true;join_trace::note(blocked);return false;
                     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
                     // Only the actual local stationary collision read can
@@ -336,7 +343,7 @@ public:
     template<class Visitor>bool visit(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
                                       const Request& expected,Visitor&& inspect){
         if(!frame_current(endpoint,listener,writer))return false;
-        for(auto& row:rows_)if(row&&row->armed&&!row->role.alive()&&!row->withdrawn&&remote_native_owner_startup::same_request(row->request,expected)){
+        for(auto& row:rows_)if(row&&row->armed&&!row->obstructed&&!row->role.alive()&&!row->withdrawn&&remote_native_owner_startup::same_request(row->request,expected)){
             const auto lease=book_.lease(row->lease.offer().token);
             if(!lease||!lease->same_lifetime(row->lease)||!endpoint.checkpoint_native_pending_control_current(expected,*lease,writer))return false;
             bool visited=false;

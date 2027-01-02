@@ -164,6 +164,9 @@ bool Endpoint::publish_checkpoint_native_pending_feedback(const checkpoint_trans
             if(!p_->checkpoint_signed_send(row.first,peer,*grant,ct::Op::native_pending_feedback,ct::pending_feedback_bytes(sample),sent)||!sent)return false;
             pending.sequence=sample.sequence;pending.feedback_at=now;
             pending.feedback[sample.sequence%pending.feedback.size()]=Impl::CheckpointPendingLink::Issued{sample,now};
+            // The listener was already serviced this frame: do not hold the
+            // sample back until the next, possibly slow, owner frame.
+            enet_host_flush(p_->checkpoint_listener);
             return true;
         }
         return false;
@@ -182,14 +185,27 @@ bool Endpoint::checkpoint_native_pending_feedback_current(const checkpoint_trans
             const auto& pending=*row.pending_link;
             if(row.context_hold.held()||row.context_hold.phase==Impl::CheckpointContextPhase::awaiting_feedback||
                !p_->checkpoint_pending_link_open(row,now)||!pending.acknowledged||
-               !pending.writer.same(writer)||now<pending.ack_at||now-pending.ack_at>=rm::source_ttl||
-               now<pending.acknowledged->at||now-pending.acknowledged->at>=rm::source_ttl)return false;
+               !pending.writer.same(writer)||now<pending.ack_at||now-pending.ack_at>=rm::pending_ack_ttl||
+               now<pending.acknowledged->at||now-pending.acknowledged->at>=rm::pending_ack_ttl)return false;
             const auto& actual=pending.acknowledged->frame;
             return actual.live==pending.offer.token&&actual.request==request.request_serial()&&
                 actual.body==body&&actual.pitch==pitch;
         }
         return false;
     }catch(...){return false;}
+}
+Endpoint::PendingAckStatus Endpoint::checkpoint_native_pending_ack_status(const observer_control::Lease& lease)const noexcept{
+    PendingAckStatus out{};
+    try{
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;
+            if(!row.pending_link||!row.pending_link->armed||!row.pending_link->armed->same_lifetime(lease))continue;
+            const auto& pending=*row.pending_link;
+            out={pending.sequence,pending.seen_ack,pending.acknowledged?pending.acknowledged->frame.sequence:0,pending.answer_ms};
+            break;
+        }
+    }catch(...){}
+    return out;
 }
 std::optional<checkpoint_transfer::PendingFeedback> Endpoint::checkpoint_native_pending_feedback_view()const{
     try{

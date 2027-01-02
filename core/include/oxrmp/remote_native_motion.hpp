@@ -16,6 +16,10 @@ constexpr std::size_t pending_context_receipts=16;
 // identity, including an old request held behind ENet retransmission.
 static_assert((pending_context_receipts-1)*feedback_period.count()>=checkpoint_transfer::proof_ms,
     "pending context ring must cover the existing signed-link proof age");
+// The stationary receipt of a waiting guest authorizes no input or movement:
+// it only shows that the guest saw this exact spot and pose. Loading frames on
+// either side easily exceed source_ttl, so it keeps the signed-link proof age.
+constexpr auto pending_ack_ttl=std::chrono::milliseconds(checkpoint_transfer::proof_ms);
 // Only a pending native role INTEREST can echo this older genuine issued
 // context. It has no solved role or gameplay permission. The host must
 // independently possess a fresh actual current descriptor of the SAME

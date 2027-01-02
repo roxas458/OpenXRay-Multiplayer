@@ -33,7 +33,7 @@ ordered(fixture,"reader.reserve_checkpoint_native_context(attached_install.mark(
 assert 'bool retaining()const noexcept{return exposed()||phase==CheckpointContextPhase::awaiting_feedback;}' in wire
 assert 'phase!=CheckpointContextPhase::awaiting_feedback)||(challenge_deadline' in wire
 ordered(wire,"frame->op==ct::Op::native_pending_feedback_ack","!setup.held()",
-        "ct::same(issued->frame,*ack)","at-issued->at<remote_native_motion::source_ttl",
+        "ct::same(issued->frame,*ack)","at-issued->at<remote_native_motion::pending_ack_ttl",
         "ack->sequence<=setup.feedback_floor","pending.acknowledged=*issued","pending.ack_at=at",
         "setup.phase==CheckpointContextPhase::awaiting_feedback)setup.phase=CheckpointContextPhase::finished",
         "frame->op==ct::Op::native_context_reserve")

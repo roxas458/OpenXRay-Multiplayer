@@ -167,6 +167,9 @@ public:
     bool checkpoint_native_pending_feedback_current(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
         const lifetime::Mark& writer_source,const companion_input::BodyPose&,std::int16_t pitch)const noexcept;
     std::optional<checkpoint_transfer::PendingFeedback> checkpoint_native_pending_feedback_view()const;
+    // Join diagnostics only: message ordinals and a delay, never identity or pose.
+    struct PendingAckStatus{std::uint32_t sent{},answered{},accepted{},answer_ms{};};
+    PendingAckStatus checkpoint_native_pending_ack_status(const observer_control::Lease&)const noexcept;
 #define OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT 1
     bool reserve_checkpoint_native_context(const lifetime::Mark& scene,bool consent);
